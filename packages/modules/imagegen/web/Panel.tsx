@@ -347,11 +347,11 @@ function ImageGen({ st, draft, setDraft, toast, reload, go, triggerFieldSpotligh
           </div>
         </Row>
         <Row
-          label="参考图先转 PNG"
+          label="不支持的格式转 PNG"
           hint={`默认关闭。只转换没勾选的格式；如果需要转换 GIF，只取第一帧。允许格式须包含 PNG，转换需要 Sharp 或 FFmpeg。每张待转换原图和生成的 PNG 各限 ${limits.bytes / 1024 ** 2} MiB；解码最多 ${limits.pixels / 10_000} 万像素，输出最长边 ${limits.side} px，每次解码尝试最多 ${limits.timeoutMs / 1000} 秒。`}
         >
           {f.sw('imageGen.convertReferencesToPng', {
-            title: '参考图先转 PNG',
+            title: '不支持的格式转 PNG',
             disabled: !c.convertReferencesToPng && !referenceFormats.includes('png'),
           })}
         </Row>

@@ -47,7 +47,7 @@ test('默认格式及面板配置归一化，GIF 输出设置不受影响', () =
   assert.equal(changed.imageGen.allowGif, false)
   const panel = readFileSync(new URL('../../packages/modules/imagegen/web/Panel.tsx', import.meta.url), 'utf8')
   assert.match(panel, /允许的参考图格式/)
-  assert.match(panel, /参考图先转 PNG/)
+  assert.match(panel, /不支持的格式转 PNG/)
 })
 
 test('默认拒绝第二张 GIF，既不调用主接口也不调用备用接口', async () => {
