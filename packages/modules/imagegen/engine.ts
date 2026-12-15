@@ -7,6 +7,7 @@ import { drawFormat, gifError, gifSizeFor, gifFrameCount, GIF_FIELDS } from './f
 import { imageToolBlock } from '../../../src/core/message/media/img.ts'
 import { canSeeImages } from '../../../src/core/llm/index.ts'
 import { imageSizeFor, normalizeRequestedSize } from './shape.ts'
+import { prepareImageReferences, referenceFormatOf } from './references.ts'
 
 type FetchOpenAIModelsOptions = Partial<
   Record<'baseUrl' | 'apiKey' | 'fetchImpl' | 'timeoutMs', any>
@@ -101,7 +102,7 @@ export async function resolveDrawImage(image, { hub, chat }) {
     if (!path || !lstatSync(path).isFile()) throw new Error('找不到这张画作，请使用图库里的文件名')
     buf = readFileSync(path)
   }
-  if (!Buffer.isBuffer(buf) || !String(mimeOf(buf)).startsWith('image/'))
+  if (!Buffer.isBuffer(buf) || !referenceFormatOf(buf))
     throw new Error('参考图不是可用的图片')
   return buf
 }
@@ -325,18 +326,19 @@ export function createImageGen({
     const c = { ...config, size: requestedSize || imageSizeFor(shape, config) }
     c.gif = gif
     if (gif && !requestedSize) c.size = gifSizeFor(shape, config)
-    const refs = images ?? (image ? [image] : [])
+    const rawRefs = images ?? (image ? [image] : [])
     const refLimit = 8
     if (
-      !Array.isArray(refs) ||
-      refs.length > refLimit ||
-      refs.some((buf) => !Buffer.isBuffer(buf) || !String(mimeOf(buf)).startsWith('image/'))
+      !Array.isArray(rawRefs) ||
+      rawRefs.length > refLimit ||
+      rawRefs.some((buf) => !Buffer.isBuffer(buf))
     )
       throw new Error(`参考图须为最多 ${refLimit} 张可用图片`)
-    if (image != null && (!Buffer.isBuffer(image) || !String(mimeOf(image)).startsWith('image/')))
+    if (image != null && (!Buffer.isBuffer(image) || !referenceFormatOf(image)))
       throw new Error('参考图不是可用的图片')
+    if (rawRefs.length && c.img2img === false) throw new Error('参考图功能已关闭')
+    const refs = await prepareImageReferences(rawRefs, c, cfg.local?.ffmpegPath)
     image = refs[0] || null
-    if (image && c.img2img === false) throw new Error('参考图功能已关闭')
 
     if (!local?.active('image') && upstream && !image && !gif) {
       const full = [c.stylePrompt, prompt].filter(Boolean).join('，')
@@ -437,13 +439,14 @@ export function createImageGen({
     let requestBody
     if (image) {
       requestBody = new FormData()
-      refs.forEach((buf, index) =>
+      refs.forEach((buf, index) => {
+        const format = referenceFormatOf(buf)
         requestBody.append(
           refs.length > 1 ? 'image[]' : 'image',
-          new Blob([buf], { type: mimeOf(buf) }),
-          `reference-${index + 1}.` + mimeOf(buf).split('/')[1],
-        ),
-      )
+          new Blob([buf], { type: `image/${format}` }),
+          `reference-${index + 1}.${format}`,
+        )
+      })
       for (const [key, value] of Object.entries({
         prompt,
         model: c.model,

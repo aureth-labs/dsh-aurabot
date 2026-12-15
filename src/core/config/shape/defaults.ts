@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { DEFAULT_REFERENCE_FORMATS } from './image-reference.ts'
 import { ROOT } from '../../support/util/root.ts'
 import { proxyOptions } from '../github-mirrors.ts'
 import { defaultMediaLimits } from '../../message/media/limits.ts'
@@ -137,6 +138,8 @@ export const DEFAULTS = {
     ownerOnly: true,
     seeOwn: true,
     img2img: true,
+    referenceFormats: [...DEFAULT_REFERENCE_FORMATS],
+    convertReferencesToPng: false,
     allowGif: false,
     galleryShown: 20,
 

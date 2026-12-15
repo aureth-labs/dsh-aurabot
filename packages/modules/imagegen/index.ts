@@ -28,7 +28,7 @@ import { mergeFromPanel } from '../../../src/core/config/index.ts'
 import { redact } from '../../../src/core/support/log/redact.ts'
 
 function reason(error) {
-  if (error?.gifRequestError) return error.message
+  if (error?.gifRequestError || error?.code === 'IMAGE_REFERENCE_FORMAT') return error.message
   if (error?.imageStatus) return `接口返回 HTTP ${error.imageStatus}`
   if (error?.imageNetworkFailure) return error.name === 'TimeoutError' ? '连接超时' : '连接失败'
   const m = String(error?.message || '')

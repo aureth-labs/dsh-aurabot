@@ -24,6 +24,7 @@ import {
   validInboundAccess,
 } from '../../../chat/inbound/filter/global-access.ts'
 import { DEFAULTS } from '../shape/defaults.ts'
+import { normalizeReferenceFormats } from '../shape/image-reference.ts'
 import { channelIdList, chatIdList } from '../../bot/id.ts'
 import { sandboxAdapterId } from '../../bot/sandbox.ts'
 import { migrateSandbox } from './sandbox.ts'
@@ -766,6 +767,8 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
   c.imageGen.ownerOnly = bool(c.imageGen.ownerOnly, true)
   c.imageGen.seeOwn = bool(c.imageGen.seeOwn, true)
   c.imageGen.img2img = bool(c.imageGen.img2img, true)
+  c.imageGen.referenceFormats = normalizeReferenceFormats(c.imageGen.referenceFormats)
+  c.imageGen.convertReferencesToPng = bool(c.imageGen.convertReferencesToPng, false)
   c.imageGen.allowGif = bool(c.imageGen.allowGif, false)
   if (!/^\d{3,4}x\d{3,4}$/.test(String(c.imageGen.size))) c.imageGen.size = '1024x1024'
   c.imageGen.galleryShown = Math.min(

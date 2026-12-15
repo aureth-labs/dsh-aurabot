@@ -9,6 +9,12 @@ import {
   imageGenStartupFields,
 } from '../../../../src/core/config/shape/imagegen.ts'
 import { modelSettings } from '../shape.ts'
+import {
+  normalizeReferenceFormats,
+  REFERENCE_FORMATS,
+  REFERENCE_PNG_LIMITS,
+  type ReferenceFormat,
+} from '../../../../src/core/config/shape/image-reference.ts'
 import { SchemaRows } from '../../../../client/tabs/system/SchemaRows.tsx'
 import { PaintGallery } from './Gallery.tsx'
 import {
@@ -23,6 +29,8 @@ const SPONSOR_SITE = 'https://ntmd.cn'
 function ImageGen({ st, draft, setDraft, toast, reload, go, triggerFieldSpotlight }) {
   const f = useField(draft, setDraft)
   const c = draft.imageGen
+  const referenceFormats = normalizeReferenceFormats(c.referenceFormats)
+  const limits = REFERENCE_PNG_LIMITS
   const savedFlags = imageGenSavedFlags(c, st.config?.imageGen)
   const keyRow = (
     <SchemaRows
@@ -307,6 +315,45 @@ function ImageGen({ st, draft, setDraft, toast, reload, go, triggerFieldSpotligh
         </Row>
         <Row label="允许参考图改画" hint="默认开启，只接受当前聊天收到的图、引用图或图库文件名">
           {f.sw('imageGen.img2img')}
+        </Row>
+        <Row
+          label="允许的参考图格式"
+          hint="勾选的格式原样上传，仍需生图接口支持。至少保留一种格式。"
+        >
+          <div className="ab-flex" style={{ gap: 10, flexWrap: 'wrap' }}>
+            {(Object.keys(REFERENCE_FORMATS) as ReferenceFormat[]).map((format) => {
+              const checked = referenceFormats.includes(format)
+              return (
+                <label key={format}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={checked && (referenceFormats.length === 1 || (format === 'png' && c.convertReferencesToPng))}
+                    onChange={(event) => {
+                      const enabled = event.currentTarget.checked
+                      setDraft((current) => {
+                        const formats = normalizeReferenceFormats(current.imageGen.referenceFormats)
+                        if (!enabled && (formats.length === 1 || (format === 'png' && current.imageGen.convertReferencesToPng))) return current
+                        return setPath(current, 'imageGen.referenceFormats', enabled
+                          ? [...new Set([...formats, format])]
+                          : formats.filter((item) => item !== format))
+                      })
+                    }}
+                  />{' '}
+                  {REFERENCE_FORMATS[format]}
+                </label>
+              )
+            })}
+          </div>
+        </Row>
+        <Row
+          label="参考图先转 PNG"
+          hint={`默认关闭。只转换没勾选的格式；如果需要转换 GIF，只取第一帧。允许格式须包含 PNG，转换需要 Sharp 或 FFmpeg。每张待转换原图和生成的 PNG 各限 ${limits.bytes / 1024 ** 2} MiB；解码最多 ${limits.pixels / 10_000} 万像素，输出最长边 ${limits.side} px，每次解码尝试最多 ${limits.timeoutMs / 1000} 秒。`}
+        >
+          {f.sw('imageGen.convertReferencesToPng', {
+            title: '参考图先转 PNG',
+            disabled: !c.convertReferencesToPng && !referenceFormats.includes('png'),
+          })}
         </Row>
         {!isCustom ? (
           <Row
