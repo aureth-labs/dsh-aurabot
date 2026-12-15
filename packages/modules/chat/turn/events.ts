@@ -293,7 +293,7 @@ export function createTurnEvents({
         !text &&
         !preface &&
         completed &&
-        getConfig().chat?.rescueFromThinking &&
+        getConfig().chat?.rescueFromThinking !== false &&
         st.thinking &&
         st.thinking.turn === d.turn
       ) {

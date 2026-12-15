@@ -26,13 +26,32 @@ const FINAL_MARK_RE =
   /(?:^|\n)[ \t]*(?:最终(?:回复)?|定稿|Final|(?:[0-9０-９]+|[一二三四五六七八九十两]+)[ \t]*(?:lines?|行))[ \t]*[:：]/gi
 const TRAILING_RE = /\n[ \t]*(?:Careful|Note|Watch|Beware|自检|注意|注意点)[ \t]*[:：]/i
 
+const MESSAGE_BLOCK_RE = /<message\b[^>]*>[\s\S]*?<\/message>/g
+const RESCUE_TAIL_MAX_AFTER = 40
+
+function rescueTailMessages(s: string) {
+  const blocks = [...s.matchAll(MESSAGE_BLOCK_RE)]
+  if (!blocks.length) return ''
+  let start = blocks.length - 1
+  while (start > 0) {
+    const prev = blocks[start - 1]
+    if (s.slice((prev.index ?? 0) + prev[0].length, blocks[start].index).trim()) break
+    start--
+  }
+  const first = blocks[start]
+  const tail = blocks[blocks.length - 1]
+  const after = s.slice((tail.index ?? 0) + tail[0].length).trim()
+  if (after.length > RESCUE_TAIL_MAX_AFTER) return ''
+  return s.slice(first.index, (tail.index ?? 0) + tail[0].length).trim()
+}
+
 export function rescueFromThinking(thinking) {
   const s = String(thinking || '').trim()
   if (!s) return ''
 
   let last = null
   for (const m of s.matchAll(FINAL_MARK_RE)) last = m
-  if (!last) return ''
+  if (!last) return rescueTailMessages(s)
   const body = s.slice(last.index + last[0].length)
 
   const cut = body.search(TRAILING_RE)

@@ -479,7 +479,7 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
       : Number.isFinite(Number(dupRaw))
         ? Math.min(1, Math.max(0, Number(dupRaw)))
         : 0.45
-  c.chat.rescueFromThinking = bool(c.chat.rescueFromThinking, false)
+  c.chat.rescueFromThinking = bool(c.chat.rescueFromThinking, true)
   c.chat.thinkingGuard = { enabled: bool(c.chat.thinkingGuard?.enabled, true) }
   c.chat.replyMarker = { enabled: bool(c.chat.replyMarker?.enabled, false) }
 

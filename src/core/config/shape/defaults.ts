@@ -357,7 +357,7 @@ export const DEFAULTS = {
     seedHistoryCount: 20,
     everyStep: 'auto' as const,
     dupSimilarity: 0.45,
-    rescueFromThinking: false,
+    rescueFromThinking: true,
     turnTimeoutMinutes: 30,
     maxInputWaitSec: 50,
     thinkingGuard: { enabled: true },
