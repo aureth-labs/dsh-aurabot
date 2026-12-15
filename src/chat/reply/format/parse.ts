@@ -75,7 +75,12 @@ export function parseReply(text, options) {
       replyTo = ''
     }
   }
-  const bubbles = splitReplyMessages(raw, Boolean(options?.modelReply))
+  let bubbles = splitReplyMessages(raw, Boolean(options?.modelReply))
+  if (options?.modelReply && bubbles.length > 1) {
+    // 思考文字漏进正文时，模型会先写候选 <message>，最后再给正式那句；只留最后一个
+    const prose = raw.replace(/<message\b[^>]*>[\s\S]*?<\/message>/gi, '').replace(/\s+/g, '')
+    if (prose.length >= 4) bubbles = bubbles.slice(-1)
+  }
   for (const { body, framed } of bubbles) {
     const protectedCode = codeRanges(body)
     const declared: ReplyElements | undefined = options?.replyElements
@@ -170,10 +175,26 @@ export function parseReply(text, options) {
   }
 
   if (items.length === 0) return { silent: true, items: [] }
+  const deduped = dedupeBubbles(items)
   return {
     silent: false,
-    items: bubbles.some((bubble) => bubble.framed) ? items : capBubbles(items),
+    items: bubbles.some((bubble) => bubble.framed) ? deduped : capBubbles(deduped),
   }
+}
+
+function dedupeBubbles(items) {
+  const norm = (s) => String(s || '').replace(/[\s\p{P}\p{S}]+/gu, '').toLowerCase()
+  const out = []
+  for (const item of items) {
+    const prev = out[out.length - 1]
+    if (item.kind === 'text' && prev && prev.kind === 'text' && !item.replyTo) {
+      const a = norm(prev.value)
+      const b = norm(item.value)
+      if (a && a === b) continue
+    }
+    out.push(item)
+  }
+  return out
 }
 
 function parseReplyElements(
