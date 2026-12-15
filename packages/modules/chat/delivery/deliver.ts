@@ -422,8 +422,16 @@ export function createDeliver(deps: DeliverDeps) {
 
     const sentItems = []
     await failStore.run(failures, async () => {
+      let cutMidway = false
       for (let i = 0; i < items.length; i++) {
-        if (isDisposed() || opts.replyToken?.superseded) return
+        if (isDisposed()) return
+        if (opts.replyToken?.superseded) {
+          if (!sentItems.length) return
+          if (!cutMidway) {
+            cutMidway = true
+            log.info(`${chatId}：气泡发到一半被打断，剩下的继续发（还剩 ${items.length - i} 条）`)
+          }
+        }
         const it = items[i]
         const reference = it.replyTo
         const selected = reference?.startsWith('id:')
