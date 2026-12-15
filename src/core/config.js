@@ -408,7 +408,8 @@ export const DEFAULTS = {
   //   enabled：正则剥离，默认开——纯字符串处理，零延迟零成本，必须默认生效；
   //   modelFallback：正则剥完仍像有标签残渣时，再问一次模型兜底改写（要花 token 与延迟，默认关）；
   //   modelMaxChars / modelTimeoutMs：兜底的文本长度上限与单次超时；超时或失败一律退回正则结果。
-  chat: { seedHistory: false, seedHistoryCount: 20, everyStep: false, rescueFromThinking: false, turnTimeoutMinutes: 30, thinkingGuard: { enabled: true }, replyMarker: { enabled: false }, acpSanitize: { enabled: true, modelFallback: false, modelMaxChars: 800, modelTimeoutMs: 4000 } },
+  // maxOutboundChars / maxBubbleChars / chatlogMaxChars：出站总字数上限、单气泡拆分上限、聊天流水落盘字数上限
+  chat: { seedHistory: false, seedHistoryCount: 20, everyStep: false, rescueFromThinking: false, turnTimeoutMinutes: 30, maxOutboundChars: 3500, maxBubbleChars: 1000, chatlogMaxChars: 3500, thinkingGuard: { enabled: true }, replyMarker: { enabled: false }, acpSanitize: { enabled: true, modelFallback: false, modelMaxChars: 800, modelTimeoutMs: 4000 } },
   // 原话档案独立于摘要记忆；默认关闭，由使用者明确开启并管理保留期限。
   conversationContext: { enabled: false },
   memory: {
@@ -1161,6 +1162,10 @@ export function normalize(raw) {
     modelTimeoutMs: Math.round(num(c.chat.acpSanitize?.modelTimeoutMs, 4000, 500, 15000)),
   }
   c.chat.turnTimeoutMinutes = num(c.chat.turnTimeoutMinutes, 30, 0, 180)
+  const lim = (v, d, lo, hi) => (v === '' || v == null ? d : Math.round(num(v, d, lo, hi)))
+  c.chat.maxOutboundChars = lim(c.chat.maxOutboundChars, 3500, 200, 20000)
+  c.chat.maxBubbleChars = lim(c.chat.maxBubbleChars, 1000, 200, 10000)
+  c.chat.chatlogMaxChars = lim(c.chat.chatlogMaxChars, 3500, 200, 20000)
   c.memory.recallCount = num(c.memory.recallCount, 6, 0, BIG)
   // 总数护栏：0 表示不限制（直接 recallCount + 联想 assoc.recall）；设了就封顶，防止上下文爆掉
   c.memory.recallTotal = Math.round(num(c.memory.recallTotal, 0, 0, BIG))
