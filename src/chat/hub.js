@@ -219,7 +219,7 @@ export function looksLikeSystemCard(text) {
   return dashLines >= 3
 }
 
-export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, buildTools, contextProviders, onActivity, memoryScore, onMemoryCommand, onCommand, isMuted, dislikes, random = Math.random, moodEffects, localApi, hooks, availableModels, toolsGeneration, capabilitiesOf, askModel, gateway: initialGateway = null, identity = null, handover = null, platformLabel: platformLabelInjected = null, routeOwner: routeOwnerInjected = null, resolveOwnerRoute: resolveOwnerRouteInjected = null, onOwnerAccountLinked = null, resolveSharedPrimary = null, isDefaultQqTransportPaused: isDefaultQqTransportPausedInjected = null }) {
+export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, buildTools, contextProviders, onActivity, memoryScore, onMemoryCommand, onCommand, isMuted, dislikes, random = Math.random, moodEffects, localApi, hooks, availableModels, toolsGeneration, capabilitiesOf, askModel, gateway: initialGateway = null, identity = null, handover = null, platformLabel: platformLabelInjected = null, routeOwner: routeOwnerInjected = null, resolveOwnerRoute: resolveOwnerRouteInjected = null, onOwnerAccountLinked = null, resolveSharedPrimary = null, isDefaultQqTransportPaused: isDefaultQqTransportPausedInjected = null, slowNoticeDelayMs = 1500 }) {
   let gateway = initialGateway
   let legacyTransportGeneration = 0
   let defaultQqPaused = false
@@ -329,6 +329,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     const plat = chatPlatform(chatId)
     return (plat && identity?.accountOn?.(owner, plat)) || String(owner)
   }
+  const slowNoticeDelay = Number.isFinite(Number(slowNoticeDelayMs)) ? Math.max(0, Number(slowNoticeDelayMs)) : 1500
   const archives = new Map()
   let forgottenRules = null
   const forgottenFile = () => join(dataDir('conversation-context'), 'forgotten.json')
@@ -3420,6 +3421,34 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     }
   }
 
+  function scheduleToolSlowNotice(key, chatId, text, st, turn) {
+    const said = String(text || '').trim()
+    if (!said || !chatId || String(chatId).startsWith('system:')) return
+    if (!st || st.suppressDelivery || st.system) return
+    if (slowNoticeSent.has(key)) return
+    for (const sid of slowTimers.values()) {
+      if (sid === key) return
+    }
+    const incomingReply = Boolean(st.turnToken)
+    const isCurrent = () => !disposed
+      && turnState.get(key) === st
+      && st.activeTurn === turn
+      && !st.suppressDelivery
+      && !st.system
+      && !String(chatId).startsWith('system:')
+      && (!incomingReply || groupChatAllowed(chatId))
+    const timer = setTimeout(() => {
+      slowTimers.delete(timer)
+      if (!isCurrent()) return
+      if (slowNoticeSent.has(key)) return
+      slowNoticeSent.add(key)
+      if (st.toolText === said) st.toolText = ''
+      chainSend(chatId, () => sendSlowNotice(chatId, said, isCurrent), '慢工具提示没发出去：')
+    }, slowNoticeDelay)
+    slowTimers.set(timer, key)
+    timer.unref?.()
+  }
+
   function mount(agent, chat, level, shared = null) {
     assertActive()
     const sid = sessionKey(agent.session?.id ?? agent.id)
@@ -3475,7 +3504,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
                     shared.send = shared.send.then(() => sendSlowNotice(chat.chatId, said, isCurrent, shared.task.ingress.messageId))
                       .catch((error) => log.debug('慢工具提示没发出去：', error.message))
                   } else sendSlowNotice(chat.chatId, said, isCurrent).catch((error) => log.debug('慢工具提示没发出去：', error.message))
-                }, 1500)
+                }, slowNoticeDelay)
                 slowTimers.set(timer, sid)
                 timer.unref?.()
                 try {
@@ -5147,6 +5176,8 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     if (event.type === 'assistant/message') {
       const d = event.data || {}
       if (d.interrupted) return
+      const activeTurn = d.turn ?? '__active__'
+      st.activeTurn = activeTurn
       // 顺手记下思考：万一这一轮她一个字正文都没写，turn/end 时还有机会把定稿捞回来
       const th = reasoningOf(d.message)
       if (th) st.thinking = { turn: d.turn, text: th }
@@ -5162,6 +5193,12 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         : ''
       // 工具调用那一轮的正文不会被当成最终回复，但慢工具等待时可以先拿它当提示。
       st.toolText = toolText
+      // DSH 内置工具（如 bash / 读文件 / 搜索）不走 Aurabot 的 tool.slow 包装，
+      // 在这里给带过渡正文的 tool-call 挂同一套 1.5s 慢工具提示；
+      // 若轮次在 1.5s 内结束，turn/end 的 clearSlowNotices 会自动取消。
+      if (hasToolCall && toolText && !raw) {
+        scheduleToolSlowNotice(key, chatId, toolText, st, activeTurn)
+      }
       // chat.everyStep='auto' 的判据：这一轮出现过工具调用就不逐段发（过程话并进最终回复），
       // 纯对话轮才分条。只看结构，不猜语义。
       if (hasToolCall) st.sawToolCall = true
@@ -5219,6 +5256,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     }
     if (event.type === 'turn/end') {
       st.sawToolCall = false
+      st.activeTurn = null
       slowNoticeSent.delete(key)
       clearSlowNotices(key)
       const turnToken = st.turnToken
