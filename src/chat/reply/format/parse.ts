@@ -75,12 +75,7 @@ export function parseReply(text, options) {
       replyTo = ''
     }
   }
-  let bubbles = splitReplyMessages(raw, Boolean(options?.modelReply))
-  if (options?.modelReply && bubbles.length > 1) {
-    // 思考文字漏进正文时，模型会先写候选 <message>，最后再给正式那句；只留最后一个
-    const prose = raw.replace(/<message\b[^>]*>[\s\S]*?<\/message>/gi, '').replace(/\s+/g, '')
-    if (prose.length >= 4) bubbles = bubbles.slice(-1)
-  }
+  const bubbles = splitReplyMessages(raw, Boolean(options?.modelReply))
   for (const { body, framed } of bubbles) {
     const protectedCode = codeRanges(body)
     const declared: ReplyElements | undefined = options?.replyElements
@@ -183,14 +178,27 @@ export function parseReply(text, options) {
 }
 
 function dedupeBubbles(items) {
-  const norm = (s) => String(s || '').replace(/[\s\p{P}\p{S}]+/gu, '').toLowerCase()
+  const norm = (s) => String(s || '').replace(/<\/?message>/g, '').replace(/[\s\p{P}\p{S}]+/gu, '').toLowerCase()
+  const grams = (s) => {
+    const set = new Set()
+    if (s.length === 1) set.add(s)
+    for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2))
+    return set
+  }
+  const similar = (a, b) => {
+    if (!a || !b) return 0
+    if (a === b) return 1
+    const gx = grams(a)
+    const gy = grams(b)
+    let inter = 0
+    for (const g of gx) if (gy.has(g)) inter++
+    return (2 * inter) / (gx.size + gy.size)
+  }
   const out = []
   for (const item of items) {
     const prev = out[out.length - 1]
     if (item.kind === 'text' && prev && prev.kind === 'text' && !item.replyTo) {
-      const a = norm(prev.value)
-      const b = norm(item.value)
-      if (a && a === b) continue
+      if (similar(norm(prev.value), norm(item.value)) >= 0.45) continue
     }
     out.push(item)
   }

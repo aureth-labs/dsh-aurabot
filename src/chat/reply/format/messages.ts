@@ -45,8 +45,26 @@ export function splitReplyMessages(raw: string, framedOnly = false) {
   return messages
 }
 
+export function proseOutsideFrames(raw: string): string {
+  const s = String(raw || '')
+  if (!/<message\b/i.test(s)) return s.trim()
+  return s.replace(/<message\b[^>]*>[\s\S]*?<\/message>/gi, '').trim()
+}
+
 export function replyMessageFrames(raw: string): string {
-  return splitReplyMessages(raw, true)
+  const s = String(raw || '')
+  let cut = 0
+  if (/<message\b/i.test(s)) {
+    const re = /<message\b[^>]*>[\s\S]*?<\/message>/gi
+    let prevEnd = 0
+    let m: RegExpExecArray | null
+    while ((m = re.exec(s)) !== null) {
+      // 思考文字漏进正文时，前面的 <message> 是草稿：只留最后一段正文之后的
+      if (s.slice(prevEnd, m.index).trim()) cut = m.index
+      prevEnd = m.index + m[0].length
+    }
+  }
+  return splitReplyMessages(cut ? s.slice(cut) : s, true)
     .map((part) => '<message>' + part.body + '</message>')
     .join('')
 }
