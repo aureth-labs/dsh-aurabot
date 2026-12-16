@@ -13,7 +13,7 @@ import {
   takeInterim,
   rescueFromThinking,
 } from './steps.ts'
-import { replyMessageFrames } from '../../../../src/chat/reply/format/messages.ts'
+import { replyMessageFrames, proseOutsideFrames } from '../../../../src/chat/reply/format/messages.ts'
 import {
   markerApplies,
   extractMarkedReply,
@@ -162,11 +162,13 @@ export function createTurnEvents({
         const flag = parseInterruptibleTag(`${th || ''}\n${body || ''}`)
         if (flag !== null) st.turnToken.interruptible = flag
       }
-      const raw = internal
+      let raw = internal
         ? hasToolCall
           ? ''
           : body
         : stripImageNotes(assistantReplyText(d.message, requireMarker))
+      // 思考文字漏进正文的步骤，<message> 只是草稿，别当成工具调用前的回复发出去
+      if (!internal && hasToolCall && raw && proseOutsideFrames(body)) raw = ''
       if (!internal && !hasToolCall && body) st.rawReplyText = body
       if (requireMarker && body && !hasToolCall)
         st.missingReplyMarker = !extractMarkedReply(body).found

@@ -170,10 +170,39 @@ export function parseReply(text, options) {
   }
 
   if (items.length === 0) return { silent: true, items: [] }
+  const deduped = dedupeBubbles(items)
   return {
     silent: false,
-    items: bubbles.some((bubble) => bubble.framed) ? items : capBubbles(items),
+    items: bubbles.some((bubble) => bubble.framed) ? deduped : capBubbles(deduped),
   }
+}
+
+function dedupeBubbles(items) {
+  const norm = (s) => String(s || '').replace(/<\/?message>/g, '').replace(/[\s\p{P}\p{S}]+/gu, '').toLowerCase()
+  const grams = (s) => {
+    const set = new Set()
+    if (s.length === 1) set.add(s)
+    for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2))
+    return set
+  }
+  const similar = (a, b) => {
+    if (!a || !b) return 0
+    if (a === b) return 1
+    const gx = grams(a)
+    const gy = grams(b)
+    let inter = 0
+    for (const g of gx) if (gy.has(g)) inter++
+    return (2 * inter) / (gx.size + gy.size)
+  }
+  const out = []
+  for (const item of items) {
+    if (item.kind === 'text' && !item.replyTo) {
+      const v = norm(item.value)
+      if (out.some((p) => p.kind === 'text' && !p.replyTo && similar(norm(p.value), v) >= 0.45)) continue
+    }
+    out.push(item)
+  }
+  return out
 }
 
 function parseReplyElements(
