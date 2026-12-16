@@ -783,7 +783,7 @@ export function cleanOutboundText(text, { warn, promptSources, fingerprint, user
 }
 
 /** 出站正文上限：模型失控时（2026-11-13 08:02 一次吐出 48263 字「在吗」）别把整段原样发给聊天平台。 */
-export const MAX_OUTBOUND_CHARS = 1500
+export const MAX_OUTBOUND_CHARS = 3500
 
 /** 超过上限就把文字段按顺序截断，引用/@/媒体段原样保留。 */
 export function capOutboundSegments (message, max = MAX_OUTBOUND_CHARS) {
@@ -920,6 +920,7 @@ export function parseReply(text, options) {
     const value = stripSilenceMarks(stripMarkdown(tidyPunctuation(raw)))
     return { silent: !value, items: value ? [{ kind: 'voice', value }] : [] }
   }
+  const maxBubbleChars = Number.isFinite(Number(options?.maxBubbleChars)) && Number(options.maxBubbleChars) > 0 ? Math.floor(Number(options.maxBubbleChars)) : MAX_BUBBLE_CHARS
   const items = []
   let replyTo = '' // 等着挂到下一条气泡上的「引用回复」编号
   const attach = (from) => {
@@ -946,7 +947,7 @@ export function parseReply(text, options) {
       let m
       while ((m = re.exec(part)) !== null) {
         let from = items.length
-        pushText(items, part.slice(last, m.index))
+        pushText(items, part.slice(last, m.index), maxBubbleChars)
         attach(from)
         from = items.length
         if (m[0].startsWith('<poke')) {
@@ -963,7 +964,7 @@ export function parseReply(text, options) {
         last = re.lastIndex
       }
       const from = items.length
-      pushText(items, part.slice(last))
+      pushText(items, part.slice(last), maxBubbleChars)
       attach(from)
     }
   }
@@ -975,22 +976,30 @@ export function parseReply(text, options) {
     quoted = true
   }
   if (items.length === 0) return { silent: true, items: [] }
-  return { silent: false, items: capBubbles(items) }
+  return { silent: false, items: capBubbles(items, maxBubbleChars) }
 }
 
 const MAX_BUBBLES = 5
+export const MAX_BUBBLE_CHARS = 1000
 
-/** 优先合并靠后的相邻文字，尽量收在 5 条内。媒体和新的引用各自保留位置。 */
-function capBubbles(items) {
+/** 优先合并靠后的相邻文字，尽量收在 5 条内；不把分段重新粘成 > maxBubbleChars 的巨型单条。 */
+function capBubbles(items, maxBubbleChars = MAX_BUBBLE_CHARS) {
   let excess = items.filter(item => item.kind === 'text').length - MAX_BUBBLES
   if (excess <= 0) return items
 
   // 从后往前挑可以合并的边界，纯文字仍然先保留前四条。
   const joinPrevious = new Set()
+  let suffixLen = 0
   for (let i = items.length - 1; i > 0 && excess > 0; i--) {
-    if (items[i].kind === 'text' && !items[i].replyTo && items[i - 1].kind === 'text') {
+    const curLen = joinPrevious.has(i + 1) ? suffixLen : String(items[i].value || '').length
+    const prev = items[i - 1]
+    if (items[i].kind === 'text' && !items[i].replyTo && prev.kind === 'text'
+      && String(prev.value || '').length + 1 + curLen <= maxBubbleChars) {
       joinPrevious.add(i)
+      suffixLen = String(prev.value || '').length + 1 + curLen
       excess--
+    } else {
+      suffixLen = 0
     }
   }
   const out = []
@@ -1002,6 +1011,65 @@ function capBubbles(items) {
     out.push({ ...first, value: lines.join('\n') })
   }
   return out
+}
+
+function splitOversizedLine(line, maxChars) {
+  const out = []
+  let rest = line
+  while (rest.length > maxChars) {
+    const win = rest.slice(0, maxChars)
+    let cut = -1
+    for (const m of win.matchAll(/[。！？!?；;]/g)) cut = m.index + 1
+    if (cut < Math.floor(maxChars * 0.4)) {
+      for (const m of win.matchAll(/[，,、：:\s]/g)) cut = m.index + 1
+    }
+    if (cut <= 0) cut = maxChars
+    const head = rest.slice(0, cut).trimEnd()
+    if (head) out.push(head)
+    rest = rest.slice(cut).trimStart()
+  }
+  if (rest) out.push(rest)
+  return out
+}
+
+/**
+ * 超长文本按空行、换行、句末标点自动拆成每段不超过 maxChars 的气泡，避免单条刷屏过长。
+ */
+export function splitLongText(text, maxChars = MAX_BUBBLE_CHARS) {
+  const t = String(text || '').trim()
+  if (!t) return []
+  if (t.length <= maxChars) return [t]
+  const atoms = []
+  const paras = t.split(/\n{2,}/).filter(Boolean)
+  for (let pi = 0; pi < paras.length; pi++) {
+    const p = paras[pi]
+    const pSep = pi === 0 ? '' : '\n\n'
+    if (p.length <= maxChars) {
+      atoms.push({ sep: pSep, part: p })
+      continue
+    }
+    const lines = p.split('\n').filter(Boolean)
+    for (let li = 0; li < lines.length; li++) {
+      const l = lines[li]
+      const lSep = li === 0 ? pSep : '\n'
+      if (l.length <= maxChars) {
+        atoms.push({ sep: lSep, part: l })
+        continue
+      }
+      const chunks = splitOversizedLine(l, maxChars)
+      chunks.forEach((c, ci) => atoms.push({ sep: ci === 0 ? lSep : '', part: c }))
+    }
+  }
+  const bubbles = []
+  let cur = ''
+  for (const { sep, part } of atoms) {
+    if (!part) continue
+    if (!cur) { cur = part; continue }
+    if (cur.length + sep.length + part.length <= maxChars) cur += sep + part
+    else { bubbles.push(cur); cur = part }
+  }
+  if (cur) bubbles.push(cur)
+  return bubbles
 }
 
 /**
@@ -1041,14 +1109,19 @@ export function itemsToLine(items, resolveSticker = () => null) {
     .join(' ')
 }
 
-function pushText(items, s) {
+function pushText(items, s, maxBubbleChars = MAX_BUBBLE_CHARS) {
   // 写坏的引用标签直接去掉；混在正文里的沉默标记也全部剥掉，整行只剩标记时按沉默跳过。
   const raw = String(s || '').replace(/<\/?reply[^>]*>/g, '')
   const t = stripSilenceMarks(stripMarkdown(tidyPunctuation(raw)))
   if (!t || isSilence(t)) return
   // 代码块在 stripMarkdown 之后围栏就没了，必须在原文里先判断，整段保留不拆行。
-  const lines = /```|~~~/.test(raw) ? [t] : splitLines(t)
-  for (const line of lines) if (!isSilence(line)) items.push({ kind: 'text', value: line })
+  const isCode = /```|~~~/.test(raw)
+  const lines = isCode ? [t] : splitLines(t)
+  for (const line of lines) {
+    if (isSilence(line)) continue
+    const chunks = !isCode && line.length > maxBubbleChars ? splitLongText(line, maxBubbleChars) : [line]
+    for (const chunk of chunks) if (!isSilence(chunk)) items.push({ kind: 'text', value: chunk })
+  }
 }
 
 /** 对方是不是明确要她发语音（「用语音说」「发个语音」「语音回我」……）。 */
