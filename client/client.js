@@ -5695,7 +5695,9 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
               ])),
             h(Row, { label: '近似去重阈值', hint: '分条时，若这一段和上一段字面重合超过这个比例，就按「同一件事说两遍」处理：后一段顶掉前一段，只发一条。0.45 是实测的中间线（真重复 0.49 / 真补充 0.03）；设 1 等于关掉' },
               f.num('chat.dupSimilarity', { min: 0, max: 1, step: 0.05 })),
-          )),
+          ),
+          h(Row, { label: '模型报错提示', hint: '模型限流、503、超时等异常导致本轮无回复时，在当前聊天发一条简短错误码提示（脱敏，不暴露接口详情）' },
+            f.sw('chat.errorNotice'))),
 
         // ===== 折叠区：其余所有组/设置项 =====
 
