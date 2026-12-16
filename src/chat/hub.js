@@ -4544,7 +4544,6 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
       const gid = addr.id
       groupEngaged.delete(gid)
       groupEngagedRun.delete(gid)
-      groupInterjects.set(gid, [...(groupInterjects.get(gid) || []), Date.now()].slice(-60))
     }
     return { silent: true, sentCount: 0, failed: 0, errors: [], sent: '', missedAt: [] }
   }
@@ -5070,10 +5069,16 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     }
     if (inGroup) {
       const gid = chatGid
-      const said = (groupSaid.get(gid) || []).filter((t) => Date.now() - t < 3600_000)
-      said.push(Date.now())
+      const now = Date.now()
+      const said = (groupSaid.get(gid) || []).filter((t) => now - t < 3600_000)
+      said.push(now)
       groupSaid.set(gid, said)
-      groupEngaged.set(gid, Date.now() + ENGAGE_MS) // 在群里说了话 = 加入了话题
+      groupEngaged.set(gid, now + ENGAGE_MS) // 在群里说了话 = 加入了话题
+      if (opts.turnMode === 'interject') {
+        const arr = (groupInterjects.get(gid) || []).filter((t) => now - t < 3600_000)
+        arr.push(now)
+        groupInterjects.set(gid, arr)
+      }
     }
     if (!opts.deliveryReceipt && sentTexts.length && typeof opts.onDelivered === 'function') {
       try { opts.onDelivered() } catch (error) { log.warn('发送回执处理出错：', error.message) }
@@ -5348,6 +5353,9 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
       const proactive = Boolean(st.proactive)
       st.proactive = st.pendingProactive || false
       st.pendingProactive = false
+      const turnMode = st.turnMode || ''
+      st.turnMode = st.pendingTurnMode || ''
+      st.pendingTurnMode = ''
       const onTurnEnd = st.onTurnEnd
       st.onTurnEnd = st.pendingOnTurnEnd || null
       st.pendingOnTurnEnd = null
@@ -5398,7 +5406,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
       // 发完再放开：发送期间来的消息也攒到下一段。
       // 没有中间段在发的时候就走原来的路径（同步开始、release 跟着这一条走），时序和以前一模一样；
       // 只有前面真有中间段没发完时才排队，保证最后一段一定是最后一条（#214 review）。
-      const sendLast = () => deliver(chatId, text, { wantVoice, autoReply, replyRefs, userText: st.lastText || '', own: true, deliveryReceipt: receipt, fromThinking, incomingReply: Boolean(turnToken), ...(proactive ? { proactive: true, origin: 'speak-up' } : {}) })
+      const sendLast = () => deliver(chatId, text, { wantVoice, autoReply, replyRefs, userText: st.lastText || '', own: true, deliveryReceipt: receipt, fromThinking, incomingReply: Boolean(turnToken), turnMode, ...(proactive ? { proactive: true, origin: 'speak-up' } : {}) })
         .then((result) => {
           try {
             onTurnEnd?.({
@@ -7379,11 +7387,6 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     const gid = p.chat.groupId
     const groupKey = groupContextKey(chatId)
     groupEngagedRun.set(gid, p.mode === 'engaged' ? (groupEngagedRun.get(gid) || 0) + 1 : 0)
-    if (p.mode === 'interject') {
-      const arr = (groupInterjects.get(gid) || []).filter((t) => Date.now() - t < 3600_000)
-      arr.push(Date.now())
-      groupInterjects.set(gid, arr)
-    }
     // 必回也按小时记账：这段里只要有群友（非主人）@/叫到她就记一次；主人触发的不计入（主人除外）
     if (p.mode === 'must' && ![...p.senders].some((id) => isOwner(ownerRef(), id, chatPlatform(p.chat)))) {
       const arr = (groupMusts.get(gid) || []).filter((t) => Date.now() - t < 3600_000)
@@ -7451,6 +7454,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
           contextEntryIds: p.contextEntryIds,
           steer: stillRunning,
           turnToken,
+          turnMode: p.mode,
           archiveMessages: p.archiveMessages,
           directRequester: p.directRequester,
           migrationReceipts: p.migrationReceipts,
@@ -7500,6 +7504,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         replyRefs: p.replyRefs,
         contextEntryIds: p.contextEntryIds,
         turnToken,
+        turnMode: p.mode,
         archiveMessages: p.archiveMessages,
         directRequester: p.directRequester,
         migrationReceipts: p.migrationReceipts,
@@ -8036,6 +8041,9 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         st.turnSeq = ++turnSeqCounter
       }
     }
+    if (queuedNextTurn) st.pendingTurnMode = opts.turnMode || ''
+    else if (steer) { if (opts.turnMode === 'must') st.turnMode = 'must' }
+    else st.turnMode = opts.turnMode || ''
     // 上一句也留着：这一句太短（「嗯嗯」「然后呢」）时一起拿去想起相关的事
     if (st.lastText) { st.prevText = st.lastText; st.prevInputMessageId = st.lastInputMessageId }
     st.lastText = userText.slice(-600)
