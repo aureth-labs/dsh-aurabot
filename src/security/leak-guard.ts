@@ -304,11 +304,23 @@ export function promptFingerprint(sources = [], userText = '') {
   return grams
 }
 
-export function promptTextRanges(text, grams) {
+export function promptTextRanges(
+  text,
+  grams,
+  nonTextRanges: readonly { start: number; end: number }[] = [],
+) {
   const ranges = memoryPromptRanges(text)
   if (!grams?.size) return ranges
-  const { chars, starts, ends } = normalizeForMatch(text)
   const raw = String(text ?? '')
+
+  // These ordered, non-overlapping ranges are structured controls, not visible text.
+  // Preserve offsets and match surrounding text as if the controls were absent.
+  let comparison = '', offset = 0
+  for (const range of nonTextRanges) {
+    comparison += raw.slice(offset, range.start) + ' '.repeat(range.end - range.start)
+    offset = range.end
+  }
+  const { chars, starts, ends } = normalizeForMatch(comparison + raw.slice(offset))
   const hits = []
   for (const size of [PROMPT_MATCH_LENGTH, PROMPT_MATCH_LENGTH - 2]) {
     for (let i = 0; i + size <= chars.length; i++) {
@@ -328,7 +340,14 @@ export function promptTextRanges(text, grams) {
   for (const range of merged) {
     while (range.start > 0 && isSkip(raw[range.start - 1])) range.start--
     while (range.end < raw.length && isSkip(raw[range.end])) range.end++
-    ranges.push(range)
+    let start = range.start
+    for (const control of nonTextRanges) {
+      if (control.end <= start) continue
+      if (control.start >= range.end) break
+      if (start < control.start) ranges.push({ start, end: control.start })
+      start = control.end
+    }
+    if (start < range.end) ranges.push({ start, end: range.end })
   }
   ranges.sort((a, b) => a.start - b.start || b.end - a.end)
   return ranges
