@@ -242,6 +242,9 @@ export async function runCommand(cmd, msg, deps) {
       })
       const globalSel = cfg.model?.provider && cfg.model?.model ? cfg.model : null
       const def = deps.defaultModel?.()
+      const formatModelList = (current) => list.slice(0, 20)
+        .map((m, i) => `${i + 1}. ${label(m)}${current && m.provider === current.provider && m.model === current.model ? '  ← 当前' : ''}`)
+        .join('\n')
 
       if (!cmd.arg) {
         const chatSel = scope ? resolveChatModel(cfg, msg, list) : null
@@ -257,15 +260,19 @@ export async function runCommand(cmd, msg, deps) {
           ? `\n发 /model 序号 只换${scope.label}，/model 默认 恢复跟随，/model 全局 序号 改全局`
           : '\n发 /model 序号 换，/model 默认 跟随 DSH'
         if (!list.length) return head + '\n（拿不到模型列表）'
-        return head + '\n' + list.slice(0, 20).map((m, i) => `${i + 1}. ${label(m)}${effective && m.provider === effective.provider && m.model === effective.model ? '  ← 当前' : ''}`).join('\n') + footer
+        return head + '\n' + formatModelList(effective) + footer
       }
 
       const globalMatch = cmd.arg.match(/^(?:全局|global)(?:\s+([\s\S]+))?$/i)
       if (globalMatch) {
         const sub = String(globalMatch[1] || '').trim()
         if (!sub) {
-          const gText = globalSel ? globalSel.model : `跟随 DSH 默认${def ? '（' + def.model + '）' : ''}`
-          return `全局模型：${gText}\n发 /model 全局 序号 改全局模型，/model 全局 默认 恢复跟随 DSH`
+          const head = globalSel
+            ? `全局模型：${globalSel.model}`
+            : `全局模型：跟随 DSH 默认${def ? '（' + def.model + '）' : ''}`
+          const footer = '\n发 /model 全局 序号 改全局模型，/model 全局 默认 恢复跟随 DSH'
+          if (!list.length) return head + '\n（拿不到模型列表）' + footer
+          return head + '\n' + formatModelList(globalSel) + footer
         }
         if (/^(默认|default|auto|跟随)$/i.test(sub)) {
           setConfig({ ...cfg, model: { ...cfg.model, provider: '', model: '' } })

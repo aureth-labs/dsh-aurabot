@@ -118,10 +118,13 @@ test('/model：默认按私聊或群独立绑定，支持 /model 全局 单独�
   assert.equal(cfg().chatModels.privates[priv.userId], undefined)
   assert.equal(cfg().chatModels.groups[grp.groupId].model, 'deepseek-pro')
 
-  // /model 全局：显式改全局与恢复默认
+  // /model 全局：显式改全局与恢复默认（不带参数时也展示可选列表并标出当前项）
   assert.match(await runCommand(parseCommand('/model 全局 1'), grp, d), /全局模型已换成 DeepSeek Flash/)
   assert.deepEqual([cfg().model.provider, cfg().model.model], ['deepseek-account', 'deepseek-flash'])
-  assert.match(await runCommand(parseCommand('/model 全局'), grp, d), /全局模型：deepseek-flash/)
+  const globalList = await runCommand(parseCommand('/model 全局'), grp, d)
+  assert.match(globalList, /全局模型：deepseek-flash/)
+  assert.match(globalList, /1\. DeepSeek Flash（deepseek-flash）  ← 当前/)
+  assert.match(globalList, /2\. DeepSeek Pro（deepseek-pro）/)
   assert.match(await runCommand(parseCommand('/model 全局 默认'), grp, d), /全局模型已换回跟随 DSH 默认/)
   assert.equal(cfg().model.model, '')
 })
