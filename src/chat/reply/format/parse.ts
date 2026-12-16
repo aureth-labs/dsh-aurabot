@@ -196,9 +196,9 @@ function dedupeBubbles(items) {
   }
   const out = []
   for (const item of items) {
-    const prev = out[out.length - 1]
-    if (item.kind === 'text' && prev && prev.kind === 'text' && !item.replyTo) {
-      if (similar(norm(prev.value), norm(item.value)) >= 0.45) continue
+    if (item.kind === 'text' && !item.replyTo) {
+      const v = norm(item.value)
+      if (out.some((p) => p.kind === 'text' && !p.replyTo && similar(norm(p.value), v) >= 0.45)) continue
     }
     out.push(item)
   }
