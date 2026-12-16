@@ -83,23 +83,46 @@ test('/off /on /status /remember /reset /help', async () => {
   assert.match(await runCommand(parseCommand('/help'), priv, d), /\/silent/)
 })
 
-test('/model：看列表、按序号或名字换、换回默认', async () => {
+test('/model：默认按私聊或群独立绑定，支持 /model 全局 单独修改全局模型', async () => {
   const { d, cfg } = deps()
   d.listModels = async () => [
     { provider: 'deepseek-account', model: 'deepseek-flash', name: 'DeepSeek Flash' },
     { provider: 'deepseek-account', model: 'deepseek-pro', name: 'DeepSeek Pro' },
   ]
   d.defaultModel = () => ({ provider: 'deepseek-account', model: 'deepseek-pro' })
+
   const list = await runCommand(parseCommand('/model'), priv, d)
   assert.match(list, /跟随 DSH 默认：deepseek-pro/)
   assert.match(list, /1\. DeepSeek Flash（deepseek-flash）/)
-  assert.match(await runCommand(parseCommand('/model 1'), priv, d), /换成 DeepSeek Flash/)
-  assert.deepEqual([cfg().model.provider, cfg().model.model], ['deepseek-account', 'deepseek-flash'])
-  assert.match(await runCommand(parseCommand('/model'), priv, d), /deepseek-flash）  ← 当前/)
+
+  // 私聊切换：只写 privates[userId]，不动全局，也不会被群切换覆盖
+  assert.match(await runCommand(parseCommand('/model 1'), priv, d), /本私聊换成 DeepSeek Flash/)
+  assert.equal(cfg().model.model, '')
+  assert.deepEqual([cfg().chatModels.privates[priv.userId].provider, cfg().chatModels.privates[priv.userId].model], ['deepseek-account', 'deepseek-flash'])
+  const privList = await runCommand(parseCommand('/model'), priv, d)
+  assert.match(privList, /本私聊单独设置/)
+  assert.match(privList, /deepseek-flash）  ← 当前/)
+
+  // 群里切换：只写 groups[groupId]，保留私聊绑定
+  assert.match(await runCommand(parseCommand('/model 2'), grp, d), /这个群换成 DeepSeek Pro/)
+  assert.equal(cfg().chatModels.privates[priv.userId].model, 'deepseek-flash')
+  assert.equal(cfg().chatModels.groups[grp.groupId].model, 'deepseek-pro')
+  assert.equal(cfg().model.model, '')
+
   await runCommand(parseCommand('/换模型 pro'), priv, d)
-  assert.equal(cfg().model.model, 'deepseek-pro')
+  assert.equal(cfg().chatModels.privates[priv.userId].model, 'deepseek-pro')
   assert.match(await runCommand(parseCommand('/model gpt'), priv, d), /没找到/)
-  await runCommand(parseCommand('/model 默认'), priv, d)
+
+  // /model 默认：只清当前聊天的独立绑定，不影响另一个聊天
+  assert.match(await runCommand(parseCommand('/model 默认'), priv, d), /本私聊已恢复跟随全局/)
+  assert.equal(cfg().chatModels.privates[priv.userId], undefined)
+  assert.equal(cfg().chatModels.groups[grp.groupId].model, 'deepseek-pro')
+
+  // /model 全局：显式改全局与恢复默认
+  assert.match(await runCommand(parseCommand('/model 全局 1'), grp, d), /全局模型已换成 DeepSeek Flash/)
+  assert.deepEqual([cfg().model.provider, cfg().model.model], ['deepseek-account', 'deepseek-flash'])
+  assert.match(await runCommand(parseCommand('/model 全局'), grp, d), /全局模型：deepseek-flash/)
+  assert.match(await runCommand(parseCommand('/model 全局 默认'), grp, d), /全局模型已换回跟随 DSH 默认/)
   assert.equal(cfg().model.model, '')
 })
 
