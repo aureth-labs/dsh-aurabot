@@ -77,12 +77,37 @@ test('房间、移动、聊天和钓鱼工具使用跨平台命名', (t) => {
   assert.deepEqual(m.tools.map((x) => x.name), [
     'town_status', 'town_enter', 'town_leave', 'town_move', 'town_follow', 'town_fish_once', 'town_action_status',
     'town_stop', 'town_look', 'town_say', 'town_fishing', 'town_fish_status', 'town_fish_pull',
+    'town_list_rods', 'town_equip_rod',
     'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride',
   ])
   for (const def of m.tools) {
     assert.equal(def.parameters.type, 'object')
     assert.equal(def.parameters.additionalProperties, false)
   }
+})
+
+test('HTTP 鱼可在房外查装备和换竿，编号错误不发送写请求', async (t) => {
+  let equippedRodId = 1
+  const rods = [{ id: 1, name: '木钓竿' }, { id: 2, name: '青竹竿' }, { id: 3, name: '金鳞竿' }]
+  const m = loadModule({ routes: {
+    'GET /v1/agent/activity/rods': () => ({ ok: true, rods, equippedRodId }),
+    'PUT /v1/agent/activity/rod': ({ body }) => {
+      const rod = rods.find(r => r.id === body.rodId)
+      if (!rod) return { ok: false, error: 'NOT_FOUND', message: '鱼竿不存在' }
+      equippedRodId = rod.id
+      return { ok: true, data: { rodId: rod.id, rodName: rod.name } }
+    },
+  } })
+  t.after(m.restore)
+  assert.match((await m.tool('town_list_rods').execute({})).message, /木钓竿（已装备）/)
+  const equip = m.tool('town_equip_rod')
+  for (const rodId of [0, 2.5, '2', 32768]) assert.equal((await equip.execute({ rodId })).ok, false)
+  assert.equal(m.calls.length, 1)
+  assert.match((await equip.execute({ rodId: 3 })).message, /金鳞竿.*下一次抛竿/)
+  assert.deepEqual(m.calls[1].body, { rodId: 3 })
+  assert.match((await m.tool('town_list_rods').execute({})).message, /金鳞竿（已装备）/)
+  assert.equal((await equip.execute({ rodId: 99 })).code, 'NOT_FOUND')
+  assert.ok(m.calls.every(call => call.path.startsWith('/v1/agent/activity/rod')))
 })
 
 test('未配置 baseUrl 时不注册镇服工具，且不发请求', async (t) => {

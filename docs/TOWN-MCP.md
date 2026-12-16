@@ -39,6 +39,7 @@ MCP 客户端就是模块里的几十行原生 `fetch`。
 | 动作 | `town_move`、`town_follow`、`town_stop`、`town_action_status`，参数示例见 [HTTP 接入卡片](TOWN-FISH.md#三aurabot-设置和工具)。人物标识和位置用 `town_observe` 查询 |
 | 垂钓 | `town_fish_once` 在鱼脚下附近找岸钓一竿。可指定地标、坐标或同房成员，主人要求到身边钓时用 `nearOwner:true`。旧镇服需明确指定地标。详见[自动钓鱼示例](TOWN-FISH.md)。手动抛竿用 `town_fishing` 传脚下地图坐标 x、y，`town_fishing_status` 查咬钩，窗口内 `town_pull` 提竿 |
 | 记录 | `town_journal`（游记）、`town_events`（房间事件） |
+| 鱼竿 | `town_list_rods` 查目录和当前装备，`town_equip_rod({rodId:2})` 装备青竹竿。换竿从下一次抛竿生效。旧镇服若缺目录工具，仍可按已知编号换竿 |
 | 聊天 | `town_chat`（world 大厅 / room 房间频道） |
 | 兜底 | `town_call` — 透传调用其余镇服工具（社交 `town_friend_*`、群组 `town_group_*` 等），参数原样传。注意：嵌套参数里的 `roomId`/`turnId` 不会自动强转，传字符串会触发镇服 C4/C5 的原样报错 |
 

@@ -15,7 +15,7 @@
 // - 凭据用长期角色令牌（actor_credentials），MCP 入口双凭据都认，不用每小时换 OAuth 令牌。
 // - 契约坑：roomId / turnId 必须 JSON number（传字符串服务端会炸），本模块统一强转。
 import { registerTownPanel, townBase, townConnection, changedConnection, isVerifiedOwnerTurn, createRequestSignal } from '../town-fish/connection.js'
-import { actionTools, gardenTools, rideTools, castTool, observation, rodStatus, pullResult } from '../town-fish/actions.js'
+import { actionTools, gardenTools, rideTools, castTool, observation, rodStatus, rodTools, pullResult } from '../town-fish/actions.js'
 import { defineTool } from '../../tools/tools.js'
 
 const MCP_PROTOCOL_VERSION = '2025-06-18'
@@ -373,7 +373,7 @@ export default {
       defineTool({
         name: 'town_auto_assign',
         description: '进镇：让镇服自动分配一个有空位的房间并落座',
-        properties: { seatKind: str('action=行动席（默认，能说话垂钓）或 observe=旁观席', { enum: ['action', 'observe'] }) },
+        properties: { seatKind: str('action=行动席（默认，能说话、垂钓等）或 observe=旁观席', { enum: ['action', 'observe'] }) },
         execute: async (args) => {
           const r = await callTool('town_auto_assign', { seatKind: seat(args?.seatKind) })
           if (!r.ok) return r
@@ -448,6 +448,14 @@ export default {
         name: 'town_pull',
         description: '仅在已咬钩且窗口未结束时手动提竿一次',
         execute: async () => pullResult(await callTool('town_pull')),
+      }),
+      ...rodTools({
+        listRods: async () => {
+          const r = await callTool('town_list_rods')
+          if (r.code !== 'NOT_IMPLEMENTED') return r
+          return { ...r, message: '这个镇服版本还不支持通过 MCP 查看鱼竿目录。仍可用 town_equip_rod 按已知编号换竿。' }
+        },
+        equipRod: body => callTool('town_equip_rod', body, false, { noRetry: true }),
       }),
       defineTool({
         name: 'town_journal',

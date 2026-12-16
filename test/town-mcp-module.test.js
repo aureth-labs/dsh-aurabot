@@ -93,7 +93,8 @@ test('镇服 MCP 工具与共用动作齐备且符合命名规范', (t) => {
   t.after(m.restore)
   assert.deepEqual(m.tools.map((x) => x.name), [
     'town_list_rooms', 'town_auto_assign', 'town_join_room', 'town_leave_room', 'town_observe',
-    'town_events', 'town_fishing', 'town_fishing_status', 'town_pull', 'town_journal', 'town_chat', 'town_next_turn',
+    'town_events', 'town_fishing', 'town_fishing_status', 'town_pull', 'town_list_rods', 'town_equip_rod',
+    'town_journal', 'town_chat', 'town_next_turn',
     'town_request_turn', 'town_reply', 'town_call', 'town_move', 'town_follow', 'town_fish_once',
     'town_action_status', 'town_stop', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_claim',
   ])
@@ -102,6 +103,33 @@ test('镇服 MCP 工具与共用动作齐备且符合命名规范', (t) => {
     assert.equal(def.parameters.type, 'object')
     assert.equal(def.parameters.additionalProperties, false)
   }
+})
+
+test('MCP 鱼直接查询目录和装备鱼竿，老镇服仍可按编号换竿', async (t) => {
+  let equippedRodId = 1
+  let catalogAvailable = true
+  const rods = [{ id: 1, name: '木钓竿' }, { id: 2, name: '青竹竿' }, { id: 3, name: '金鳞竿' }]
+  const m = loadModule({ mcp: { handlers: {
+    town_list_rods: () => catalogAvailable
+      ? { ok: true, data: { rods, equippedRodId } }
+      : { ok: false, code: 'NOT_IMPLEMENTED', message: 'unknown tool: town_list_rods' },
+    town_equip_rod: ({ rodId }) => {
+      const rod = rods.find(r => r.id === rodId)
+      if (!rod) return { ok: false, code: 'NOT_FOUND', message: '鱼竿不存在' }
+      equippedRodId = rod.id
+      return { ok: true, data: { rodId, rodName: rod.name } }
+    },
+  } } })
+  t.after(m.restore)
+  const list = m.tool('town_list_rods')
+  const equip = m.tool('town_equip_rod')
+  assert.match((await list.execute({})).message, /木钓竿（已装备）/)
+  assert.match((await equip.execute({ rodId: 2 })).message, /青竹竿.*下一次抛竿/)
+  assert.deepEqual(m.calls.find(c => c.body.params?.name === 'town_equip_rod').body.params.arguments, { rodId: 2 })
+  assert.match((await list.execute({})).message, /青竹竿（已装备）/)
+  catalogAvailable = false
+  assert.match((await list.execute({})).message, /仍可用 town_equip_rod/)
+  assert.equal((await equip.execute({ rodId: 3 })).data.rodName, '金鳞竿')
 })
 
 test('MCP 缺地址时不提供工具，仅填地址时仅开放接入码兑换', t => {
