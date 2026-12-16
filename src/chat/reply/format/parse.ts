@@ -2,7 +2,7 @@ import { fromSatori } from '../../../core/message/satori/satori.ts'
 import type { ReplyElements } from '../../../types/adapter/bot.ts'
 import { select, toText } from '../../../core/message/element/element.ts'
 import { fencedParts } from './code-fences.ts'
-import { splitReplyMessages } from './messages.ts'
+import { replyElementMarkup, splitReplyMessages } from './messages.ts'
 import { stripMoodTags } from './mood-tag.ts'
 import { stripAffinityTags } from './affinity-tag.ts'
 import { stripInterruptibleTags } from './interruptible-tag.ts'
@@ -181,16 +181,7 @@ function parseReplyElements(
   ranges: ReturnType<typeof codeRanges>,
   declared?: ReplyElements,
 ) {
-  const markup = body.replace(/<[^<>]*>|[<>]/g, (tag, offset) => {
-    if (insideCode(ranges, offset, offset + tag.length))
-      return tag.replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-    const legacy = /^<(at|reply|sticker):([^<>"]+)>$/i.exec(tag)
-    if (legacy && !(declared && Object.hasOwn(declared, tag.slice(1, -1)))) {
-      const attr = ['at', 'reply'].includes(legacy[1]) ? 'id' : 'name'
-      return '<' + legacy[1] + ' ' + attr + '="' + legacy[2].trim() + '"/>'
-    }
-    return tag
-  })
+  const markup = replyElementMarkup(body, ranges, declared)
   return fromSatori(markup, (type) => acceptsReplyElement(type, declared))
 }
 

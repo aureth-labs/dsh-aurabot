@@ -12,6 +12,8 @@ export function decodeEntities(value: string): string {
   })
 }
 
+type Span = { start: number; end: number }
+
 type Frame = {
   start: number
   contentStart: number
@@ -80,11 +82,24 @@ export function messageRanges(source: string): MessageRange[] {
   return ranges
 }
 
+export function topLevelSelfClosingRanges(
+  source: string,
+  type: string,
+  accept?: (type: string) => boolean,
+): Span[] {
+  const ranges: Span[] = []
+  parseElements(source, undefined, undefined, accept, (name, span) => {
+    if (name === type) ranges.push(span)
+  })
+  return ranges
+}
+
 function parseElements(
   source: string,
   discard?: Discard,
   message?: (range: MessageRange) => void,
   accept?: (type: string) => boolean,
+  selfClosing?: (type: string, span: Span) => void,
 ): Element[] {
   const input = String(source ?? '')
   const root: Element[] = []
@@ -192,6 +207,7 @@ function parseElements(
     if (empty && message && !stack.length && type === 'message' && !Object.keys(attrs).length) {
       message({ start: frame.start, contentStart: cursor, contentEnd: cursor, end: cursor })
     }
+    if (empty && !stack.length) selfClosing?.(type, { start: frame.start, end: cursor })
     if (empty || type === 'br') append(finish(frame))
     else stack.push(frame)
   }

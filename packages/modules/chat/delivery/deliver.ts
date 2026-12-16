@@ -180,9 +180,20 @@ export function createDeliver(deps: DeliverDeps) {
     if (isDisposed()) return
     const cfg = getConfig()
     const rawReply = String(opts.rawReply ?? text ?? '')
+    const ownerPrivate = opts.modelReply && isOwnerRoom(cfg, chatId)
     // Model markup must never bypass the file tool's recipient checks.
-    const allowLocal = !opts.modelReply || (isOwnerRoom(cfg, chatId) &&
+    const allowLocal = !opts.modelReply || (ownerPrivate &&
       cfg.ownerLevel === 'full' && permits(cfg, 5, 'localSend'))
+    const knownStickerIds =
+      opts.modelReply && opts.voice !== true && cfg.stickers.enabled && !ownerPrivate && stickers?.match
+        ? new Map<string, boolean>()
+        : undefined
+    // Cache validation across the raw reply cleanup passes. Sending still resolves the asset.
+    const isKnownStickerId = knownStickerIds && ((id: string) => {
+      if (!knownStickerIds.has(id)) knownStickerIds.set(id, stickers.match('id:' + id)?.md5 === id)
+      return knownStickerIds.get(id) === true
+    })
+    const rawCleaning = () => ({ ...cleaningFor(chatId), isKnownStickerId })
     const token = opts.replyToken
     const endScene =
       opts.modelReply &&
@@ -200,7 +211,7 @@ export function createDeliver(deps: DeliverDeps) {
     }
     text = cleanOutboundText(
       stripInterruptibleTags(stripAffinityTags(stripMoodTags(text))),
-      cleaningFor(chatId),
+      rawCleaning(),
     )
     let replyChanged = false
     if (text.trim() && hooks?.reply) {
@@ -218,7 +229,7 @@ export function createDeliver(deps: DeliverDeps) {
     if (isDisposed()) return
 
     const beforeClean = text
-    const cleaning = cleaningFor(chatId)
+    const cleaning = rawCleaning()
     text = cleanOutboundText(text, {
       ...cleaning,
       onPromptDecision: (allow) => {
@@ -229,7 +240,7 @@ export function createDeliver(deps: DeliverDeps) {
     if (
       cfg.chat?.acpSanitize?.modelFallback === true &&
       beforeClean.trim() &&
-      hasSuspectTagShape(beforeClean)
+      hasSuspectTagShape(beforeClean, isKnownStickerId, cleaning.replyElements)
     ) {
       text = await acpModelFallback(chatId, text, cfg, beforeClean)
     }
@@ -253,7 +264,7 @@ export function createDeliver(deps: DeliverDeps) {
       text = guarded.text
     }
     const r = parseReply(text, {
-      ...cleaningFor(chatId),
+      ...rawCleaning(),
       voice: opts.voice === true,
       modelReply: opts.modelReply,
     })

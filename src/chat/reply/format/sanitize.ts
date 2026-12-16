@@ -10,7 +10,8 @@ import {
 } from '../../../security/leak-guard.ts'
 import { stripMarkers } from '../context/reply-marker.ts'
 import { fenceRanges } from './code-fences.ts'
-import { discardedElementRanges } from '../../../core/message/element/parse.ts'
+import { framedMessageRanges, replyElementMarkup } from './messages.ts'
+import { discardedElementRanges, topLevelSelfClosingRanges } from '../../../core/message/element/parse.ts'
 import {
   codeRanges,
   insideCode,
@@ -21,6 +22,7 @@ import {
 } from './tool-ranges.ts'
 export { codeRanges, insideCode, hasInvalidVoiceMarkup } from './tool-ranges.ts'
 export type ToolTextRangesOptions = Partial<Record<'ownerPrivate', any>>
+type StickerIdCheck = (id: string) => boolean
 export type CleanOutboundTextOptions = Partial<
   Record<
     | 'warn'
@@ -33,7 +35,7 @@ export type CleanOutboundTextOptions = Partial<
     | 'onRanges',
     any
   >
-> & { replyElements?: ReplyElements }
+> & { replyElements?: ReplyElements; isKnownStickerId?: StickerIdCheck }
 
 export const SILENCE = '[沉默]'
 
@@ -299,8 +301,39 @@ const ACP_ATTR_TAIL =
 
 const ACP_TIME_TAIL = /(?:^|[\s(【\[])\d{1,4}-\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2}:\d{2}\s*">/g
 
-export function hasSuspectTagShape(text) {
-  const s = String(text || '').replace(/<quote\s+id=["']-?\d+["']\s*\/>/g, '')
+// Only an eligible direct child of a real message frame becomes a sticker item.
+function stickerControlRanges(
+  raw: string,
+  isKnownStickerId?: StickerIdCheck,
+  replyElements?: ReplyElements,
+) {
+  if (!isKnownStickerId || !raw.includes('<sticker')) return []
+  const ranges: Array<{ start: number; end: number }> = []
+  for (const { contentStart, contentEnd } of framedMessageRanges(raw)) {
+    const content = raw.slice(contentStart, contentEnd)
+    const startTrimmed = content.trimStart()
+    const body = startTrimmed.trimEnd()
+    const bodyStart = contentStart + content.length - startTrimmed.length
+    const tags = new Map<number, { start: number; end: number; id: string }>()
+    const markup = replyElementMarkup(body, codeRanges(body), replyElements, (tag, offset, start) => {
+      const id = /^<sticker\s+id\s*=\s*(["'])([a-f0-9]{32})\1\s*\/>$/.exec(tag)?.[2]
+      if (id) tags.set(start, { start: bodyStart + offset, end: bodyStart + offset + tag.length, id })
+    })
+    if (!tags.size) continue
+    for (const { start } of topLevelSelfClosingRanges(markup, 'sticker', (type) =>
+      acceptsReplyElement(type, replyElements),
+    )) {
+      const tag = tags.get(start)
+      if (tag && isKnownStickerId(tag.id)) ranges.push({ start: tag.start, end: tag.end })
+    }
+  }
+  return ranges
+}
+
+export function hasSuspectTagShape(text, isKnownStickerId?: StickerIdCheck, replyElements?: ReplyElements) {
+  const raw = String(text || '')
+  const s = withoutToolRanges(raw, stickerControlRanges(raw, isKnownStickerId, replyElements))
+    .replace(/<quote\s+id=["']-?\d+["']\s*\/>/g, '')
   return (
     /<\s*\/?\s*[A-Za-z][\w:-]*\s+[\w:-]+\s*=/i.test(s) || /=\s*"[^"]*"\s+[\w:-]+\s*=\s*"/i.test(s)
   )
@@ -488,6 +521,7 @@ export function cleanOutboundText(
     onPromptDecision,
     onRanges,
     replyElements,
+    isKnownStickerId,
   }: CleanOutboundTextOptions = {},
 ) {
   const active = currentPromptSources()
@@ -537,6 +571,7 @@ export function cleanOutboundText(
       : promptTextRanges(
           toolClean,
           fingerprint || promptFingerprint(sources, userText ?? active?.userText ?? ''),
+          stickerControlRanges(toolClean, isKnownStickerId, replyElements),
         )
   ).sort((a, b) => a.start - b.start || b.end - a.end)
   const promptClean = withoutToolRanges(toolClean, prompts)

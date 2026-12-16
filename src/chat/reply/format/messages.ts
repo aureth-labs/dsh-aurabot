@@ -1,8 +1,47 @@
 import { messageRanges } from '../../../core/message/element/parse.ts'
+import type { ReplyElements } from '../../../types/adapter/bot.ts'
 import { codeRanges, insideCode } from './tool-ranges.ts'
 
 export const MESSAGE_FORMAT =
   '使用 Satori 消息格式。每条要发的话都放在一对 <message> 和 </message> 里。块外内容不投递；块内的纯文字可省略 <text>，按当前会话支持的元素选用标签。图片、文件、视频分别用 <img src="…"/>、<file src="…"/>、<video src="…"/>，可与文字放在同一条里。分两条时写 <message>第一句话</message><message>第二句话</message>。在块内贴代码可直接用 Markdown 围栏和真实换行，围栏内的标签按文字发送。其余正文可用 <br/> 换行，字面的 &、<、> 分别写为 &amp;、&lt;、&gt;。'
+
+export function framedMessageRanges(raw: string, code = codeRanges(raw)) {
+  let masked = '',
+    offset = 0
+  for (const range of code) {
+    masked += raw.slice(offset, range.start) + ' '.repeat(range.end - range.start)
+    offset = range.end
+  }
+  masked += raw.slice(offset)
+  masked = masked.replace(/<(?:at|reply|sticker|face)[:：][^<>]*>/gi, (tag) =>
+    ' '.repeat(tag.length),
+  )
+  return messageRanges(masked)
+}
+
+export function replyElementMarkup(
+  body: string,
+  code: ReturnType<typeof codeRanges>,
+  declared?: ReplyElements,
+  onUnchangedTag?: (tag: string, start: number, markupStart: number) => void,
+) {
+  let shift = 0
+  return body.replace(/<[^<>]*>|[<>]/g, (tag, start) => {
+    let replacement = tag
+    if (insideCode(code, start, start + tag.length)) {
+      replacement = tag.replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    } else {
+      const legacy = /^<(at|reply|sticker):([^<>"]+)>$/i.exec(tag)
+      if (legacy && !(declared && Object.hasOwn(declared, tag.slice(1, -1)))) {
+        const attr = ['at', 'reply'].includes(legacy[1]) ? 'id' : 'name'
+        replacement = '<' + legacy[1] + ' ' + attr + '="' + legacy[2].trim() + '"/>'
+      }
+    }
+    if (replacement === tag) onUnchangedTag?.(tag, start, start + shift)
+    shift += replacement.length - tag.length
+    return replacement
+  })
+}
 
 export function splitReplyMessages(raw: string, framedOnly = false) {
   const messages: Array<{ body: string; framed: boolean }> = []
@@ -24,18 +63,7 @@ export function splitReplyMessages(raw: string, framedOnly = false) {
   }
   let cursor = 0
   if (/<message\b/i.test(raw)) {
-    let masked = '',
-      offset = 0
-    for (const range of code) {
-      masked += raw.slice(offset, range.start) + ' '.repeat(range.end - range.start)
-      offset = range.end
-    }
-    masked += raw.slice(offset)
-
-    masked = masked.replace(/<(?:at|reply|sticker|face)[:：][^<>]*>/gi, (tag) =>
-      ' '.repeat(tag.length),
-    )
-    for (const range of messageRanges(masked)) {
+    for (const range of framedMessageRanges(raw, code)) {
       legacy(cursor, range.start)
       add(range.contentStart, range.contentEnd, true)
       cursor = range.end
