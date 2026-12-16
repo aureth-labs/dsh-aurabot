@@ -13129,7 +13129,7 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
         title: '雾都：浮岛小镇（鱼）',
         right: h(Btn, { small: true, disabled: busy || !baseUrl || (usingCode && !code.trim()), onClick: testConnection },
           usingCode ? '兑换并保存' : '测试连接'),
-        desc: '接入雾都角色后，鱼可以观察同房玩家、步行、跟随、聊天和钓鱼。',
+        desc: '接入雾都角色后，鱼可以观察同房玩家、步行、跟随、聊天和钓鱼等。',
       },
         h(Row, { label: '接入线路', hint: '当前使用 ' + selected.toUpperCase() + '。每次只使用一条线路，地址和令牌分别保存，切换后请点页面保存。' },
           h(Select, { value: route, options: [
@@ -13214,11 +13214,11 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
                       : h(Switch, { on: Boolean(friend.allowed), disabled: wuduBusy, onChange: () => toggleWuduAllow(friend.chatId, 'private', Boolean(friend.allowed)) }))))
               : null,
           )),
-        route === 'http' && h(Row, { label: '进房席别', hint: '行动席能说话/垂钓；旁观席只能看' },
+        route === 'http' && h(Row, { label: '进房席别', hint: '行动席能说话、垂钓等；旁观席只能看' },
           h(Select, {
             value: seatKind,
             options: [
-              { value: 'action', label: '行动席（可说话/垂钓）' },
+              { value: 'action', label: '行动席（可说话、垂钓等）' },
               { value: 'observe', label: '旁观席（只看）' },
             ],
             onChange: (v) => setDraft(setPath(draft, field('seatKind'), v)),
