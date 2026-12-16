@@ -12,7 +12,7 @@
 //   用户自己填的镇服地址，不存在「被钓鱼链接带去内网」的风险面。
 // - 不注册任何定时推送：她只在被问到、或主人让她「去看看」时才发请求，避免刷屏与空转。
 import { registerTownPanel, townBase, townConnection, changedConnection, createRequestSignal } from './connection.js'
-import { actionTools, gardenTools, rideTools, observation, castTool, rodStatus, pullResult } from './actions.js'
+import { actionTools, gardenTools, rideTools, observation, castTool, rodStatus, rodTools, pullResult } from './actions.js'
 import { defineTool } from '../../tools/tools.js'
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra })
@@ -39,7 +39,7 @@ export default {
     { key: 'enabled', label: '启用', type: 'switch', hint: '关掉后不再注册这些工具' },
     { key: 'baseUrl', label: '镇服地址', type: 'string', hint: '粘贴接入材料中的地址，也可以使用以 /v1 结尾的地址' },
     { key: 'credential', label: '角色令牌', type: 'password', hint: '镇服「接入材料」里生成的角色凭据，权限等同于这只鱼本人' },
-    { key: 'seatKind', label: '进房席别', type: 'string', hint: 'action=行动席（能说话/垂钓），observe=旁观席' },
+    { key: 'seatKind', label: '进房席别', type: 'string', hint: 'action=行动席（能说话、垂钓等），observe=旁观席' },
   ],
 
   setup(api) {
@@ -226,6 +226,10 @@ export default {
           description: '在咬钩时间窗内提竿一次，返回进度或最终渔获',
           properties: {},
           execute: async () => pullResult(await call('POST', '/v1/agent/activity/fishing/pull', {})),
+        }),
+        ...rodTools({
+          listRods: () => call('GET', '/v1/agent/activity/rods'),
+          equipRod: body => call('PUT', '/v1/agent/activity/rod', body),
         }),
         ...gardenTools({ api, where, observe, travel, invite, inspect, work, worldEdit, pollStatus, isActive, recheck }),
         ...rideTools({ api, where, observe, ride, pollStatus, isActive, recheck }),

@@ -229,6 +229,38 @@ export function rodStatus(r) {
   return { ...r, message: (phases[d.phase] || '已取得鱼竿状态') + until }
 }
 
+export function rodTools({ listRods, equipRod }) {
+  return [
+    defineTool({
+      name: 'town_list_rods',
+      description: '查看镇服的鱼竿目录和当前装备。按返回的编号用 town_equip_rod 换竿，不需要进房。',
+      execute: async () => {
+        const r = await listRods()
+        if (!r.ok) return r
+        const { rods, equippedRodId } = r.data || {}
+        if (!Array.isArray(rods)) return fail('镇服没有返回鱼竿目录')
+        if (!rods.length) return { ...r, message: '镇服当前没有可选的鱼竿' }
+        const lines = rods.map(({ id, name, description }) =>
+          `#${id} ${name}${id === equippedRodId ? '（已装备）' : ''}${description ? ' · ' + description : ''}`)
+        return { ...r, message: lines.join('\n') }
+      },
+    }),
+    defineTool({
+      name: 'town_equip_rod',
+      description: '按 town_list_rods 返回的编号装备鱼竿。不需要进房，换竿从下一次抛竿生效。旧镇服的内置编号为 1 木钓竿、2 青竹竿、3 金鳞竿。',
+      properties: { rodId: { type: 'integer', minimum: 1, maximum: 32767, description: '鱼竿编号' } },
+      required: ['rodId'],
+      execute: async ({ rodId }) => {
+        if (!Number.isInteger(rodId) || rodId < 1 || rodId > 32767) return fail('请使用鱼竿目录里的有效编号')
+        const r = await equipRod({ rodId })
+        if (!r.ok) return r
+        if (r.data?.rodId !== rodId) return fail('镇服没有确认装备，请重新查询当前鱼竿')
+        return { ...r, message: `已装备${r.data.rodName ? '「' + r.data.rodName + '」' : ''}（#${rodId}），下一次抛竿生效` }
+      },
+    }),
+  ]
+}
+
 export function pullResult(r) {
   if (!r.ok) return r
   return { ...r, message: outcome(r.data) || `已提竿，当前进度 ${Math.round(Number(r.data?.progress ?? 0) * 100)}%` }
