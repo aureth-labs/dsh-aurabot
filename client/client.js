@@ -1355,6 +1355,12 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
       const polling = busy && !progress.starting
       const [result, setResult] = useState(null)
       const [prompt, setPrompt] = useState(null)
+      const [ignored, setIgnored] = useState('')
+      const ignoreUpgrade = () => {
+        try { localStorage.setItem('aurabot.v1.ignoredUpgrade', upd.latest) } catch {}
+        setIgnored(upd.latest)
+        setPrompt(null)
+      }
       const dialog = useRef(null)
       const check = async (force, promptOnUpdate = true) => {
         setUpd(null)
@@ -1367,7 +1373,12 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
           setProgress(r.progress || null)
           if (r.progress?.result && !force) setResult(r.progress.result)
         }
-        setPrompt(promptOnUpdate && r.ok && r.newer && r.autoPrompt && !r.progress?.busy && r.progress?.phase !== 'done' ? 'review' : null)
+        let hidden = ''
+        if (!force) {
+          try { hidden = localStorage.getItem('aurabot.v1.ignoredUpgrade') || '' } catch {}
+        }
+        setIgnored(hidden)
+        setPrompt(hidden !== r.latest && promptOnUpdate && r.ok && r.newer && r.autoPrompt && !r.progress?.busy && r.progress?.phase !== 'done' ? 'review' : null)
       }
       useEffect(() => {
         check(false)
@@ -1447,12 +1458,13 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
           : result?.ok ? h('div', { className: 'ab-update done ab-update-head', role: 'status' },
             h(UpdateIcon, { done: true }), h('div', null, h('div', { className: 'ab-update-title' }, 'V2 安装完成'),
               h('div', { className: 'ab-update-meta' }, result.message)))
+          : upd.newer && ignored === upd.latest && !result ? h(Btn, { small: true, kind: 'ghost', onClick: () => check(true, false) }, '检查更新')
           : upd.newer ? h('div', { className: 'ab-update' },
             h('div', { className: 'ab-update-head' }, h(UpdateIcon),
               h('div', null, h('button', { type: 'button', className: 'ab-update-title ab-update-review', 'aria-haspopup': 'dialog', onClick: review }, '发现 AuraBot ' + version),
                 h('div', { className: 'ab-update-meta' }, '当前 v' + upd.current + '　GitHub 镜像 · ' + upd.mirrorLabel)),
               h('div', { className: 'ab-update-actions' },
-                result ? retry : null,
+                result ? retry : h(Btn, { small: true, kind: 'ghost', onClick: ignoreUpgrade }, '忽略此版本'),
                 h('a', { className: 'ab-btn sm', href: upd.tagUrl, target: '_blank', rel: 'noreferrer' }, '查看发布说明'),
                 h(Btn, { small: true, kind: 'primary', onClick: review }, result ? '重试更新' : '立即更新'))),
             result ? h('div', { className: 'ab-update-failure', role: 'alert' },
@@ -1487,6 +1499,7 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
           h('p', null, '点击「取消」将继续使用 V1。V1 仅修复必要的错误，不再新增功能。'),
           h('div', { className: 'ab-flex' },
             h(Btn, { onClick: () => setPrompt(null) }, '取消'),
+            h(Btn, { kind: 'ghost', onClick: ignoreUpgrade }, '此版本不再提醒'),
             h(Btn, { kind: 'primary', onClick: () => setPrompt('hold') }, '确定'))) : null)
     }
 

@@ -9,7 +9,7 @@ const release = { ok: true, newer: true, autoPrompt: true, latest: '2.0.1', curr
 const preview = { ...release, latest: '2.0.0-beta.34', autoPrompt: false }
 
 // 单独挂载概览的更新组件，模拟状态、effect 和原生 dialog，不需要 DSH 或浏览器。
-function mount({ get, post, location, clock = Date }) {
+function mount({ get, post, location, clock = Date, localStorage }) {
   const state = [], effects = []
   let index, pending, nodes, open = false, timer, time = 0
   const events = new EventTarget()
@@ -19,7 +19,7 @@ function mount({ get, post, location, clock = Date }) {
   }
   const dialog = { showModal() { open = true }, close() { open = false } }
   const renderComponent = component.runInNewContext({
-    window: events, document: events, performance: { now: () => time },
+    localStorage, window: events, document: events, performance: { now: () => time },
     setTimeout: (cb) => { timer = cb }, clearTimeout: () => { timer = null },
     get, post, panelGet: get, location, URL, Date: clock, Fragment: 'fragment', Btn: 'button',
     h(type, props, ...children) {
@@ -324,4 +324,31 @@ test('切回概览时可继续等待新版，同一实例不会循环刷新，�
   await panel.render()
   assert.match(panel.text(), /无法确认 V2.*刷新页面/)
   assert.doesNotMatch(panel.text(), /重试更新/)
+})
+
+test('忽略升级关闭弹窗与横幅，同版本不再打扰，手动检查可重新打开，新版本正常提示', async () => {
+  const store = new Map()
+  let current = release
+  const io = {
+    get: async () => current,
+    localStorage: { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value) },
+    post: () => assert.fail('忽略更新不能安装'),
+  }
+  let panel = mount(io)
+  await panel.render()
+  assert.equal(await panel.render(), true)
+  panel.click('此版本不再提醒')
+  assert.equal(await panel.render(), false)
+  panel = mount(io)
+  await panel.render()
+  assert.equal(await panel.render(), false)
+  assert.doesNotMatch(panel.text(), /立即更新/)
+  await panel.click('检查更新')
+  assert.equal(await panel.render(), false)
+  assert.match(panel.text(), /立即更新/)
+  panel.click('忽略此版本')
+  current = { ...release, latest: '2.0.2' }
+  panel = mount(io)
+  await panel.render()
+  assert.equal(await panel.render(), true)
 })
