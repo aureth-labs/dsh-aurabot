@@ -40,7 +40,9 @@ function rescueTailMessages(s: string) {
   }
   const first = blocks[start]
   const tail = blocks[blocks.length - 1]
-  const after = s.slice((tail.index ?? 0) + tail[0].length).trim()
+  let after = s.slice((tail.index ?? 0) + tail[0].length).trim()
+  const TRAILING_TAG_RE = /<(?:mood|affinity|interruptible)\b[^>]*\/>\s*$/i
+  while (TRAILING_TAG_RE.test(after)) after = after.replace(TRAILING_TAG_RE, '').trim()
   if (after.length > RESCUE_TAIL_MAX_AFTER) return ''
   return s.slice(first.index, (tail.index ?? 0) + tail[0].length).trim()
 }
