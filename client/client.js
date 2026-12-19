@@ -13011,9 +13011,9 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
     function MoreSettings({ st, draft, setDraft, toast, reload }) {
       return h('div', { className: 'ab-grid' },
         h(SessionWorkspace, { st, draft, setDraft, toast, reload }),
+        h(TownFishSettings, { st, draft, setDraft, toast, reload }),
         h(Browser, { draft, setDraft }),
         h(RemotePetConnection, { st, toast, reload }),
-        h(TownFishSettings, { st, draft, setDraft, toast, reload }),
         h(Tools, { toast }),
       )
     }

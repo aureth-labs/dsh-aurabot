@@ -1656,15 +1656,15 @@ test('更多设置按顺序显示五个入口，浮岛小镇卡片可填写', as
   assert.equal(findButton(p.render().tree, '外置工具'), undefined)
   const renderPage = () => page.render('MoreSettings', getPage().props).tree
   const view = renderPage()
-  const content = text(view)
-  let previous = -1
-  for (const label of ['Aurabot 会话放在哪', '使用 DSH 侧边浏览器', '远端桌宠直连（可选）', '雾都：浮岛小镇（鱼）', '外置工具']) {
-    const heading = findMatchingNode(view, n => n.type === 'h3' && text(n) === label)
-    assert.ok(heading, label + '卡片应显示')
-    const index = content.indexOf(label)
-    assert.ok(index > previous, label + '卡片顺序不正确')
-    previous = index
-  }
+  const browserTitle = '使用 DSH 侧边浏览器'
+  const cardTitle = card => text(findMatchingNode(card, n => n.type === 'h3'))
+  assert.deepEqual(view.children.map(cardTitle), [
+    'Aurabot 会话放在哪',
+    '雾都：浮岛小镇（鱼）',
+    browserTitle,
+    '远端桌宠直连（可选）',
+    '外置工具',
+  ])
   const townBase = findMatchingNode(view, n => n.type === 'input' && n.props.name === 'ext.town-fish.baseUrl')
   const townToken = findMatchingNode(view, n => n.type === 'input' && n.props.type === 'password')
   assert.ok(townBase, '浮岛小镇卡片应有镇服地址输入框')
@@ -1678,7 +1678,8 @@ test('更多设置按顺序显示五个入口，浮岛小镇卡片可填写', as
   const edited = p.render().tree
   const tab = findButton(edited, '更多设置')
   assert.ok(findMatchingNode(tab, n => n.props?.title === '有没保存的改动'))
-  findMatchingNode(renderPage(), n => n.props?.role === 'switch').props.onClick()
+  const browserCard = renderPage().children.find(card => cardTitle(card) === browserTitle)
+  findMatchingNode(browserCard, n => n.props?.role === 'switch').props.onClick()
 
   const writes = []
   const fetch = p.env.fetch
