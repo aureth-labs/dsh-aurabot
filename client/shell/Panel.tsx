@@ -1739,6 +1739,7 @@ function AurabotPage() {
       'github',
       'owners',
       'ownerLevel',
+      'computer',
       'permissions',
       'delegatedFiles',
       'notice',

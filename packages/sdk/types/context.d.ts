@@ -581,6 +581,7 @@ interface AuraContext {
     append(target: Target, who: string, text: string, userId?: string): Promise<boolean>
   }
 
+  /** Every requester this session has accepted this turn is the owner, or the person at this computer. */
   turnFromOwner(sessionId: string): boolean
   readonly text: {
     clean(value: unknown, label?: string): string

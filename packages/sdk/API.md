@@ -189,6 +189,14 @@ export function apply(ctx: Ctx) {
 
 按需加载只控制主模型在聊天中能看到哪些工具定义。不要为了省 Token 把 `subscriptions` 改成可选依赖，也不要把后台任务放进工具加载流程。
 
+框架在执行时按「本轮被接纳的请求者」复核每个工具，插件不必重复这部分判断：
+
+- 本轮每条已被会话接纳的消息都会带上发言人，工具要对其中每个人都有权限才能执行，按最低的那位算。群里同一时段插话的人也计入，只会让权限更紧。还没进入会话的排队消息不算。
+- 本轮没有可确认的请求者时（主动消息、群里的定时任务、定时变更通知、重启后恢复等），会话只能回复，不提供插件工具。
+- 操作本机的工具（`harness`、`localRead`、`localWrite` 和浏览器）只在主人私聊能直接操作电脑时可用。独立执行者不提供任何 `aura-tool-*`。
+- 通过 DSH 或聊天批准的操作，执行前还会按请求者当前的权限再查一次，审批期间被撤权或主人关闭了询问就不会执行。
+- 以上复核只覆盖聊天里的工具调用。指令和面板仍按各自的等级上限判断。
+
 执行工具前始终重新验证调用条件。订阅操作应校验本轮来源消息，读取当前账号与目标群权限，有外部副作用时在异步等待后再次检查。定时轮询由插件自身运行，指令的 `argv.callTool` 直接按名称调用，均不依赖模型是否加载。跨轮最多保留最近三个插件，连续三轮未使用或闲置五分钟后在下一轮收回。切换发言人、账号、权限或者插件重载后必须按新环境重新判断。
 
 ### 指令和工具的区别
@@ -391,7 +399,7 @@ export function apply(ctx: Ctx) {
 | `session.isDirect` / `await session.send(content)` | 使用适配器的会话类型；发送返回消息 ID 数组，可传给 `session.bot.deleteMessage(session.channelId, ids)`。 |
 | `ctx.accessOf(session)` | 返回 owner、whitelisted、blacklisted 或 ordinary。 |
 | `session.authority` | 当前发言人的有效权限等级。1 普通聊天，2 可画图、生成视频和翻唱，3 可编辑及删除表情包，4 管理员，5 为当前机器人的唯一主人。0 表示封禁。 |
-| `ctx.turnFromOwner(sessionId)` | 工具执行时，这一轮说话的人是否都是主人 |
+| `ctx.turnFromOwner(sessionId)` | 本轮请求者是否都是主人（含在这台电脑上直接输入的人）。工具执行时按本轮已接纳的消息算；列工具时消息还没进入本轮，按即将进入的消息算；没有请求者时为 false |
 | `ctx.imageProviders.register` | 注册生图服务，连接成功后加入动态单选，[接入示例](../modules/imagegen/README.md) |
 | `ctx.llm.generateImage` / `ctx.llm.generateVideo` | 生成服务（需 `inject`） |
 | `ctx.text.clean / isSilence / sent` | 模型输出进平台前的清洗 |
