@@ -106,10 +106,11 @@ export function permits(cfg: any, rank: number, key: Feature): boolean {
 }
 
 // Shell access subsumes every file operation. Never expose it as a fallback for a revoked grant.
-export const fullHost = (cfg: any) =>
+export const localAccess = (cfg: any, rank: number) =>
   (['harness', 'localRead', 'localSend', 'localWrite', 'web'] as const).every((key) =>
-    permits(cfg, 5, key),
+    permits(cfg, rank, key),
   )
+export const fullHost = (cfg: any) => localAccess(cfg, 5)
 
 const toolFeatures: Record<string, Feature> = {
   workspace_attachment: 'attachments',
@@ -143,4 +144,10 @@ export function toolFeature(name: string): Feature {
   if (name === 'autotelic_run_python' || name === 'autotelic_write_module') return 'harness'
   if (name.startsWith('browser_') || name === 'web_search') return 'web'
   return Object.hasOwn(toolFeatures, name) ? toolFeatures[name] : 'tools'
+}
+
+// The one rank check for an AuraBot tool, shared by the visible list and every execution point.
+export function permitsTool(cfg: any, rank: number, name: string): boolean {
+  return permits(cfg, rank, toolFeature(name)) ||
+    (name === 'persona_supplement' && permits(cfg, rank, 'teaching'))
 }

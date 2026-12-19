@@ -1,7 +1,8 @@
 import { normalizeRanges } from '../../bot/adapter-range.ts'
 import { isPluginImageProvider } from '../shape/imagegen.ts'
 import { LEGACY_SATORI_PLATFORMS } from './satori-platform.ts'
-import { migratePermissions, fileGrants } from '../permissions.ts'
+import { migratePermissions, fileGrants, fullHost } from '../permissions.ts'
+import { normalizeComputer } from '../computer.ts'
 import { proxyOptions } from '../github-mirrors.ts'
 import { normalizeProactiveAccounts } from '../../../chat/proactive-settings.ts'
 import { defaultPatterns, usesPreviousDefaultPatterns } from '../shape/outbound-patterns.ts'
@@ -166,6 +167,10 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
   c.permissions = migratePermissions(c.permissions, raw?.permissionVersion)
   c.permissionVersion = DEFAULTS.permissionVersion
   c.delegatedFiles = fileGrants(c.delegatedFiles)
+  // 升级的旧安装保留原有执行方式，不因新版本扩大本机权限。读取时补上的空分区不算旧配置。
+  const upgraded = isObj(raw) && !isObj(raw.computer) &&
+    Object.values(raw).some((value) => !(isObj(value) && !Object.keys(value).length))
+  c.computer = normalizeComputer(raw?.computer, upgraded ? { full: c.ownerLevel === 'full' && fullHost(c) } : null)
   delete (c as RawConfig).longTasks
   delete (c as RawConfig).forceDelegation
   c.delegateAdminHost = bool(c.delegateAdminHost, false)

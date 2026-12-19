@@ -1,5 +1,6 @@
 import type { Owner } from './owners.ts'
 import { normalizePermissions, type Permissions, type FileGrant } from './permissions.ts'
+import { COMPUTER_DEFAULTS, type ComputerConfig } from './computer.ts'
 
 export interface GlobalConfig {
   permissionVersion: number
@@ -11,6 +12,7 @@ export interface GlobalConfig {
   owners: Owner[]
   ownerName: string
   ownerLevel: 'full' | 'social' | 'chat'
+  computer: ComputerConfig
   allow: { private: string[]; groups: string[] }
 }
 
@@ -23,6 +25,7 @@ export const GLOBAL_CONFIG_DEFAULTS: GlobalConfig = {
   owners: [],
   ownerName: '主人',
   ownerLevel: 'full',
+  computer: COMPUTER_DEFAULTS,
   allow: { private: [], groups: [] },
 }
 
