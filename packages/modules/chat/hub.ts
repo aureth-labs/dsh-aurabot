@@ -52,6 +52,7 @@ import { createNoticeHandler } from './events/notices.ts'
 import { createSubagent } from './subagent/index.ts'
 import { mediaLibrary } from './media/library.ts'
 import { createWorkers } from './subagent/worker.ts'
+import { createCoordination } from './subagent/coordination.ts'
 import { createAuthority, OPERATOR } from './session/authority.ts'
 import { createBackgroundLedger } from './session/background.ts'
 import { workerAccess } from '../../../src/chat/policy/rules/access.ts'
@@ -405,21 +406,23 @@ export function createHub({
     const principals = turnPrincipals(sid)
     if (principals.length !== 1) return undefined
     const user = principals[0]
-    return { room: chat.chatId, user, rank: user === OPERATOR ? 5 : rankIn(chat.chatId, user) }
+    return { room: chat.chatId, sid, user, rank: user === OPERATOR ? 5 : rankIn(chat.chatId, user),
+      token: turnState.get(sid)?.turnToken || undefined }
   }
   // The one person this turn may start an isolated worker for.
-  function workerRequester(sid: string, chat): { room: string; user: string; text: string } | string {
+  function workerRequester(sid: string, chat): { room: string; user: string; rank: number; text: string } | string {
     const room = chat.chatId
     const principals = turnPrincipals(sid)
     if (principals.length !== 1 || principals[0] === OPERATOR) return '多人同时请求时不能代为开工，请让发起人单独说明。'
     const user = principals[0]
-    if (!workerAccess(getConfig(), room, user, rankIn(room, user))) return '当前没有把任务交给执行者的权限。'
+    const rank = rankIn(room, user)
+    if (!workerAccess(getConfig(), room, user, rank)) return '当前没有把任务交给执行者的权限。'
     const context = turnContext({ sessionId: sid, chat })
     // A picture can be the last bubble after the instruction; the batch remembers its text.
     const source = context.sourceMessage(context.session.messageId) ||
       context.sourceMessage(turnState.get(sid)?.taskSourceId)
     if (source?.userId !== user) return '只有请求者本轮的原话才能开工。'
-    return { room, user, text: String(source.text || '') }
+    return { room, user, rank, text: String(source.text || '') }
   }
   const turnHooks = hooks?.prompt
     ? { ...hooks, prompt: (content, info) => hooks.prompt(content, turnContext(info)) }
@@ -445,8 +448,11 @@ export function createHub({
         turn, current, refresh: () => refreshChatTools(sid),
       } : undefined) || []
       // The chat plugin folds optional utilities into its normal catalog.
-      if (where.chat.kind !== 'system')
-        Object.assign(context, { chatUtilities: [library.tool(() => (current() ? turnActor(sid, where.chat) : undefined))] })
+      if (where.chat.kind !== 'system') {
+        const actor = () => (current() ? turnActor(sid, where.chat) : undefined)
+        const { collaborate, inquire } = coordination.tools(actor)
+        Object.assign(context, { chatUtilities: [collaborate, inquire, library.tool(actor)] })
+      }
       const tools = build()
       if (where.level !== 'host' && canRunWorkers(sid, where.chat))
         return [...tools, workers.tool(() => workerRequester(sid, where.chat))]
@@ -776,6 +782,7 @@ export function createHub({
     startTyping,
     refreshTools,
     turnPreamble: bindings.turnPreamble,
+    taskNotice: (room, uid) => coordination.takeNotice(room, uid),
   })
   async function agentFor(...args: Parameters<typeof manager.agentFor>) {
     if (resettingSessions) throw new Error('该机器人正在归档会话，请稍后再试')
@@ -901,7 +908,15 @@ export function createHub({
     },
   })
   const notifyRoom = (room, text) => sendText(room, text, undefined, undefined)
-  const workers = createWorkers({ dsh, getConfig, botOf, authority, notify: notifyRoom, log })
+  // The owner can open a running worker to a group member, and hand its result to a group.
+  const coordination = createCoordination({
+    botOf, getConfig, rankOf: rankIn, log, askModel, muted: isMuted, sendText, sendFile, checkSendableFile,
+    file: dataDir(...scopeDir, 'collaboration.json'),
+    available: () => !disposed && !resettingSessions,
+    eligible: (t) => !resettingSessions && turnGuard.isCurrentSession(t.room, t.sid) && authority.mayReport(t.child),
+    steer: (t, goal, label, scoped) => workers.steer(t.child, goal, label, scoped),
+  })
+  const workers = createWorkers({ dsh, getConfig, botOf, authority, notify: notifyRoom, log, jobs: coordination })
   const leftovers = createBackgroundLedger({
     dsh, file: dataDir(...scopeDir, 'background-jobs.json'), chatOfSession, log,
   })
@@ -1055,6 +1070,7 @@ export function createHub({
       return { ...account.imageNotes.inspect(raw, stickers?.library?.(), stickers?.labels?.()), raw, messageId: row.messageId }
     },
     recentMedia: recentMediaOf,
+    taskHandoffs: coordination.handoffs,
     listAssets: library.list,
     readAsset: async (room, id) => (await library.read(room, id))?.bytes,
     recentImages: (id: string) => recentMediaOf(id),

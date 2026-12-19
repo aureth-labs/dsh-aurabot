@@ -17,6 +17,8 @@ export interface Call {
   workers: boolean
   // The host can hold shell and file tools to the boundary this scene needs.
   confined?: boolean
+  // A group member has adjusted this worker's product through an owner's grant.
+  scoped?: boolean
 }
 
 // Host tools that never touch the computer. Every other host tool counts as full computer access,
@@ -35,6 +37,8 @@ const WORKER_TOOLS = new Set([
   'job_output', 'job_list', 'job_kill',
 ])
 export const SPAWN_TOOLS = new Set(['subagent', 'subagent_fork', 'spawn_teammate', 'spawn_agent'])
+// What such a worker may still do, each time on a plain file directly in its own directory.
+export const SCOPED_TOOLS = new Set(['read', 'read_image', 'write', 'edit'])
 
 export const DENY = {
   silent: '这一轮没有可确认的请求者，只能回复。',
@@ -43,6 +47,7 @@ export const DENY = {
   worker: '执行者没有这项操作的授权。',
   system: '后台会话不能创建成员。',
   sandbox: '这台电脑没有可用的沙箱，限在工作区的命令和文件操作无法执行。可以请主人在面板改用完整权限。',
+  scoped: '有群友参与过这项任务，执行者只能用完整路径读写自己目录里直属的文件。',
 }
 
 // AuraBot tools that act on this computer itself: commands, local files, the browser.
@@ -50,7 +55,7 @@ const onComputer = (tool: string) =>
   tool.startsWith('browser_') || ['harness', 'localRead', 'localWrite'].includes(toolFeature(tool))
 
 // Returns why the call is refused, or nothing when every principal may make it.
-export function authorize(cfg: any, { name, scene, ranks, workers, confined = true }: Call): string | undefined {
+export function authorize(cfg: any, { name, scene, ranks, workers, confined = true, scoped = false }: Call): string | undefined {
   if (scene === 'system') return SPAWN_TOOLS.has(name) ? DENY.system : undefined
   if (!ranks.length) return DENY.silent
   const every = (ok: (rank: number) => boolean) => ranks.every(ok)
@@ -62,6 +67,7 @@ export function authorize(cfg: any, { name, scene, ranks, workers, confined = tr
   }
   const feature = HOST_FEATURES[name]
   if (scene === 'worker' && !(workers && WORKER_TOOLS.has(name))) return DENY.worker
+  if (scene === 'worker' && scoped && !SCOPED_TOOLS.has(name)) return DENY.scoped
   if (feature) return every((rank) => permits(cfg, rank, feature)) ? undefined : DENY.rank
   if (!confined && (scene === 'host' || scene === 'worker')) return DENY.sandbox
   if (scene === 'worker') return

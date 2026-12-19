@@ -154,6 +154,7 @@ export function createTurnEvents({
       if (st.accepted.size !== before && source?.kind !== 'user') refreshQueuedTools?.(key)
 
       if (source?.kind === SOURCE_KIND) {
+        if (Array.isArray(source.principals) && source.principals.length) st.chatAccepted = true
         const token = st.turnToken
         if (token?.steerId && message.id === token.steerId) {
           token.steerId = undefined
@@ -165,14 +166,14 @@ export function createTurnEvents({
         }
         return
       }
-      st.taskSourceId = undefined
+      if (!st.chatAccepted) st.taskSourceId = undefined
       if (source?.kind === 'user') {
         st.toolRound = Symbol()
         refreshQueuedTools?.(key)
         if (!st.senders.size) st.speakers = []
       }
       // Host-injected timer/job messages have no verified platform speaker.
-      if (source?.kind !== 'user' && !st.system) {
+      if (source?.kind !== 'user' && !st.system && !st.chatAccepted) {
         st.senders = new Set()
         st.authoritySenders = undefined
         st.directRequester = null
@@ -302,6 +303,7 @@ export function createTurnEvents({
     if (event.type === 'turn/end') {
       // Every turn earns its own authority, including the format repair below.
       st.accepted = undefined
+      st.chatAccepted = false
       const usedTools = st.sawToolCall || st.turnToken?.usedTool
       st.sawToolCall = false
       st.turnNotes = []

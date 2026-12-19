@@ -1,4 +1,6 @@
-import { authorize, WORKER_CONTROL, type Scene } from '../../../../src/security/authority.ts'
+import { lstatSync, realpathSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { authorize, DENY, WORKER_CONTROL, type Scene } from '../../../../src/security/authority.ts'
 import { checkAllowed, levelFor, isOwner, workerAccess } from '../../../../src/chat/policy/rules/access.ts'
 import { computerOf, sessionKnobs } from '../../../../src/core/config/computer.ts'
 import { isPrivateRoom, roomOf, scopeOfRoom } from '../../../../src/core/bot/room.ts'
@@ -13,6 +15,29 @@ interface Where {
   scene: Scene
   room: string
   principals: string[]
+  // A worker's own directory, and whether a group member has adjusted it (see confine).
+  cwd?: string
+  scoped?: boolean
+}
+
+// A plain file directly in root, given by its full path (DSH resolves a bare name against the
+// session's current directory, which may not be root); one that does not exist yet only when the
+// call creates it. Rejects aliases, alternate streams, links and traversal before DSH sees the path.
+function plainFileIn(root: string | undefined, args, create: boolean) {
+  const raw = args?.file_path ?? args?.path
+  if (!root || typeof raw !== 'string' || !raw || (args.file_path != null && args.path != null && args.file_path !== args.path)) return false
+  const leaf = basename(raw)
+  if (!/^[\p{L}\p{N}_ -][\p{L}\p{N}_ .-]{0,159}$/u.test(leaf) || /[. ]$/.test(leaf) ||
+      /^(con|prn|aux|nul|com\d|lpt\d) *(\.|$)/i.test(leaf)) return false
+  const file = join(root, leaf)
+  if (raw !== file) return false
+  try {
+    if (realpathSync(root) !== root) return false
+    const info = lstatSync(file, { throwIfNoEntry: false })
+    return info ? info.isFile() && info.nlink === 1 && realpathSync(file) === file : create
+  } catch {
+    return false
+  }
 }
 
 // Who a session acts for and where it runs. Every AuraBot execution point asks here.
@@ -160,7 +185,9 @@ export function createAuthority({
   function decide(w: Where, name: string, agent?) {
     const cfg = getConfig()
     const r = ranks(w)
-    const reason = authorize(cfg, { name, scene: w.scene, ranks: r, workers: mayWork(w), confined: confined(agent, w) })
+    const reason = authorize(cfg, {
+      name, scene: w.scene, ranks: r, workers: mayWork(w), confined: confined(agent, w), scoped: w.scoped,
+    })
     // A step that began before the owner narrowed access still runs with the old sandbox.
     if (!reason && w.scene === 'host' && runningSandbox(agent) === 'danger-full-access' &&
         wanted(agent)?.sandbox !== 'danger-full-access') return '电脑权限刚收紧，这一步不能执行，请重新发起。'
@@ -191,14 +218,26 @@ export function createAuthority({
 
   const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x))
 
+  // Asks every job the session owns to stop. False when any of them could not be asked.
   function killJobs(sid: string, reason: string) {
     const jobs = service('jobs')
+    let own = []
     try {
-      for (const job of jobs?.list?.(sid) || [])
-        if (job.owner === sid) jobs.kill(job.id, sid, reason)
+      own = (jobs?.list?.(sid) || []).filter((job) => job.owner === sid)
     } catch (error) {
-      log.warn('停止后台作业失败：', error?.message)
+      log.warn('列出后台作业失败：', error?.message)
+      return false
     }
+    let all = true
+    for (const job of own) {
+      try {
+        jobs.kill(job.id, sid, reason)
+      } catch (error) {
+        all = false
+        log.warn('停止后台作业失败：', error?.message)
+      }
+    }
+    return all
   }
 
   // Stops what a session left running: its background jobs and the children it spawned.
@@ -279,6 +318,17 @@ export function createAuthority({
       return workerAccess(cfg, room, user, now) || (hostLive(room) && now >= 5)
     },
     register: (id: string, w: Where) => remember(id, w),
+    // From a group member's first change on, a worker keeps to plain files in its own directory.
+    // Set before the change reaches it, so calls already waiting for approval are held too. Jobs it
+    // started earlier are stopped on every change, or they could act on the member's edits; when
+    // one cannot be stopped the change is not delivered.
+    confine(id: string) {
+      const key = sessionKey(id)
+      const w = children.get(key)
+      if (w?.scene !== 'worker' || !w.cwd) return false
+      if (!w.scoped) remember(key, { ...w, scoped: true })
+      return killJobs(key, '有群友参与，后台作业停止')
+    },
 
     onStart(info) {
       const key = sessionKey(info?.id)
@@ -291,7 +341,11 @@ export function createAuthority({
     // Synchronous: tools/pre-execute and the guard after any approval.
     check(exec): string | undefined {
       const w = exec?.agent?.session?.id && where(exec.agent.session.id, exec.agent)
-      return w ? decide(w, String(exec.name || ''), exec.agent) : undefined
+      if (!w) return undefined
+      const reason = decide(w, String(exec.name || ''), exec.agent)
+      if (reason || !w.scoped) return reason
+      // Only on this machine: a call routed to another exec host would open that host's files.
+      return exec.host === undefined && plainFileIn(w.cwd, exec.arguments, exec.name === 'write') ? undefined : DENY.scoped
     },
 
     // Argument checks that need the host. Runs before any approval is asked.

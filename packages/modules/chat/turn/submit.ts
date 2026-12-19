@@ -33,6 +33,7 @@ export function createTurnSubmission({
   startTyping,
   refreshTools,
   turnPreamble = undefined,
+  taskNotice = undefined,
 }) {
   const { filterHistory, memoryResetAt } = store
   const { checkTurn, groupChatAllowed, running, busySessions, markRunning } = turnGuard
@@ -283,6 +284,8 @@ export function createTurnSubmission({
       origins.some((index) => index >= 0) &&
       content.filter((block) => block.type === 'image').length === imageReview.count
     if (classify) turnNotes.push(classifyImages)
+    const notice = senderId && taskNotice?.(chat.chatId, senderId)
+    if (notice) turnNotes.push(notice)
     for (const block of admitted.filter((c) => c.type === 'text')) {
       for (const r of memoryPromptRanges(block.text, { toEndOfText: true }))
         sources.memory.push(block.text.slice(r.start, r.end))

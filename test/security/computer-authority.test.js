@@ -379,6 +379,64 @@ test('执行者：只能由同一主体管理，撤权即中断，定时任务�
   assert.deepEqual(h.interrupted, ['task-a'])
 })
 
+test('执行者：群友参与后只能读写自己目录里的普通文件，重启后照样收紧', async () => {
+  const { mkdtempSync, rmSync, writeFileSync, mkdirSync, realpathSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'aurabot-scoped-')))
+  const cwd = join(dir, 'work')
+  mkdirSync(join(cwd, 'sub'), { recursive: true })
+  writeFileSync(join(cwd, '文案.txt'), '原稿')
+  try {
+    const h = harness({ computer: { mode: 'isolated', ask: true }, group: { ownerTools: 'owner' } })
+    h.authority.register('task-a', { scene: 'worker', room: GROUP_ROOM, principals: [OWNER], cwd })
+    const check = (name, args) => h.authority.check(h.exec('task-a', name, args))
+    assert.equal(check('pwsh'), undefined)
+    assert.equal(h.authority.confine('group'), false, '只有执行者能这样收紧')
+    assert.equal(h.authority.confine('task-a'), true)
+    assert.deepEqual(h.killed, [['job-1', 'task-a']], '之前开的后台作业一并停掉')
+    for (const name of ['pwsh', 'bash', 'web_fetch', 'glob', 'apply_patch', 'job_list'])
+      assert.equal(check(name, { path: '文案.txt' }), DENY.scoped, name)
+    assert.equal(check('read', { file_path: join(cwd, '文案.txt') }), undefined)
+    assert.equal(check('edit', { path: join(cwd, '文案.txt') }), undefined)
+    assert.equal(check('edit', { path: '文案.txt' }), DENY.scoped, '只给文件名时 DSH 按会话当前目录解析，不认')
+    const remote = { ...h.exec('task-a', 'read', { file_path: join(cwd, '文案.txt') }), host: { id: 'ssh-box' } }
+    assert.equal(h.authority.check(remote), DENY.scoped, '转到其他执行主机的调用打开的是那台机器的文件')
+    assert.equal(check('write', { file_path: join(cwd, '新稿.txt') }), undefined, '可以新建')
+    assert.equal(check('edit', { file_path: join(cwd, '新稿.txt') }), DENY.scoped, '不存在的文件只能新建')
+    for (const path of ['../文案.txt', join(cwd, 'sub', 'x.txt'), join(cwd, 'sub'), '文案.txt:流', 'con.txt',
+      join(dir, '文案.txt'), '文案.txt.'])
+      assert.equal(check('read', { file_path: path }), DENY.scoped, path)
+    assert.equal(check('read', { file_path: '文案.txt', path: '新稿.txt' }), DENY.scoped, '两个路径参数不一致')
+
+    let stubborn = true
+    const kills = []
+    const s = harness({ computer: { mode: 'isolated', ask: true } }, {
+      jobs: { list: (sid) => [{ id: 'j1', owner: sid }, { id: 'j2', owner: sid }],
+        kill: (id) => { kills.push(id); if (id === 'j1' && stubborn) throw new Error('busy') } },
+    })
+    s.authority.register('task-c', { scene: 'worker', room: GROUP_ROOM, principals: [OWNER], cwd })
+    assert.equal(s.authority.confine('task-c'), false, '有作业停不下来时这次改动不送达')
+    assert.deepEqual(kills, ['j1', 'j2'], '一个停不下来不影响其他作业')
+    assert.equal(s.authority.check(s.exec('task-c', 'pwsh')), DENY.scoped, '收紧照样生效')
+    stubborn = false
+    assert.equal(s.authority.confine('task-c'), true, '下次改动会再停一次')
+
+    const file = join(dir, 'children.json')
+    const make = () => createAuthority({
+      dsh: {}, getConfig: () => config({ computer: { mode: 'isolated', ask: true } }), turnState: new Map(),
+      chatOfSession: () => '', levelOf: () => '', rankOf: () => 5, log: { warn() {} }, file,
+    })
+    const before = make()
+    before.register('task-b', { scene: 'worker', room: GROUP_ROOM, principals: [OWNER], cwd })
+    before.confine('task-b')
+    const after = make()
+    assert.equal(after.check({ name: 'pwsh', arguments: {}, agent: { session: { id: 'task-b' } } }), DENY.scoped)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('人格和预设：不再强制委派，主人私聊按实际工具行事', () => {
   const cfg = config({ ownerName: '主人' })
   const text = rulesText('private', cfg)

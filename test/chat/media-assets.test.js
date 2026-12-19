@@ -43,6 +43,25 @@ test('#555 无发言人的后台消息不沿用上轮权限',()=>{
     assert.equal(st.toolRound,undefined)
     assert.equal(st.messageId,'')
   }
+  // The same turn also took a chat message: its speaker and source stay.
+  const st={senders:new Set([friend.user]),toolRound:Symbol(),messageId:'m1',taskSourceId:'m0',accepted:new Set()}
+  const {onSessionEvent}=createTurnEvents({isDisposed:()=>false,sessionToChat:new Map([['g',group]]),
+    store:{sessionPersona:new Map(),pnow:()=>''},turnState:new Map([['g',st]]),turnGuard:{},
+    principalsOfSource:(_,source)=>source?.principals||[],refreshQueuedTools:()=>{}})
+  onSessionEvent({id:'g'},{type:'user/message',data:{source:{kind:'aurabot',principals:[friend.user]},content:[]}})
+  onSessionEvent({id:'g'},{type:'user/message',data:{source:{kind:'timer'},content:[]}})
+  assert.equal(st.messageId,'m1')
+  assert.equal(st.taskSourceId,'m0','图片气泡前的文字原话也留着')
+  assert.deepEqual([...st.senders],[friend.user])
+  // A re-prompt of our own speaks for nobody and does not count as chat input.
+  const repair={senders:new Set([friend.user]),toolRound:Symbol(),messageId:'m1',accepted:new Set()}
+  const second=createTurnEvents({isDisposed:()=>false,sessionToChat:new Map([['g',group]]),
+    store:{sessionPersona:new Map(),pnow:()=>''},turnState:new Map([['g',repair]]),turnGuard:{},
+    principalsOfSource:(_,source)=>source?.principals||[],refreshQueuedTools:()=>{}})
+  second.onSessionEvent({id:'g'},{type:'user/message',data:{source:{kind:'aurabot'},content:[]}})
+  second.onSessionEvent({id:'g'},{type:'user/message',data:{source:{kind:'timer'},content:[]}})
+  assert.equal(repair.messageId,'')
+  assert.equal(repair.senders.size,0)
 })
 
 test('#331 图片未回复，跨 7 小时和重启后离线读取，跨群拒绝、撤回与过期清理、哈希去重', async t=>{
