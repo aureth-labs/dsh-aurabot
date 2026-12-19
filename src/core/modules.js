@@ -621,14 +621,17 @@ function governScopedCall(core, id, name, args, log, compat = null) {
  */
 export function scopeCoreForModule(core, id, compat = null) {
   if (!core) return {}
-  if (!compat && (!core.hub || typeof core.hub.subagentFor !== 'function')) return core
+  if (!compat && !core.hub?.runFishVoiceTurn && (!core.hub || typeof core.hub.subagentFor !== 'function')) return core
   const obLog = outboundLogOf(core)
   let scopedHub = core.hub
   if (core.hub && typeof core.hub === 'object') {
     const hasSubagent = typeof core.hub.subagentFor === 'function'
     scopedHub = {}
     for (const name of Object.getOwnPropertyNames(core.hub)) {
-      if ((name === 'pushProactiveToSession' || name === 'runTurnInChat') && id !== 'purpose') continue
+      // 语音并入 aquafish，主人私聊仅需 runTurnInChat。
+      if (name === 'runTurnInChat' && id !== 'purpose' && id !== 'aquafish') continue
+      if (name === 'runFishVoiceTurn' && id !== 'aquafish') continue
+      if (name === 'pushProactiveToSession' && id !== 'purpose') continue
       if ((name === 'canSendToSharedPlatform' || name === 'sendToSharedPlatform') && id !== 'chat-tools') continue
       if (name === 'recoverSharedFromCheckpoint' || name === 'preflightSharedRecovery') continue
       if (hasSubagent && (name === 'runSubagentTurn' || name === 'subagentFor')) continue

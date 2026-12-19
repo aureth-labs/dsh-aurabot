@@ -3420,9 +3420,106 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     }
   }
 
+  // This symbol is local to the hub. Public system/private turn options cannot request a tool.
+  const fishTurn = Symbol('aquafish voice turn')
+  const fishScopes = new Map()
+
+  function mountFishPhoto(agent, key, st, turn) {
+    const previous = mounted.get(key)
+    if (!previous || previous.agent !== agent || fishScopes.has(key) || !turn.current()) throw new Error('拍照会话不可用')
+    const tools = agent.ctx.tools
+    // Remove this chat's module tools first (including the separate QQ fish_photo).
+    // Keep the same agent, model, session history, persona and level in storage.
+    mount(agent, previous.chat, 'chat')
+    let unregister, liftMask, liftGuard
+    const camera = new AbortController()
+    let firstPhoto
+    const denied = () => ({ ok: false, message: '本轮语音拍照已取消或会话权限已变化，请勿重试' })
+    const allowed = () => turn.current() && fishScopes.get(key) === scope &&
+      !st.senders.size && !st.directOwner &&
+      (!turn.private || (st.turnToken === turn.token && isOwnerPrivateChat(ownerRef(), turn.privateId))) &&
+      (!turn.photoCurrent || turn.photoCurrent())
+    const scope = {
+      agent,
+      revoke() {
+        if (turn.private && turn.signal.aborted && st.turnToken === turn.token) st.suppressDelivery = true
+        turn.closed = true
+        camera.abort()
+        turn.signal.removeEventListener('abort', scope.revoke)
+        if (unregister) { unregister(); unregister = null }
+      },
+      close(restore = true) {
+        if (fishScopes.get(key) !== scope) return
+        scope.revoke()
+        fishScopes.delete(key)
+        liftGuard?.()
+        liftMask?.()
+        if (restore && !disposed && mounted.get(key)?.agent === agent) mount(agent, previous.chat, previous.level)
+      },
+    }
+    fishScopes.set(key, scope)
+    turn.scope = scope
+    try {
+      liftMask = tools.restrict({ allow: [] })
+      liftGuard = tools.guard(exec => turn.tool && exec.name === 'fish_photo' && turn.current() ? undefined : '本轮未授权该工具')
+      if (!turn.tool) {
+        turn.signal.addEventListener('abort', scope.revoke, { once: true })
+        return
+      }
+      unregister = tools.register({
+        ...turn.tool,
+        async execute(args, exec) {
+          if (exec?.signal?.aborted || !allowed()) return denied()
+          if (!firstPhoto) {
+            turn.used = true
+            if (turn.private) st.suppressDelivery = true
+            const signal = exec?.signal ? AbortSignal.any([exec.signal, camera.signal]) : camera.signal
+            // Reserve before calling the module, including concurrent tool calls.
+            firstPhoto = Promise.resolve().then(() => signal.aborted || !allowed() ? denied()
+              : turn.tool.execute(args, { signal, authorized: allowed }))
+              .then(result => signal.aborted || !allowed() ? denied() : result)
+              .catch(() => ({ ok: false, message: '本轮未取得画面，请勿重试' }))
+          } else if (!turn.photoCurrent) {
+            return { ok: false, message: '本轮已请求过拍照，请使用首次结果' }
+          }
+          const result = await firstPhoto
+          return !exec?.signal?.aborted && allowed() ? { ...result } : denied()
+        },
+      })
+      turn.signal.addEventListener('abort', scope.revoke, { once: true })
+    } catch (error) {
+      scope.close()
+      throw error
+    }
+  }
+
+  async function runFishVoiceTurn({ chatId = '', prompt, userText, tool, signal, photoCurrent, timeoutMs = 60000 }) {
+    assertActive()
+    if ((tool !== null && (tool?.name !== 'fish_photo' || typeof tool.execute !== 'function')) || !signal || signal.aborted) throw new Error('语音工具不可用')
+    const turn = { tool, signal, photoCurrent, used: false, closed: false, private: !!chatId,
+      current: () => !disposed && !signal.aborted && !turn.closed }
+    const opts = { [fishTurn]: turn, noTools: true, timeoutMs, titleMode: 'full' }
+    try {
+      if (chatId) {
+        const id = normalizeChatId(chatId)
+        if (parseChatId(id)?.platform !== 'qq' || !isOwnerPrivateChat(ownerRef(), id)) return { ok: false, reason: 'unsupported-chat' }
+        turn.privateId = id
+        return await withDefaultQqWork(id, () => runTurnInChat(id, prompt, { ...opts, userText, suppressDelivery: true }), rejectPausedQq)
+      }
+      const raw = await runSystemTurn('aquafish-feedback', 'QQ 主人硬件私聊', prompt, opts)
+      return { ok: true, raw, photoUsed: turn.used }
+    } finally {
+      // A timed out model may still be running. Immediately remove the camera,
+      // keep the restrictive mask until turn/end or verified session cleanup.
+      turn.closed = true
+      turn.scope?.revoke()
+    }
+  }
+
   function mount(agent, chat, level, shared = null) {
     assertActive()
     const sid = sessionKey(agent.session?.id ?? agent.id)
+    if (fishScopes.has(sid)) return // an active voice turn owns this one registration
     const sourceChatId = shared?.task?.chat?.chatId || chat?.chatId || ''
     const sourcePlatform = shared?.task?.ingress?.platform || parseChatId(sourceChatId)?.platform || ''
     const tools = level !== 'chat' && typeof buildTools === 'function' ? buildTools({ chat, level, sessionId: sid, sourceChatId, sourcePlatform }) : []
@@ -5337,6 +5434,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         st.archiveChatId = st.pendingArchiveChatId || ''; st.pendingArchiveChatId = ''
       }
       const sys = st.system
+      fishScopes.get(key)?.close()
       const wantVoice = Boolean(st.wantVoice)
       const autoReply = st.autoReply
       const replyRefs = st.replyRefs
@@ -7986,7 +8084,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     // 私聊 steer 准备期间原轮次可能已结束：允许沿用既有 followup 回退，这里只复查群响应模式。
     if (turnToken && !groupChatAllowed(chat.chatId)) throw new Error('群响应模式已切换，取消旧群消息提交')
     assertActive(); opts.assertAuthorized?.(); assertMemoryCurrent()
-    startTyping(key, chat)
+    if (!opts[fishTurn]) startTyping(key, chat)
     const archiveContextId = archiveChatId && chat.kind !== 'system' && getConfig().conversationContext?.enabled === true ? randomUUID() : ''
     if (archiveContextId) {
       try {
@@ -8085,6 +8183,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         st.turnToken = turnToken
         busySessions.set(chat.chatId, key)
         markRunning(chat.chatId, key)
+        if (opts[fishTurn]) mountFishPhoto(agent, key, st, opts[fishTurn])
         await withPromptCapture(sources, () => agent.followup(message))
       }
       // 普通会话下 agent.steer 为同步入队，这里是 best-effort 提交：若后续轮次被 cancel({ keepInbox: false })
@@ -8158,7 +8257,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
    * @returns {Promise<{ok:boolean, reason?:string, sent?:string}>}
    *   ok:true 且 sent 非空 = 真发出去了；ok:true 且 sent 空 = 她选择沉默；ok:false = 让位/失败/超时。
    */
-  async function runTurnInChat(chatId, prompt, { noTools = false, timeoutMs = 120_000, userText = '', kind = 'proactive', suppressDelivery = false } = {}) {
+  async function runTurnInChat(chatId, prompt, { [fishTurn]: fish, noTools = false, timeoutMs = 120_000, userText = '', kind = 'proactive', suppressDelivery = false } = {}) {
     assertActive()
     const id = String(chatId || '')
     const tgt = targetOf(id)
@@ -8176,7 +8275,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     if (isBusy(id) || running.has(id)) return { ok: false, reason: 'busy' }
     let gateOff = null
     // 本轮临时收走全局工具（只在这一轮、只在这个会话上生效；插件自己的 qq_* 工具不归 restrict 管）。
-    if (noTools) {
+    if (noTools && !fish) {
       try { gateOff = agent.ctx.tools.restrict({ allow: [] }) } catch (error) { log.debug(`本轮收工具失败（${id}）：`, error.message) }
     }
     const releaseGate = () => {
@@ -8198,6 +8297,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
       resolveEnd(value)
     }
     timer = setTimeout(() => {
+      if (fish) fish.closed = true
       // 超时：turn/end 不会来了，这一轮的后备状态得自己清干净，
       // 否则 st.suppressDelivery 一直挂着 true，主人下一条消息都会被判成「不投递」而永远发不出去。
       try {
@@ -8205,23 +8305,31 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         const key = cur?.sessionId ? sessionKey(cur.sessionId) : ''
         const st = key ? turnState.get(key) : null
         if (st) {
-          st.suppressDelivery = false; st.pendingSuppressDelivery = false
+          st.suppressDelivery = !!fish; st.pendingSuppressDelivery = false
           st.proactive = false; st.pendingProactive = false
         }
       } catch (error) { log.debug('超时清理 suppress 标记失败：', error.message) }
+      fish?.scope?.revoke()
       settle({ ok: false, reason: 'timeout' })
       if (turnToken) release(id, turnToken)
-    }, Math.max(5000, Number(timeoutMs) || 120_000))
-    timer.unref?.()
+    }, Math.max(fish ? 1 : 5000, Number(timeoutMs) || 120_000))
+    if (!fish) timer.unref?.()
+    else {
+      const wait = { timer, reject: () => settle({ ok: false, reason: 'disposed' }) }
+      replyWaits.add(wait)
+      ended.then(() => replyWaits.delete(wait))
+    }
     // 按 flush() 私聊分支的同一套时序登记轮次：turn/end → release(chatId, turnToken) 靠 busyTurns 比对，
     // 漏设这一个 busy 就再也不会被清掉，后面主人说话会一直被当成 busy。
     turnToken = { signature: turnSignature(id) }
+    if (fish) fish.token = turnToken
     busyTurns.set(id, turnToken)
     busySessions.delete(id)
     clearRunning(id)
     busy.set(id, Date.now())
     try {
-      await pushToSession(chat, [{ type: 'text', text: String(prompt) }], '', {
+      const submitted = pushToSession(chat, [{ type: 'text', text: String(prompt) }], '', {
+        [fishTurn]: fish,
         queryText: userText || '',
         turnToken,
         suppressDelivery,
@@ -8230,6 +8338,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         onTurnEnd: (r) => {
           // suppressDelivery：原文交回调用方，它自己清洗、自己选载体投递。
           // 这里不能报 sent（还没发），只把 raw 给她。
+          if (fish?.used) return settle({ ok: !r?.error, raw: String(r?.text || ''), photoUsed: true })
           if (suppressDelivery) return settle({ ok: true, silent: !String(r?.text || ''), raw: String(r?.text || '') })
           // 结局要分清三件事，调用方靠它决定「要不要回滚追问机会」：
           //   · 轮次正常结束、但一个字都没发（她选了沉默 / 出站守卫拦下）→ ok:true, sent:''；
@@ -8242,8 +8351,13 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
           settle({ ok: true, silent: !sent, sent })
         },
       })
+      // Some adapters resolve followup only at turn/end. A timed out voice
+      // request must still return promptly, without unmasking a running turn.
+      if (fish) await Promise.race([submitted, ended])
+      else await submitted
     } catch (error) {
       // 提交失败：轮次没开起来，自己把 busy 放开（turn/end 不会来）并还工具
+      fish?.scope?.close()
       settle({ ok: false, reason: 'submit-failed', error: error?.message || String(error) })
       release(id, turnToken)
       throw error
@@ -8411,7 +8525,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
    *  是否真生效由 presetForChat 决定（noTools 压过它 + 主人的 ext.autotelic.presetIdOverride 开关）。
    *  model：可选 { provider, model, reasoningEffort? }。给了就这个 system 会话从本轮起用指定模型
    *  （只动这个后台会话，不改 DSH 全局默认；轻活想用便宜模型的模块走这个口）。 */
-  async function runSystemTurn(name, title, prompt, { images = [], timeoutMs = 180000, noTools = false, key: scope = '', presetId = '', level: levelName = '', model = null, titleMode } = {}) {
+  async function runSystemTurn(name, title, prompt, { images = [], [fishTurn]: fish, timeoutMs = 180000, noTools = false, key: scope = '', presetId = '', level: levelName = '', model = null, titleMode } = {}) {
     // presetId（P0.4）：后台会话点名用哪个 preset（如 aurabot-autotelic）。默认 undefined 行为完全不变；
     // 是否真生效由 presetForChat 决定（noTools 压过它 + 主人的 ext.autotelic.presetIdOverride 开关）。
     const chat = { chatId: systemChatId(name, scope), kind: 'system', title, titleMode, noTools: !!noTools, presetId: String(presetId || ''), level: String(levelName || '') }
@@ -8469,6 +8583,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
       // followup 可能等整轮结束才返回；超时后保留标记，直到收到 turn/end 或取消并归档。
       Promise.resolve().then(async () => {
         assertActive()
+        if (fish) mountFishPhoto(agent, key, st, fish)
         const sources = sourcesFor(chat.chatId)
         const content = await backgroundContent(agent, prompt, images)
         assertActive()
@@ -8476,6 +8591,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         if (system.timedOutAt != null) { st.system = null; return }
         return withPromptCapture(sources, () => agent.followup({ id: randomUUID(), role: 'user', content, source: { kind: SOURCE_KIND, speaker: { role: 'none' } } }))
       }).catch((error) => {
+        fish?.scope?.close()
         if (st.system === system && system.timedOutAt == null) { st.system = null; system.reject(error) }
       })
     } finally {
@@ -8634,6 +8750,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
   }
 
   function releaseSessionBindings(sessionId) {
+    fishScopes.get(sessionKey(sessionId))?.close(false)
     const key = sessionKey(sessionId)
     const rec = mounted.get(key)
     if (rec) unmount(rec)
@@ -8947,6 +9064,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     replyWaits.clear()
     clearSlowNotices()
     slowNoticeSent.clear()
+    for (const scope of fishScopes.values()) scope.close(false)
     for (const rec of [...mounts]) unmount(rec)
     mounted.clear()
     toolDisposers.clear()
@@ -9140,6 +9258,8 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     receiveOwnerMessage: (chatId, ...args) => withDefaultQqWork(chatId, () => receiveOwnerMessage(chatId, ...args), rejectPausedQq),
     get titleFilter() { return titleFilter },
     runSystemTurn,
+    runFishVoiceTurn,
+    get fishVoiceVersion() { return 2 },
     systemSessionCooldown,
     chatCooldown,
     sessionHealth: () => [...sessionFailures.keys()].map((chatId) => ({ chatId, ...sessionFailure(chatId) })).filter((row) => row.message),
