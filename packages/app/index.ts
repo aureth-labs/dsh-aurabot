@@ -69,7 +69,6 @@ import { createLocal } from '../../src/local/index.ts'
 
 import { createSendEvents } from '../../src/core/bot/send-events.ts'
 import { roomOf } from '../../src/core/bot/room.ts'
-import { childGuard, mainTool } from '../modules/chat/subagent/policy.ts'
 import { listHostModels } from '../../src/core/llm/catalog.ts'
 import { credentialFailure, resetModelAvailability } from '../../src/core/llm/availability.ts'
 import { defaultModel, type AskModelOptions } from '../../src/core/llm/index.ts'
@@ -109,6 +108,7 @@ import { applyPendingRestore, pendingModules, setPendingModules } from './backup
 import { cleanText } from '../../src/core/support/util/text.ts'
 import { createBridge } from '../../src/core/runtime/bridge.ts'
 import { createDangerGuard, safeOwnedSession } from '../../src/security/danger.ts'
+import { pinSessionKnobs } from '../../src/security/knobs.ts'
 import { createAuditor } from '../modules/autotelic/index.ts'
 import { setDownloadLimit, setLanFileDirectory, setSsrpMode } from '../../src/core/net/index.ts'
 import { BUILTINS } from '../index.ts'
@@ -286,6 +286,7 @@ function startAuraBot(ctx) {
     if (mods && (globalChange || moduleChanges.length)) mods.stopDisabled()
     if (mods && JSON.stringify(before.local) !== JSON.stringify(cfg.local)) refreshLocalServices()
     mods?.emit('config', cfg, before)
+    if (before !== cfg) hub?.revokeBackground?.()
 
     if (mods && before !== cfg) {
       const current = runtime
@@ -395,9 +396,7 @@ function startAuraBot(ctx) {
     getConfig,
     personaMemoryRuntime,
     engines: () => engines,
-    claimReply: (chat, userId, text) =>
-      dangerGuard?.handleReply(chat, userId, text) ||
-      approvalRelay?.handleReply(chat, userId, text),
+    claimReply: (chat, userId, text) => approvalRelay?.handleReply(chat, userId, text),
   })
   const { flushOutbox } = gateway
   const { botRegistry, adapterRegistry, pipeline, dispatchInbound, recordSent, recentSent, closeQuoteHistory } =
@@ -752,24 +751,7 @@ function startAuraBot(ctx) {
 
   panelCoreReady = true
 
-  dangerGuard = createDangerGuard({
-    getConfig,
-    log: logger.child('危险命令'),
-    deliver: (chatId, text) => hub.sendText(chatId, text),
-    chatOfSession: (sessionId) => {
-      try {
-        return childGuard(sessionId)?.chatId || hub.chatOfSession?.(sessionId) || ''
-      } catch (error) {
-        return ''
-      }
-    },
-
-    isOwnedSession: safeOwnedSession(
-      typeof hub?.isOwnedSession === 'function'
-        ? (sessionId) => Boolean(childGuard(sessionId)) || hub.isOwnedSession(sessionId)
-        : null,
-    ),
-  })
+  dangerGuard = createDangerGuard({ getConfig, log: logger.child('危险命令') })
   core.dangerGuard = dangerGuard
   approvalRelay = createApprovalRelay({
     getConfig,
@@ -779,55 +761,62 @@ function startAuraBot(ctx) {
     timeoutMs: (Number(getConfig().approvalTimeoutSec) || 300) * 1000,
     log,
   })
-  onRunning(() => {
-    let off = null
+  // Every AuraBot execution point asks the hub that owns the session. Other DSH sessions pass through.
+  const authorityOf = (agent) => agent?.session?.id ? hub.authorityFor?.(agent.session.id, agent) : undefined
+  // A session made from an AuraBot preset whose bot has not connected yet (a schedule can wake
+  // it right after a restart) has no hub to answer for it: it waits instead of running unchecked.
+  const UNATTACHED = '机器人还没接入，暂时不能执行。'
+  const unattached = (agent) => String(agent?.session?.header?.agentPreset ?? '').startsWith('aurabot-')
+  const hostService = (name: string) => {
     try {
-      off = ctx.on('approval/request', (request, next) => approvalRelay.onRequest(request, next))
-    } catch (error) {
-      log.debug('挂审批应答失败：', error.message)
+      return ctx.get?.(name) ?? ctx[name]
+    } catch {
+      return undefined
     }
-    return () => {
-      try {
-        if (typeof off === 'function') off()
-      } catch (error) {}
-    }
-  }, 'aurabot: QQ 审批')
+  }
+  onRunning(() => ctx.on('approval/request', async (request, next) => {
+    const outcome = await approvalRelay.onRequest(request, next)
+    return authorityOf(request?.agent)?.approve(request, outcome) ?? outcome
+  }), 'aurabot: QQ 审批')
   onRunning(() => ctx.on('agent/pre-step', ({ agent }, next) => {
-    const sid = agent.session?.id ?? agent.id
-    const child = childGuard(sid)
-    if (!child && sid && hub.taskRoundState?.(sid) === 'stopped') return { kind: 'reject' }
-    if (child && !child.prepare(agent)) return { kind: 'reject' }
+    const authority = authorityOf(agent)
+    if (!authority && unattached(agent)) {
+      log.warn(`会话 ${String(agent.session?.id).slice(-8)} 所属机器人还没接入，本步不执行`)
+      return { kind: 'reject' }
+    }
+    const want = authority?.knobs(agent)
+    if (want && !pinSessionKnobs(agent.session, want, hostService)) {
+      log.warn(`会话 ${String(agent.session?.id).slice(-8)} 无法确认沙箱和审批设置，本步不执行`)
+      return { kind: 'reject' }
+    }
     return next()
-  }), 'aurabot: 委派任务权限')
-  onRunning(() => {
-    let off = null
-    try {
-      off = ctx.on('tools/pre-execute', (exec, next) => {
-        const sid = exec.agent?.session?.id ?? exec.agent?.id
-        const child = childGuard(sid)
-        if (child) {
-          if (!child.allow(exec.name, exec.arguments)) return { kind: 'deny', reason: '子任务已结束或没有此操作的授权。' }
-          return dangerGuard.preExecute(exec, async () =>
-            childGuard(sid) === child && child.allow(exec.name, exec.arguments)
-              ? next()
-              : { kind: 'deny', reason: '任务或权限已变更。' })
-        }
-        const room = sid && roomOf(hub.chatOfSession?.(sid))
-        if (room && hub.taskRoundState?.(sid))
-          return { kind: 'deny', reason: '本轮任务操作已结束，请直接回复，不再调用工具。' }
-        if (room && !mainTool(exec.name))
-          return { kind: 'deny', reason: '请使用 aura-tool-task 委派给独立子会话。' }
-        return dangerGuard.preExecute(exec, next)
-      })
-    } catch (error) {
-      log.debug('挂危险命令确认失败：', error.message)
-    }
-    return () => {
-      try {
-        if (typeof off === 'function') off()
-      } catch (error) {}
-    }
-  }, 'aurabot: 危险命令确认')
+  }), 'aurabot: 会话权限')
+  onRunning(() => ctx.on('tools/pre-execute', async (exec, next) => {
+    const authority = authorityOf(exec.agent)
+    if (!authority) return unattached(exec.agent) ? { kind: 'deny', reason: UNATTACHED } : next()
+    const reason = authority.check(exec) ?? (await authority.checkArgs(exec))
+    if (reason) return { kind: 'deny', reason }
+    // Background sessions have nobody to ask.
+    const system = authority.where(exec.agent.session.id, exec.agent)?.scene === 'system'
+    return dangerGuard.preExecute(exec, !system) ?? next()
+  }), 'aurabot: 工具授权')
+  // After any approval, before dispatch: the answer may have arrived after rights changed.
+  onRunning(() => ctx.tools.guard((exec) => {
+    const authority = authorityOf(exec.agent)
+    return authority ? authority.check(exec) : unattached(exec.agent) ? UNATTACHED : undefined
+  }), 'aurabot: 执行前复核')
+  onRunning(() => ctx.on('tools/post-execute', async (exec, result, next) => {
+    const authority = authorityOf(exec.agent)
+    if (!authority?.trims(exec, result)) return next()
+    // Later listeners may still block. Anything they derived from the full list (text, added
+    // context) is dropped; DSH renders the trimmed value, which scripts calling the tool also get.
+    const decision = await next()
+    if (decision.kind !== 'accept') return decision
+    const value = await authority.trim(exec, Object.hasOwn(decision, 'value') ? decision.value : result.value)
+    return { kind: 'accept', value }
+  }), 'aurabot: 只看本会话的定时和作业')
+  onRunning(() => ctx.on('subagent/start', (info) => hub.onSubagentStart?.(info)), 'aurabot: 子级归属')
+  onRunning(() => ctx.on('subagent/end', (info) => hub.onSubagentEnd?.(info)), 'aurabot: 子级结束')
 
   const autotelicAudit = createAuditor({
     dir: dataDir('modules-data', 'autotelic', 'audit'),
@@ -957,7 +946,6 @@ function startAuraBot(ctx) {
   onRunning(() => () => notRainMeow.dispose(), 'NotRainMeow')
   onRunning(() => () => stopNotRainMeowDaemon(), 'NotRainMeow 守护进程')
   onRunning(() => () => noticeRelay.clear(), '推送通知')
-  onRunning(() => () => dangerGuard.clear(), '指令确认')
   onRunning(() => () => approvalRelay.clear(), '审批')
   function stopRuntime() {
     const released = releaseEffects()
@@ -1029,7 +1017,6 @@ function startAuraBot(ctx) {
       unloaded = true
       const released = releaseEffects()
       noticeRelay.dispose()
-      dangerGuard?.dispose()
       approvalRelay?.dispose()
       closeQuoteHistory()
       messageCounts.stats.save(true)

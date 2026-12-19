@@ -11,14 +11,14 @@ import { createDirectTurns, revisitHistory } from './turn/direct.ts'
 import { createBackgroundTurns } from './turn/background.ts'
 import { createTurnSubmission } from './turn/submit.ts'
 import { createTurnQueue } from './turn/queue.ts'
-import { createIncomingMessages, directDrawingRequest } from './events/message.ts'
+import { createIncomingMessages } from './events/message.ts'
 import { createSessionBindings } from './session/bindings.ts'
 import { createTurnEvents } from './turn/events.ts'
 import { createSessionManager } from './session/manager.ts'
 
 import { createDeliverySources } from './delivery/sources.ts'
 import { dataDir } from '../../../src/core/store/index.ts'
-import { isSharedRoom, targetForAccount } from '../../../src/core/bot/room.ts'
+import { isSharedRoom, scopeOfRoom, targetForAccount } from '../../../src/core/bot/room.ts'
 import { describeReplyDifferences } from '../../../src/chat/reply/format/platform.ts'
 import {
   parseReply,
@@ -51,8 +51,10 @@ import { createGroupEvents } from './events/group.ts'
 import { createNoticeHandler } from './events/notices.ts'
 import { createSubagent } from './subagent/index.ts'
 import { mediaLibrary } from './media/library.ts'
-import { createTasks } from './subagent/tasks.ts'
-import { mainTool } from './subagent/policy.ts'
+import { createWorkers } from './subagent/worker.ts'
+import { createAuthority, OPERATOR } from './session/authority.ts'
+import { createBackgroundLedger } from './session/background.ts'
+import { workerAccess } from '../../../src/chat/policy/rules/access.ts'
 import { createOutboundGuard } from './delivery/guard.ts'
 import { createDirectory } from './directory.ts'
 import { createReact } from './media/react.ts'
@@ -339,7 +341,6 @@ export function createHub({
         !token ||
         token.superseded || token.blocked || token.toolsBlocked || token.revoked?.has(id) ||
         state.system ||
-        state.directOwner ||
         turnGuard.busyTurns.get(chat.chatId) !== token
       )
         return undefined
@@ -353,6 +354,8 @@ export function createHub({
     }
     return {
       ...where,
+      // Plugins have always seen the owner's private chat as 'full'.
+      ...(where?.level === 'host' && { level: 'full' }),
       target,
       selfId: target ? account?.selfId : undefined,
       actors: () => turnSenders(where.sessionId),
@@ -369,31 +372,12 @@ export function createHub({
         sourceMessage,
         get platformTurn() {
           const state = turnState.get(sessionKey(where.sessionId))
-          return Boolean(state?.turnToken && !state.directOwner && !state.system)
+          return Boolean(state?.turnToken && !state.system)
         },
-        get drawingAuthority() {
-          const state = turnState.get(sessionKey(where.sessionId))
-          const requester = state?.directRequester
-          if (!requester || !state.senders.has(requester.uid)) return
-          const source = sourceMessage(requester.mid)
-          if (source?.userId !== requester.uid) return
-          if (this.participantRanks.length > 1 && !directDrawingRequest.test(source.text.trim())) return
-          return source.authority
-        },
+        // Live ranks of the people this turn speaks for; plugin tool lists use the minimum.
+        // Every execution is checked again against the accepted inputs (session/authority.ts).
         get participantRanks() {
-          const state = turnState.get(sessionKey(where.sessionId))
-          const senders = [
-            ...new Set([...turnSenders(where.sessionId), ...(state?.authoritySenders || [])]),
-          ]
-          if (!target || !senders.length) return []
-          const directory = services?.('session-authority')
-          return senders.map(
-            (userId) =>
-              directory?.read(
-                { platform: target.platform, botId: target.botId },
-                { type: target.type, channelId: target.id, userId },
-              ) ?? 0,
-          )
+          return visiblePrincipals(where.sessionId).map((p) => rankIn(chat?.chatId, p))
         },
         get authority() {
           const ranks = this.participantRanks
@@ -402,11 +386,47 @@ export function createHub({
       },
     }
   }
+  function rankIn(chatId: string, principal: string): number {
+    if (principal === OPERATOR) return 5
+    const target = targetForAccount(chatId, botOf())
+    if (!target) return 0
+    return services?.('session-authority')?.read(
+      { platform: target.platform, botId: target.botId },
+      { type: target.type, channelId: target.id, userId: principal },
+    ) ?? 0
+  }
+  function canRunWorkers(sessionId: string, chat) {
+    const principals = turnPrincipals(sessionId)
+    return chat?.kind !== 'system' && principals.length > 0 && principals.every((p) =>
+      p !== OPERATOR && workerAccess(getConfig(), chat.chatId, p, rankIn(chat.chatId, p)))
+  }
+  // The one person this turn speaks for, for tools that read this chat's own history.
+  function turnActor(sid: string, chat) {
+    const principals = turnPrincipals(sid)
+    if (principals.length !== 1) return undefined
+    const user = principals[0]
+    return { room: chat.chatId, user, rank: user === OPERATOR ? 5 : rankIn(chat.chatId, user) }
+  }
+  // The one person this turn may start an isolated worker for.
+  function workerRequester(sid: string, chat): { room: string; user: string; text: string } | string {
+    const room = chat.chatId
+    const principals = turnPrincipals(sid)
+    if (principals.length !== 1 || principals[0] === OPERATOR) return '多人同时请求时不能代为开工，请让发起人单独说明。'
+    const user = principals[0]
+    if (!workerAccess(getConfig(), room, user, rankIn(room, user))) return '当前没有把任务交给执行者的权限。'
+    const context = turnContext({ sessionId: sid, chat })
+    // A picture can be the last bubble after the instruction; the batch remembers its text.
+    const source = context.sourceMessage(context.session.messageId) ||
+      context.sourceMessage(turnState.get(sid)?.taskSourceId)
+    if (source?.userId !== user) return '只有请求者本轮的原话才能开工。'
+    return { room, user, text: String(source.text || '') }
+  }
   const turnHooks = hooks?.prompt
     ? { ...hooks, prompt: (content, info) => hooks.prompt(content, turnContext(info)) }
     : hooks
   const bindings = createSessionBindings({
     authorityFor: (sessionId, chat) => turnContext({sessionId, chat}).session.authority,
+    canRunWorkers,
     log,
     getConfig,
     random,
@@ -423,42 +443,14 @@ export function createHub({
       const context = turnContext(where)
       const build = () => buildTools?.(context, turn ? {
         turn, current, refresh: () => refreshChatTools(sid),
-        allowTool: where.chat.kind !== 'system' ? mainTool : undefined,
       } : undefined) || []
-      if (where.chat.kind !== 'system') {
-        const resolveActor = (forTask = false) => {
-          const unavailable = (reason: string) => {
-            if (forTask) throw Error(reason)
-            return undefined
-          }
-          const room = where.chat.chatId
-          const token = turnState.get(sid)?.turnToken
-          const parent = mounted.get(sid)?.agent
-          if (!turn || !token) return unavailable('本轮没有可核验的平台请求，不能委派，请由发起人在聊天里直接提出要求。')
-          if (!parent || !current() || turnGuard.busyTurns.get(room) !== token || !turnGuard.isCurrentSession(room, sid))
-            return unavailable('本轮请求已撤回、被替换或会话已变化，不能操作任务。')
-          if (token.review) {
-            const task = tasks.review(token.review)
-            if (task?.sid === sid && task.room === room)
-              return { room, sid, parent, user: task.user, rank: task.rank, review: token.review }
-            return
-          }
-          const user = context.session.userId
-          if (!user) return unavailable('本轮无法确认唯一发起人，请由一位用户单独发送任务要求。')
-          const source = context.sourceMessage(context.session.messageId) ||
-            (forTask && context.sourceMessage(turnState.get(sid)?.taskSourceId))
-          if (!source || source.userId !== user) return unavailable('本轮缺少可核验的文字指令，请发起人用文字单独说明任务。')
-          const rank = Math.min(context.session.authority, source.authority)
-          if (rank < 1) return unavailable('无法核实发起人的权限等级。')
-          return { room, sid, parent, user, rank, token }
-        }
-        const { collaborate, inquire } = tasks.coordination.tools(resolveActor)
-        // Let the built-in chat plugin register optional tools in the normal folded
-        // catalog. Keep the original task tool resident for isolated review turns.
-        Object.assign(context, { chatUtilities: [collaborate, inquire, library.tool(resolveActor)] })
-        return [...build(), tasks.tool(() => resolveActor(true))]
-      }
-      return build()
+      // The chat plugin folds optional utilities into its normal catalog.
+      if (where.chat.kind !== 'system')
+        Object.assign(context, { chatUtilities: [library.tool(() => (current() ? turnActor(sid, where.chat) : undefined))] })
+      const tools = build()
+      if (where.level !== 'host' && canRunWorkers(sid, where.chat))
+        return [...tools, workers.tool(() => workerRequester(sid, where.chat))]
+      return tools
     },
     hooks: turnHooks,
     botSelfId: () => botOf()?.selfId,
@@ -482,7 +474,6 @@ export function createHub({
     mount,
     remountAll,
     mounted,
-    applyGroupGate,
     clearSlowNotices,
     slowNoticeSent,
     dispose: disposeMounts,
@@ -642,10 +633,14 @@ export function createHub({
   const {
     chatOfSession,
     findSession,
+    turnPrincipals,
+    visiblePrincipals,
+    levelOfSession,
     turnHasOwner,
     turnSenders,
     turnSendersAllOwner,
     turnDirectFromOwner,
+    acceptedFromOwner,
     personaOf,
     hubBusy,
     isOwnedSession,
@@ -689,10 +684,7 @@ export function createHub({
     const rec = mounted.get(key)
     if (rec) mount(rec.agent, rec.chat, rec.level)
   }
-  function refreshChatTools(key: string) {
-    refreshTools(key)
-    if (mounted.get(key)?.chat.kind === 'group') applyGroupGate(key, turnSendersAllOwner(key))
-  }
+  const refreshChatTools = refreshTools
   function recoverInput(chatId, key, batch) {
     const record = store.rejectInput(chatId, key, batch)
     if (!record) return
@@ -783,10 +775,7 @@ export function createHub({
     release,
     startTyping,
     refreshTools,
-    applyGroupGate,
-    turnSendersAllOwner,
     turnPreamble: bindings.turnPreamble,
-    taskNotice: (room, uid) => tasks.coordination.takeNotice(room, uid),
   })
   async function agentFor(...args: Parameters<typeof manager.agentFor>) {
     if (resettingSessions) throw new Error('该机器人正在归档会话，请稍后再试')
@@ -815,7 +804,10 @@ export function createHub({
     resetPersonChat,
     resetSessions: archiveSessions,
   } = createSessionReset({
-    forgetTasks: (sid) => tasks.forget(sid),
+    stopBackground: (key) => {
+      const agent = mounted.get(key)?.agent
+      if (agent) void authority.stop(agent, '会话已归档')
+    },
     scope,
     dsh,
     log,
@@ -899,21 +891,31 @@ export function createHub({
     onActivity,
   })
   const library = mediaLibrary({ currentMedia, getConfig, botOf, store, dsh })
-  const rankOf = (target, userId) => services?.('session-authority')?.read(
-    { platform: target.platform, botId: target.botId },
-    { type: target.type, channelId: target.id, userId },
-  ) ?? 0
-  const tasks = createTasks({
-    scope, getConfig, botOf, dsh, log, sendFile, buildTools,
-    collaboration: { sendText, askModel, muted: isMuted, checkSendableFile },
-    current: (room, sid) => !resettingSessions && turnGuard.isCurrentSession(room, sid),
-    wake: directTurns.runTaskReview,
-    rankOf,
+  const authority = createAuthority({
+    dsh, getConfig, turnState, chatOfSession, levelOf: levelOfSession, rankOf: rankIn, log,
+    file: dataDir(...scopeDir, 'children.json'),
+    // Every session this bot created stays bound until the host archives it.
+    retired: (key) => {
+      const bound = scopeOfRoom(map().bindings?.[key]?.chatId)
+      return bound?.platform === scope.platform && bound?.botId === scope.botId
+    },
+  })
+  const notifyRoom = (room, text) => sendText(room, text, undefined, undefined)
+  const workers = createWorkers({ dsh, getConfig, botOf, authority, notify: notifyRoom, log })
+  const leftovers = createBackgroundLedger({
+    dsh, file: dataDir(...scopeDir, 'background-jobs.json'), chatOfSession, log,
+  })
+  const unwatchBackground = leftovers.watch()
+  // Work the last run left unfinished. A send made before the adapter is online waits in the outbox.
+  void Promise.resolve().then(() => {
+    if (disposed) return
+    workers.retireLegacy(scope)
+    leftovers.reportLeftover(notifyRoom)
   })
   const { onSessionEvent } = createTurnEvents({
     recoverInput,
+    principalsOfSource: authority.principalsOfSource,
     refreshQueuedTools: refreshChatTools,
-    closeGroupGate: (key) => applyGroupGate(key, false),
     isDisposed,
     selfId: () => activity.selfId,
     sessionToChat,
@@ -961,7 +963,6 @@ export function createHub({
     },
     media: { ...media, faces, stickers, currentMedia },
     conversation: {
-      cancelTask: tasks.cancelText,
       stats,
       logChat,
       recall,
@@ -985,14 +986,15 @@ export function createHub({
     assertActive,
     capabilitiesOf,
     log,
-    getLastOwnerChatAt: () => activity.lastOwnerChatAt,
+    turnFromOwner: acceptedFromOwner,
   })
   const { subagentFor, runSubagentTurn } = subagent
 
   function dispose() {
     if (disposed) return
     disposed = true
-    tasks.dispose()
+    workers.dispose()
+    unwatchBackground()
     deliveryLifetime.abort(disposedError())
 
     stats.save(true)
@@ -1053,7 +1055,6 @@ export function createHub({
       return { ...account.imageNotes.inspect(raw, stickers?.library?.(), stickers?.labels?.()), raw, messageId: row.messageId }
     },
     recentMedia: recentMediaOf,
-    taskHandoffs: tasks.coordination.handoffs,
     listAssets: library.list,
     readAsset: async (room, id) => (await library.read(room, id))?.bytes,
     recentImages: (id: string) => recentMediaOf(id),
@@ -1097,6 +1098,15 @@ export function createHub({
       turnContext({sessionId, chat: {chatId: chatOfSession(sessionId)}}).session.authority,
     turnSendersAllOwner,
     turnDirectFromOwner,
+    turnPrincipals,
+    // One authority for every AuraBot execution point (see session/authority.ts).
+    authority,
+    onSubagentStart: (info) => {
+      authority.onStart(info)
+      workers.onStart(info)
+    },
+    onSubagentEnd: workers.onEnd,
+    revokeBackground: () => authority.revoke([...mounted.values()].map((rec) => rec.agent)),
 
     turnRunning: (chatId) =>
       running.has(String(chatId || '')) ||
@@ -1140,10 +1150,6 @@ export function createHub({
     personaOf,
     busy: hubBusy,
     isOwnedSession,
-    taskRoundState: sid => {
-      const guard = turnState.get(sessionKey(sid))?.taskRound
-      return guard?.stopped ? 'stopped' : guard?.closed ? 'closed' : undefined
-    },
     resetSessions,
     lastTextOf: (sessionId) => turnState.get(sessionKey(sessionId))?.lastText || '',
     prevTextOf: (sessionId) => turnState.get(sessionKey(sessionId))?.prevText || '',

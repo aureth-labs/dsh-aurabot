@@ -6,9 +6,6 @@ import {
   safeOwnedSession,
 } from '../../src/security/danger.ts'
 
-const OWNER = '10000001'
-const ownerChat = `private:${OWNER}#qq/adapter-onebot`
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 test('#191：只读命令、echo/printf 提及、heredoc 写笔记都放行', () => {
   for (const cmd of [
@@ -126,50 +123,17 @@ test('#191：命令替换 / 常见嵌套执行里出现危险命令仍拦（单�
     assert.equal(isDangerousCommand(cmd), null, '不该拦：' + JSON.stringify(cmd))
 })
 
-function makeScopedGuard({ owned = () => true, timeoutMs = 5000 } = {}) {
-  const delivered = []
-  const cfg = { security: { dangerConfirm: true }, owners: [{ platform: 'qq', userId: OWNER }] }
-  const guard = createDangerGuard({
-    getConfig: () => cfg,
-    deliver: async (chatId, text) => {
-      delivered.push({ chatId, text })
-    },
-    chatOfSession: (sid) =>
-      sid === 'sid-owner' ? ownerChat : sid === 'sid-group' ? 'group:123#qq/adapter-onebot' : '',
-    isOwnedSession: safeOwnedSession(owned),
-    timeoutMs,
-  })
-  return { guard, delivered }
-}
-const execOf = (command, sid = 'sid-owner') => ({
-  name: 'bash',
-  arguments: { command },
-  agent: { session: { id: sid } },
+const execOf = (command) => ({ name: 'bash', arguments: { command } })
+
+// Which sessions may run commands at all is decided by the authority (see computer-authority.test.js).
+test('#190：能确认的会话交给审批，后台会话没人可问时直接拒绝', () => {
+  const guard = createDangerGuard({ getConfig: () => ({ security: { dangerConfirm: true } }) })
+  assert.equal(guard.preExecute(execOf('rm -rf /')).kind, 'ask')
+  assert.equal(guard.preExecute(execOf('rm -rf /'), false).kind, 'deny')
+  assert.equal(guard.preExecute(execOf('ls'), false), undefined)
 })
 
-test('#190：宿主 GUI/CLI 会话放行，QQ 群/非主人会话仍拦', async () => {
-  const owned = (sid) => sid !== 'sid-host'
-  {
-    const { guard, delivered } = makeScopedGuard({ owned })
-    assert.equal(await guard.preExecute(execOf('rm -rf /', 'sid-host'), () => 'NEXT'), 'NEXT')
-    assert.equal(delivered.length, 0)
-  }
-  {
-    const { guard } = makeScopedGuard({ owned })
-    const d = await guard.preExecute(execOf('rm -rf /', 'sid-group'), () => 'NEXT')
-    assert.equal(d.kind, 'deny', '群聊不能被放行')
-  }
-  {
-    const { guard } = makeScopedGuard({ owned })
-    const p = guard.preExecute(execOf('rm -rf /'), () => 'NEXT')
-    await sleep(10)
-    assert.equal(guard.pendingCount, 1, '主人私聊走确认流程')
-    guard.handleReply(ownerChat, OWNER, '取消')
-    assert.equal((await p).kind, 'deny')
-  }
-})
-
-test('safeOwnedSession：判断不出来按 owned=true（fail-closed），只有明确 false 才放行', async () => {
+test('safeOwnedSession：判断不出来按 owned=true（fail-closed），只有明确 false 才放行', () => {
   assert.equal(safeOwnedSession(null)('sid-x'), true, '钩子缺失 → owned')
   assert.equal(
     safeOwnedSession(() => {
@@ -180,18 +144,6 @@ test('safeOwnedSession：判断不出来按 owned=true（fail-closed），只有
   )
   assert.equal(safeOwnedSession(() => true)('sid-x'), true)
   assert.equal(safeOwnedSession(() => false)('sid-x'), false, '只有明确 false 才放行')
-
-  const guard = createDangerGuard({
-    getConfig: () => ({ security: { dangerConfirm: true } }),
-    deliver: async () => {},
-    chatOfSession: () => '',
-    isOwnedSession: safeOwnedSession(() => {
-      throw new Error('boom')
-    }),
-    timeoutMs: 30,
-  })
-  const d = await guard.preExecute(execOf('rm -rf /', 'sid-unknown'), () => 'NEXT')
-  assert.equal(d.kind, 'deny', '认不出会话也必须 fail-closed 拦下，不能静默放行')
 })
 
 test('Aurabot 模块目录：变量路径删除、移动、重命名都要确认，只读不误伤', () => {

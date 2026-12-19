@@ -273,6 +273,16 @@ test('来源由宿主判断：调用方伪造 source/moduleId 无效，后台开
   assert.equal(s.calls.length, 0)
 })
 
+test('插件委派只认本轮已接纳的消息：主人的消息还在排队时不算', async (t) => {
+  const s = setup(t, { config: { subagentBackground: false } })
+  const sessionId = 'owner-session'
+  s.hub.simulateTurn(sessionId, [OWNER])
+  await assert.rejects(s.run('任务书', { sessionId }), (error) => error.code === 'OWNER_REQUIRED')
+  assert.equal(s.calls.length, 0)
+  s.hub.simulateTurn(sessionId, [OWNER], true)
+  assert.equal(await s.run('任务书', { sessionId }), '子智能体办好了')
+})
+
 test('后台开关：config.subagentBackground 打开后才允许无主人活动的派活', async (t) => {
   const s = setup(t)
   const out = await s.run('任务书')

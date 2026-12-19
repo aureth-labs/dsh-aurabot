@@ -23,7 +23,6 @@ import { SIZE_OPTIONS } from './shape.ts'
 import { dataDir } from '../../../src/core/store/index.ts'
 import { mimeOf } from '../../../src/core/message/media/inspect.ts'
 import { drawFormat, gifFrameCount } from './format.ts'
-import { permits } from '../../../src/core/config/permissions.ts'
 import { mergeFromPanel } from '../../../src/core/config/index.ts'
 import { redact } from '../../../src/core/support/log/redact.ts'
 
@@ -201,21 +200,12 @@ export function apply(ctx, config) {
   })
   ctx.toolSummary?.('根据描述生成图片或用已有图片改图，并发送到当前会话。')
   ctx.tool(
-    ({ chat, sessionId, target, session }) => {
-      const permitted = () => {
-        const cfg = ctx.root.config
-        if (
-          cfg.imageGen.ownerOnly &&
-          !ctx.turnFromOwner(sessionId) &&
-          !(chat.kind === 'group' && hub.turnDirectFromOwner(sessionId))
-        ) return false
-        const direct = session?.drawingAuthority
-        if (direct != null) return permits(cfg, direct, 'drawing')
-        const ranks = session?.participantRanks
-        if (ranks?.length) return ranks.every((rank) => permits(cfg, rank, 'drawing'))
-        if (session?.platformTurn === false && ctx.turnFromOwner(sessionId)) return permits(cfg, 5, 'drawing')
-        return session?.authority == null || permits(cfg, session.authority, 'drawing')
-      }
+    ({ chat, sessionId, target }) => {
+      // Ranks are checked by the framework like every other tool. This only adds the owner-only switch.
+      const permitted = () =>
+        !ctx.root.config.imageGen.ownerOnly ||
+        ctx.turnFromOwner(sessionId) ||
+        (chat.kind === 'group' && hub.turnDirectFromOwner(sessionId))
       return chat.kind !== 'system' && acceptsImage(target) && canDraw() && permitted()
         ? defineTool({
             name: 'draw_image',

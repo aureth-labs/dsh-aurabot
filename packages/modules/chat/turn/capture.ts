@@ -22,11 +22,13 @@ export function createCapture({
     }
   }
 
-  function simulateTurn(sessionId: string, senders: string[]) {
+  // accepted: the senders' messages have already entered the turn, not just queued for it.
+  function simulateTurn(sessionId: string, senders: string[], accepted = false) {
     turnState.set(sessionKey(sessionId), {
       lastTurn: -1,
       text: '',
       senders: new Set(senders.map(String)),
+      ...(accepted ? { accepted: new Set(senders.map(String)) } : {}),
     })
   }
 

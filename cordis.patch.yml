@@ -3,10 +3,13 @@
 # 1) aurabot / aurabot-dev：插件本体（宿主半边 packages/app/index.ts + 网页半边 client/client.ts）
 #    发布态走 index.mjs -> lib/；本机开发起 dsh 时带 AURABOT_DEV=1 就切到 aurabot-dev，
 #    直接跑 src 里的 TS，改 .ts 即热重载，不需要任何编译产物。
-# 2) 主聊天预设只负责沟通、委派和验收。保留旧私聊预设 ID，兼容已有会话。
+# 2) 聊天预设。DSH 的 shell / 文件 / 作业 / 子智能体工具是全局挂载的，插件按会话收起；
+#    执行时由插件统一按本轮请求者判权（packages/modules/chat/session/authority.ts）。
+#    - aurabot-owner：主人私聊且「电脑」设为工作区或整台电脑时用，看得到全部本机工具，另挂定时任务
+#    - aurabot-private-long：主人私聊的其余档位（隔离执行、不用电脑），保留旧 ID 以沿用原会话
 #    - aurabot-social ：群聊 / 其他人私聊，没有任何本地工具（shell / 文件 / 网络），只有插件按会话挂的 QQ 工具
-#    - aurabot-subagent：插件内部委派给子智能体（hub.runSubagentTurn）时用——不带人格，只带本机操作工具，
-#      子级拿它自己的任务书干活（手机逛逛等），不继承 QQ 会话的工具组成
+#    - aurabot-subagent：独立执行者和插件委派（hub.runSubagentTurn）用——不带人格，只带本机操作工具，
+#      子级拿它自己的任务书干活，不继承 QQ 会话的工具组成
 #    人格通过提示词变量 {{aurabot_persona}} 放在系统提示词最前面（由插件注册，面板切换人格即时生效）。
 - insert:
     # 发布态：走 index.mjs -> lib/（编译产物）
@@ -27,8 +30,8 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: aurabot-private
-        name: Aurabot · 主人私聊
-        description: 兼容已有主人私聊，执行任务通过独立子会话委派
+        name: Aurabot · 主人私聊（旧版）
+        description: 兼容旧版主人私聊会话
         order: 60
         plugins:
           - id: persona
@@ -63,12 +66,50 @@
                   thresholdChars: 8192
                   headChars: 4096
                   tailChars: 1024
+    - id: preset-aurabot-owner
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: aurabot-owner
+        name: Aurabot · 主人私聊（操作电脑）
+        description: 主人私聊直接运行命令、读写文件、后台作业和子任务；沙箱与审批按插件「电脑」设置
+        order: 60
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: "{{aurabot_system}}\n\n{{aurabot_persona}}\n\n{{aurabot_rules_private}}"
+              complete: true
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          # 定时任务只回到本会话（插件在执行前检查 target）
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+                config:
+                  thresholdRatio: 0.25
+                  retainRatio: 0.05
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
     - id: preset-aurabot-private-long
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: aurabot-private-long
-        name: Aurabot · 主人私聊（任务委派）
-        description: 主会话负责聊天与验收，独立任务完成后自动通知
+        name: Aurabot · 主人私聊
+        description: 主人私聊，不直接操作电脑；隔离执行档把本机任务交给独立执行者
         order: 62
         plugins:
           - id: persona
@@ -187,13 +228,13 @@
                   retainRatio: 0.05
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
-    # 群内允许委派本机任务时使用，执行权限按发起人另行核验。
+    # 群内允许本机任务时使用：任务交给独立执行者，按发起人核验权限。
     - id: preset-aurabot-group-owner
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: aurabot-group-owner
-        name: Aurabot · 群聊（任务委派）
-        description: 群聊人格，授权后可委派本机任务
+        name: Aurabot · 群聊（本机任务）
+        description: 群聊人格，授权后可把本机任务交给独立执行者
         order: 62
         plugins:
           - id: persona

@@ -3,62 +3,12 @@ import { test } from 'node:test'
 
 const { isDangerousCommand, createDangerGuard } = await import('../../src/security/danger.ts')
 
-const owner = '10001'
-const ownerChat = `private:${owner}#qq/adapter-onebot`
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-function makeGuard({ enabled = true, timeoutMs = 5000 } = {}) {
-  const delivered = []
-  const cfg = { security: { dangerConfirm: enabled }, owners: [{ platform: 'qq', userId: owner }] }
-  const guard = createDangerGuard({
-    getConfig: () => cfg,
-    deliver: async (chatId, text) => {
-      delivered.push({ chatId, text })
-    },
-    chatOfSession: (sid) =>
-      sid === 'sid-owner' ? ownerChat : sid === 'sid-other' ? 'private:999#qq/adapter-onebot' : '',
-    timeoutMs,
-  })
-  return { guard, delivered, cfg }
+function makeGuard({ enabled = true } = {}) {
+  const cfg = { security: { dangerConfirm: enabled } }
+  return createDangerGuard({ getConfig: () => cfg })
 }
 
-function execOf(command, { name = 'pwsh', sid = 'sid-owner' } = {}) {
-  return { name, arguments: { command }, agent: { session: { id: sid } } }
-}
-
-test('卸载立即结束待确认命令，旧回调不能再放行', async () => {
-  const { guard } = makeGuard({ timeoutMs: 60000 })
-  let ran = false
-  const result = guard.preExecute(execOf('shutdown /s /t 0'), () => {
-    ran = true
-  })
-  assert.equal(guard.pendingCount, 1)
-  guard.dispose()
-  assert.equal((await result).kind, 'deny')
-  assert.equal(guard.pendingCount, 0)
-  assert.equal(guard.handleReply(ownerChat, owner, '确认'), false)
-  assert.equal(
-    (
-      await guard.preExecute(execOf('git status'), () => {
-        ran = true
-      })
-    ).kind,
-    'deny',
-  )
-  assert.equal(ran, false)
-})
-
-test('刚确认即卸载，也不能执行等待中的旧命令', async () => {
-  const { guard } = makeGuard()
-  let ran = false
-  const result = guard.preExecute(execOf('shutdown /s /t 0'), () => {
-    ran = true
-  })
-  assert.equal(guard.handleReply(ownerChat, owner, '确认'), true)
-  guard.dispose()
-  assert.equal((await result).kind, 'deny')
-  assert.equal(ran, false)
-})
+const execOf = (command, name = 'pwsh') => ({ name, arguments: { command } })
 
 test('危险命令识别：致命模式命中，普通命令不误伤', () => {
   for (const cmd of [
@@ -89,133 +39,21 @@ test('危险命令识别：致命模式命中，普通命令不误伤', () => {
   }
 })
 
-test('开关关着 / 非终端工具 / 非危险命令：直接放行', async () => {
-  {
-    const { guard, delivered } = makeGuard({ enabled: false })
-    assert.equal(await guard.preExecute(execOf('rm -rf /'), () => 'NEXT'), 'NEXT')
-    assert.equal(delivered.length, 0)
+test('开关关着 / 非终端工具 / 非危险命令：不干预', () => {
+  assert.equal(makeGuard({ enabled: false }).preExecute(execOf('rm -rf /')), undefined)
+  const guard = makeGuard()
+  assert.equal(guard.preExecute(execOf('rm -rf /', 'read_file')), undefined)
+  assert.equal(guard.preExecute(execOf('git status')), undefined)
+})
+
+// The guard only asks. DSH turns the ask into an approval request: with approval set to
+// never it is rejected before anyone is asked, otherwise the owner decides on the relay.
+test('危险命令交给 DSH 审批，理由里带命令原文', () => {
+  for (const name of ['pwsh', 'bash']) {
+    const r = makeGuard().preExecute(execOf('shutdown /s /t 0', name))
+    assert.equal(r.kind, 'ask')
+    assert.match(r.reason, /shutdown \/s \/t 0/)
   }
-  {
-    const { guard } = makeGuard()
-    assert.equal(
-      await guard.preExecute(execOf('rm -rf /', { name: 'read_file' }), () => 'NEXT'),
-      'NEXT',
-    )
-    assert.equal(await guard.preExecute(execOf('git status'), () => 'NEXT'), 'NEXT')
-  }
-})
-
-test('主人回复「确认」才执行；命令原文发到主人私聊', async () => {
-  const { guard, delivered } = makeGuard()
-  const p = guard.preExecute(execOf('Remove-Item -Recurse -Force C:\\'), () => 'NEXT')
-  await sleep(10)
-  assert.equal(delivered.length, 1)
-  assert.equal(delivered[0].chatId, ownerChat)
-  assert.match(delivered[0].text, /危险命令确认/)
-  assert.match(delivered[0].text, /Remove-Item/)
-  assert.equal(guard.pendingCount, 1)
-
-  assert.equal(guard.handleReply(ownerChat, '999', '确认'), false)
-  assert.equal(guard.handleReply(ownerChat, owner, '今天吃啥'), false)
-  assert.equal(guard.handleReply(ownerChat, owner, '确认'), true)
-  assert.equal(await p, 'NEXT')
-  assert.equal(guard.pendingCount, 0)
-})
-
-test('主人回复「取消」/ 超时没回：都拦下（返回 deny）', async () => {
-  {
-    const { guard } = makeGuard()
-    const p = guard.preExecute(execOf('rm -rf /'), () => 'NEXT')
-    await sleep(10)
-    assert.equal(guard.handleReply(ownerChat, owner, '取消'), true)
-    const d = await p
-    assert.equal(d.kind, 'deny')
-    assert.match(d.reason, /没有/)
-  }
-  {
-    const { guard } = makeGuard({ timeoutMs: 30 })
-    const d = await guard.preExecute(execOf('shutdown /s'), () => 'NEXT')
-    assert.equal(d.kind, 'deny')
-  }
-})
-
-test('非主人会话里的危险命令：直接拦，不打扰主人；重复请求不叠第二条', async () => {
-  const { guard, delivered } = makeGuard()
-  const d = await guard.preExecute(execOf('rm -rf /', { sid: 'sid-other' }), () => 'NEXT')
-  assert.equal(d.kind, 'deny')
-  assert.equal(delivered.length, 0)
-
-  const p1 = guard.preExecute(execOf('rm -rf /'), () => 'NEXT')
-  await sleep(10)
-  const d2 = await guard.preExecute(execOf('rm -rf ~'), () => 'NEXT')
-  assert.equal(d2.kind, 'deny', '同一会话已有待确认时不再叠第二条')
-  assert.equal(delivered.length, 1)
-  guard.handleReply(ownerChat, owner, '取消')
-  await p1
-})
-
-test('H04：等待确认期间关闭 dangerConfirm，旧确认不能执行', async () => {
-  const { guard, cfg } = makeGuard({ timeoutMs: 60000 })
-  let ran = false
-  const p = guard.preExecute(execOf('shutdown /s /t 0'), () => {
-    ran = true
-    return 'NEXT'
-  })
-  await sleep(20)
-  assert.equal(guard.pendingCount, 1)
-  cfg.security.dangerConfirm = false
-  assert.equal(guard.handleReply(ownerChat, owner, '确认'), false, '关闭后不能消费旧确认')
-  const result = await p
-  assert.equal(result.kind, 'deny')
-  assert.equal(ran, false, '关闭确认后旧命令不能执行')
-})
-
-function makeScopedGuard({ enabled = true, timeoutMs = 5000, owned = () => true } = {}) {
-  const delivered = []
-  const cfg = { security: { dangerConfirm: enabled }, owners: [{ platform: 'qq', userId: owner }] }
-  const guard = createDangerGuard({
-    getConfig: () => cfg,
-    deliver: async (chatId, text) => {
-      delivered.push({ chatId, text })
-    },
-    chatOfSession: (sid) =>
-      sid === 'sid-owner' ? ownerChat : sid === 'sid-other' ? 'private:999#qq/adapter-onebot' : '',
-    isOwnedSession: (sid) => owned(sid),
-    timeoutMs,
-  })
-  return { guard, delivered, cfg }
-}
-
-test('主人自己的 GUI/CLI 会话（不归 aurabot 管）：危险命令也直接放行', async () => {
-  const { guard, delivered } = makeScopedGuard({
-    owned: (sid) => sid === 'sid-owner' || sid === 'sid-other',
-  })
-  assert.equal(await guard.preExecute(execOf('rm -rf /', { sid: 'sid-gui' }), () => 'NEXT'), 'NEXT')
-  assert.equal(
-    await guard.preExecute(execOf('mkfs.ext4 /dev/sda1', { sid: 'sid-cli' }), () => 'NEXT'),
-    'NEXT',
-  )
-  assert.equal(delivered.length, 0, '不该给主人发确认消息')
-})
-
-test('是 aurabot 的会话但认不出 chatId：仍然 fail-closed 拦下', async () => {
-  const { guard } = makeScopedGuard()
-  const d = await guard.preExecute(execOf('rm -rf /', { sid: 'sid-unknown-chat' }), () => 'NEXT')
-  assert.equal(d.kind, 'deny')
-})
-
-test('isOwnedSession 抛错：按老逻辑走（仍然拦），不静默放行', async () => {
-  const { guard } = makeScopedGuard({
-    owned: () => {
-      throw new Error('boom')
-    },
-  })
-
-  const p = guard.preExecute(execOf('rm -rf /'), () => 'NEXT')
-  await sleep(10)
-  assert.equal(guard.pendingCount, 1, '应该进入等确认，而不是直接放行')
-  guard.handleReply(ownerChat, owner, '取消')
-  assert.equal((await p).kind, 'deny')
 })
 
 test('dd：只拦往裸块设备写，测速/只读备份放行，逆序写法照样拦', () => {

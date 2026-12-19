@@ -328,9 +328,10 @@ export function createSessionManager({
     if (failure && Date.now() < failure.until) throw backoffError(chat.chatId, failure)
     const cfg = getConfig()
 
+    // Background turns never take the owner's direct computer access, whatever the caller asks.
     const level =
       chat.kind === 'system'
-        ? chat.level || (chat.noTools ? 'chat' : 'social')
+        ? (chat.level === 'host' ? 'full' : chat.level) || (chat.noTools ? 'chat' : 'social')
         : levelFor(cfg, chat)
 
     const preset = presetForChat(chat, level)

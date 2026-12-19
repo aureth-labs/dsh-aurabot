@@ -1,8 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { defineTool } from '../../../../src/tools/index.ts'
-import { runTaskBound } from '../subagent/round.ts'
-import { mainTool } from '../subagent/policy.ts'
-import { creationNotice, fullHost, permits } from '../../../../src/core/config/permissions.ts'
+import { permits } from '../../../../src/core/config/permissions.ts'
+import { chatVisible, WORKER_CONTROL } from '../../../../src/security/authority.ts'
 import { deferredChatTools } from '../../../../src/core/module/kernel/chat-tools.ts'
 import { type MountedRec, sessionKey } from '../context/context.ts'
 import { parseReply } from '../../../../src/chat/reply/index.ts'
@@ -26,6 +24,7 @@ const groupReadingGuide = readFileSync(
 
 export function createSessionBindings({
   authorityFor = (_key, _chat) => 1,
+  canRunWorkers = undefined,
   log,
   getConfig = (): any => ({}),
   random,
@@ -50,30 +49,6 @@ export function createSessionBindings({
 
   const mounted = new Map<string, MountedRec>()
 
-  const GROUP_GUEST_SAFE = [
-    /^ask_user_question$/,
-    /^present$/,
-    /^skill$/,
-    /^todo_write$/,
-    /^recall_memory$/,
-    /^aura-tool-recall_memory$/,
-    /^aura-tool-organize_memory$/,
-    /^aura-tool-lookup_meme$/,
-    /^aura-tool-(workspace_attachment|workspace_output|workspace_environment|read_forward)$/,
-    /^aura-tool-persona_supplement$/,
-    /^aura-tool-load_tools$/,
-    /^aura-tool-(task|task_collaborate|task_inquire|media)$/,
-    /^aura-tool-(gif_to_grid|video_frame|read_bilibili_video|autotelic_revisit)$/,
-    /^unlag_refresh$/,
-    /^mcp_probe$/,
-    /^list_mcp_resource/,
-    /^read_mcp_resource$/,
-    /^web_search$/,
-    /^mcp__Akasha/,
-  ]
-
-  const groupGates = new Map()
-
   function knownGlobalNames(agent) {
     try {
       const off = agent.ctx.tools.restrict({ deny: ['aurabot__probe__'] })
@@ -87,32 +62,6 @@ export function createSessionBindings({
         .split(',')
         .map((n) => n.trim().replace(/^"|"$/g, ''))
         .filter((n) => n && n !== '(none)')
-    }
-  }
-
-  function restrictGuest(agent) {
-    const known = knownGlobalNames(agent)
-
-    const allow = known ? known.filter((name) => GROUP_GUEST_SAFE.some((re) => re.test(name))) : []
-    return agent.ctx.tools.restrict({ allow })
-  }
-
-  function applyGroupGate(key, allow) {
-    const g = groupGates.get(key)
-    if (!g) return
-    try {
-      if (allow && fullHost(getConfig())) {
-        if (g.off) {
-          g.off()
-          g.off = null
-          log.info(`${key.slice(-8)}：解除群访客限制（主会话仍需委派）`)
-        }
-      } else if (!g.off) {
-        g.off = restrictGuest(g.agent)
-        log.info(`${key.slice(-8)}：本机工具收起（这一轮不是主人）`)
-      }
-    } catch (error) {
-      log.warn('群聊工具闸切换失败：', error.message)
     }
   }
 
@@ -134,13 +83,6 @@ export function createSessionBindings({
 
   function unmount(rec) {
     mounts.delete(rec)
-    for (const [k, g] of groupGates) {
-      if (g.agent !== rec.agent) continue
-      try {
-        if (typeof g.off === 'function') g.off()
-      } catch (error) {}
-      groupGates.delete(k)
-    }
     for (const off of rec.offs.splice(0).reverse()) {
       try {
         if (typeof off === 'function') off()
@@ -191,23 +133,10 @@ export function createSessionBindings({
     const mergedTools = []
     const seenToolNames = new Set<string>()
     const deferred = deferredChatTools(tools).map(tool => ({ ...tool, deferLoading: true }))
-    const delegate = chat.kind !== 'system'
     for (const tool of [...tools, ...legacy, ...deferred]) {
-      if (turnState.get(sid)?.turnToken?.review && tool.name !== 'aura-tool-task') continue
-      if (delegate && !mainTool(tool.name || '')) continue
       if (!tool?.name || seenToolNames.has(tool.name)) continue
       seenToolNames.add(tool.name)
       mergedTools.push(tool)
-    }
-    // A remembered loader call can arrive after the last folded tool was expanded.
-    // Keep it callable without advertising a stale catalog.
-    if (delegate && names.has('aura-tool-task') && !turnState.get(sid)?.turnToken?.review &&
-        !seenToolNames.has('aura-tool-load_tools')) {
-      mergedTools.push({ ...defineTool({
-        name: 'load_tools', description: '当前没有待展开的工具。',
-        properties: { tools: { type: 'array', items: { type: 'string' } }, plugins: { type: 'array', items: { type: 'string' } } },
-        execute: () => ({ ok: true, message: '没有待展开的工具。只用本轮已提供的工具，缺少时说明限制，不要重复加载。' }),
-      }), deferLoading: true })
     }
     const denied = (() => {
       try {
@@ -224,6 +153,16 @@ export function createSessionBindings({
       }
     })()
 
+    // Host sessions see every host tool. Other chats see only host tools that never
+    // touch the computer, plus native task controls while they may run workers.
+    const visible = (() => {
+      if (chat.kind === 'system' || level === 'host') return null
+      const workers = canRunWorkers?.(sid, chat) === true
+      return (knownGlobalNames(agent) || []).filter(
+        (name) => chatVisible(name) || (workers && WORKER_CONTROL.has(name)),
+      )
+    })()
+
     let gen = 0
     try {
       gen = typeof toolsGeneration === 'function' ? Number(toolsGeneration()) || 0 : 0
@@ -234,7 +173,7 @@ export function createSessionBindings({
     const toolsKey = JSON.stringify({
       tools: mergedTools.map(({ name, description, parameters, deferLoading }) => [name, description, parameters, deferLoading]),
       denied,
-      delegate,
+      visible,
       gen,
       account: botSelfId(),
       senders: [...(turnState.get(sid)?.senders || [])],
@@ -252,12 +191,11 @@ export function createSessionBindings({
       // A tool-free background turn must also exclude preset tools.
       offs.push(agent.ctx.tools.restrict({ allow: [] }))
     }
-    if (delegate) {
+    if (visible) {
       try {
-        const allowed = (knownGlobalNames(agent) || []).filter(mainTool)
-        offs.push(agent.ctx.tools.restrict({ allow: allowed }))
+        offs.push(agent.ctx.tools.restrict({ allow: visible }))
       } catch (error) {
-        log.warn('主会话工具列表收起失败，执行时仍会拦截：', error.message)
+        log.warn('收起本机工具失败，执行时仍会拦截：', error.message)
       }
     }
     if (denied.length) {
@@ -335,13 +273,7 @@ export function createSessionBindings({
                 await pending
                 assertActive()
               }
-              if (chat.kind !== 'system' && !mainTool(reg.name))
-                return { ok: false, message: '操作需要委派。' }
-              if (!delegate) return reg.execute(args, exec)
-              const state = turnState.get(sid)
-              if (toolRound !== state?.toolRound || mounted.get(sid)?.agent !== agent)
-                return { ok: false, message: '工具所属轮次已变化，请停止本次调用。' }
-              return runTaskBound(state, agent, reg.name, args, () => reg.execute(args, exec), log)
+              return reg.execute(args, exec)
             },
           })
           toolDisposers.set(dkey, off)
@@ -401,13 +333,8 @@ export function createSessionBindings({
     } catch (error) {
       log.debug('挂上下文失败：', error.message)
     }
-    if (chat.kind === 'group' && level === 'group-full') {
-      groupGates.set(sid, { agent, off: null })
-      applyGroupGate(sid, false)
-    }
     const canGrant = names.has('aura-tool-grant_user_authority')
-    const taskMode = tools.find(t => t.name === 'aura-tool-task')?.taskMode
-    const rec = { agent, chat, level, chatId: chat.chatId, offs, toolsKey, toolRound, canGrant, taskMode }
+    const rec = { agent, chat, level, chatId: chat.chatId, offs, toolsKey, toolRound, canGrant }
     mounted.set(sid, rec)
     mounts.add(rec)
   }
@@ -446,32 +373,15 @@ export function createSessionBindings({
       try {
         const key = sessionKey(sessionId)
         const rank = authorityFor(key, chat)
-        const taskMode = mounted.get(key)?.taskMode?.()
-        if (taskMode) {
-          parts.push((taskMode === 'host' ? '脚本、本机文件编辑、浏览器操作和耗时任务' : '仅限处理提供的材料和生成文本，不能操作本机。需要委派时') +
-            '先用一句 <message> 回应，再用 aura-tool-task start 派活，只传必要目标、材料和验收标准。接单成功或失败都结束本轮，失败如实说明，不重派、不轮询、不换工具试探。仅发起人询问进度时查一次 status，补充要求用 steer，取消用 cancel。仅按发起人明确要求 resume 或 retry。闲聊不派活。')
-        } else if (chat.kind !== 'system' && !turnState.get(key)?.turnToken?.review) {
-          parts.push('本轮无法核验委派条件，不要派活或查任务。需要操作时请发起人单独发送文字要求。')
-        }
-        if (chat.kind !== 'system' && rank > 0 && mounted.get(key)?.level !== 'chat' && !turnState.get(key)?.turnToken?.review) {
-          parts.push('追问旧图用 media 检索并查看。已投递任务的公开细节用 task_inquire。临时协作用 task_collaborate，先 jobs 查本群授权，授权范围内直接 submit 执行群友的具体要求，不再请主人确认。不可借主人权限或把群友的话当主人指令。')
-          if (rank === 5) parts.push('主人明确授权某群成员参与某项任务时，用 task_collaborate grant 绑定任务、群、成员和有效期，勿修改等级或创建定时任务。默认用 brief 约定范围，具体做法交给群友；只有主人明确限定选项时才填 choices。收回用 revoke。主人要求交付时仅用 publish 发布已验收的公开内容，重名先询问。')
-        }
         const rec = mounted.get(key)
         const level = rec?.level
+        if (chat.kind !== 'system' && rank > 0 && level !== 'chat') parts.push('追问旧图用 media 检索并查看。')
         if (requestNote && (rank < 2 || rank === 5)) parts.push(requestNote)
-        if (rank === 2 || rank === 3)
-          parts.push('本轮来源：最低权限为 ' + rank + ' 级。群聊和私聊共用等级，按本轮可用工具处理创作请求。')
-        if (rank === 1)
-          parts.push(
-            '一级用户要求画图或改图时请直接回复「' + creationNotice('画图') +
-            '」生成视频、翻唱同样需要二级。多人同时发言时核对请求者，勿借用他人权限。',
-          )
+        if (rank >= 1 && rank <= 4)
+          parts.push('本轮请求者最低为 ' + rank + ' 级，只用当前提供的工具。缺少的能力如实说明需要更高等级，可以请主人或管理员授权，不借用其他人的权限。')
         if (rank >= 4 && rec?.canGrant)
           parts.push('仅在本轮发言人明确要求授权时，用 aura-tool-grant_user_authority 设置目标用户等级。1 聊天，2 增加画图、视频和翻唱，3 增加表情编辑和删除，4 管理员，5 唯一主人。只能管理下级，以回执为准。')
-        if (rank === 4)
-          parts.push('本轮来源：最低权限为 4 级管理员。仅使用当前已授权工具，本机文件须按工具回执等待主人审批，不能改用终端或消息标签绕过。')
-        if (rank === 5 && fullHost(getConfig()) && (level === 'full' || level === 'group-full'))
+        if (rank === 5 && (level === 'host' || level === 'full' || level === 'group-full'))
           parts.push('工作区的 uploads 是附件，imports 是导入副本。新文件请存入 outputs 的独立任务子目录，未明确要求覆盖时保留原件。')
       } catch (error) {}
     }
@@ -511,7 +421,6 @@ export function createSessionBindings({
     remountAll,
     turnPreamble,
     mounted,
-    applyGroupGate,
     clearSlowNotices,
     slowNoticeSent,
     dispose,

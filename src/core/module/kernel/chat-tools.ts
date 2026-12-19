@@ -2,7 +2,7 @@ import { defineTool, stripAuraToolPrefix, withAuraToolPrefix, type ToolDefinitio
 import { estimateDefinition, estimateText } from '../../llm/usage/context.ts'
 import type { ModuleRecord } from '../loader.ts'
 import { matchesPluginFilter, supportsPluginFilter } from '../filter.ts'
-import { permits, toolFeature } from '../../config/permissions.ts'
+import { permitsTool } from '../../config/permissions.ts'
 
 export const loaderName = withAuraToolPrefix('load_tools')
 const deferredByLoader = new WeakMap<object, ToolDefinition[]>()
@@ -44,7 +44,6 @@ interface Room {
 }
 interface Options {
   turn: symbol
-  allowTool?: (name: string) => boolean
   refresh?: () => void
   current?: () => boolean
 }
@@ -128,28 +127,13 @@ export function createChatTools(getConfig, collect, note) {
         native,
         (rec) => (!only || rec === only) && permitted(rec),
       )
-      // Filter before building both the visible list and the deferred catalog.
-      const allow = options?.allowTool
-      const entries = allow ? collected.filter(({ tool }) => allow(tool.name)) : collected
-      if (
-        where.chat?.kind === 'system' ||
-        ranks[0] == null ||
-        (participants?.length === 0 && where.session?.platformTurn === false)
-      )
-        return entries
+      if (where.chat?.kind === 'system' || ranks[0] == null) return collected
+      // Nobody accepted speaks for this turn: it may only reply.
+      if (participants?.length === 0) return []
       // Independently edited levels are not necessarily cumulative.
-      return entries.filter(({ tool }) => {
+      return collected.filter(({ tool }) => {
         const name = stripAuraToolPrefix(tool.name)
-        const feature = toolFeature(name)
-        if (feature === 'drawing') {
-          const requester = where.session?.drawingAuthority
-          if (requester != null) return permits(cfg, requester, feature)
-        }
-        return ranks.every(
-          (rank) =>
-            permits(cfg, rank, feature) ||
-            (name === 'persona_supplement' && permits(cfg, rank, 'teaching')),
-        )
+        return ranks.every((rank) => permitsTool(cfg, rank, name))
       })
     }
     const entries = read()

@@ -1,4 +1,3 @@
-import { taskStep } from '../subagent/round.ts'
 import { inputRejected } from '../session/rejection.ts'
 import { acceptSupplement } from './options.ts'
 import { stripImageNotes } from '../media/image-notes.ts'
@@ -65,7 +64,7 @@ function replySnapshot(token, state) {
 export function createTurnEvents({
   recoverInput,
   refreshQueuedTools,
-  closeGroupGate,
+  principalsOfSource,
   isDisposed,
   selfId,
   sessionToChat,
@@ -146,6 +145,13 @@ export function createTurnEvents({
     if (event.type === 'user/message') {
       const message = event.data?.message ?? event.data
       const source = event.data?.source ?? message?.source
+      // Authority follows the inputs the model has actually taken, step by step.
+      st.accepted ??= new Set<string>()
+      const before = st.accepted.size
+      const content = message?.content
+      const said = Array.isArray(content) ? content.map((b) => (b?.type === 'text' ? b.text : '')).join('') : String(content ?? '')
+      for (const p of principalsOfSource?.(chatId, source, said) || []) st.accepted.add(p)
+      if (st.accepted.size !== before && source?.kind !== 'user') refreshQueuedTools?.(key)
 
       if (source?.kind === SOURCE_KIND) {
         const token = st.turnToken
@@ -159,17 +165,14 @@ export function createTurnEvents({
         }
         return
       }
-      st.taskRound = undefined
       st.taskSourceId = undefined
       if (source?.kind === 'user') {
-        st.directOwner = true
         st.toolRound = Symbol()
         refreshQueuedTools?.(key)
         if (!st.senders.size) st.speakers = []
       }
       // Host-injected timer/job messages have no verified platform speaker.
       if (source?.kind !== 'user' && !st.system) {
-        st.directOwner = false
         st.senders = new Set()
         st.authoritySenders = undefined
         st.directRequester = null
@@ -210,11 +213,6 @@ export function createTurnEvents({
 
       if (hasToolCall) {
         st.sawToolCall = true
-        if (st.taskRound?.closed) {
-          st.toolText = ''
-          taskStep(st, mounted?.get(key)?.agent, log)
-          return
-        }
         if (st.turnToken) st.turnToken.usedTool = true
       }
 
@@ -302,6 +300,8 @@ export function createTurnEvents({
       return
     }
     if (event.type === 'turn/end') {
+      // Every turn earns its own authority, including the format repair below.
+      st.accepted = undefined
       const usedTools = st.sawToolCall || st.turnToken?.usedTool
       st.sawToolCall = false
       st.turnNotes = []
@@ -317,11 +317,7 @@ export function createTurnEvents({
       clearRunning(chatId, key)
       stopTyping(key)
       const d = event.data || {}
-      const stopped = st.taskRound?.stopped && turnToken && !turnToken.superseded && !turnToken?.blocked &&
-        !turnToken?.toolsBlocked && !turnToken?.review && !st.system && !st.suppressDelivery && !st.directOwner
-        ? st.taskRound.reply : ''
-      st.taskRound = undefined
-      const completed = !!stopped || (d.reason && d.reason.kind === 'completed')
+      const completed = d.reason && d.reason.kind === 'completed'
       if (
         completed &&
         !turnToken?.superseded &&
@@ -337,11 +333,6 @@ export function createTurnEvents({
       }
       st.imageNoteRaw = ''
       let text = !turnToken?.superseded && st.lastTurn === d.turn ? st.text : ''
-      if (stopped) {
-        text = '<message>' + stopped + '</message>'
-        st.rawReplyText = ''
-        st.missingReplyMarker = false
-      }
       st.mergedText = ''
       const preface = st.toolPreface?.turn === d.turn ? st.toolPreface : null
       st.toolPreface = null
@@ -366,6 +357,8 @@ export function createTurnEvents({
         st.missingReplyMarker = false
         if (!st.markerRetried) {
           st.markerRetried = true
+          // The repair speaks for nobody. The finished turn's senders stay only to address its reply.
+          st.accepted = new Set()
           const rec = mounted.get(key)
           const agent = rec && rec.agent
           if (agent && typeof agent.followup === 'function') {
@@ -459,7 +452,6 @@ export function createTurnEvents({
       st.pendingAuthoritySenders = undefined
       st.directRequester = st.pendingDirectRequester || null
       st.pendingDirectRequester = null
-      st.directOwner = false
       st.system = null
       const batch = st.inputBatch
       st.inputBatch = st.pendingInputBatch
@@ -470,7 +462,6 @@ export function createTurnEvents({
       st.wantVoice = false
 
       if (st.senders.size) refreshQueuedTools?.(key)
-      else if (!sys) closeGroupGate?.(key)
       if (sys) {
         if (completed) sys.resolve(text)
         else sys.reject(new Error('这一轮没正常结束：' + (d.reason?.kind || '?')))

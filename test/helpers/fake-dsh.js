@@ -107,6 +107,8 @@ export function createFakeDsh({ brain }) {
           turn++
           const myTurn = turn
           for (;;) {
+            // DSH writes each accepted input before the model runs and any tool executes.
+            emit('session/event', session, { type: 'user/message', data: msg })
             const text = msg.content
               .filter((c) => c.type === 'text')
               .map((c) => c.text)
@@ -179,7 +181,6 @@ export function createFakeDsh({ brain }) {
             const next = agent.inbox?.nextStep.shift()
             if (!next) break
             msg = next
-            emit('session/event', session, { type: 'user/message', data: msg })
           }
           emit('session/event', session, {
             type: 'turn/end',
@@ -193,10 +194,16 @@ export function createFakeDsh({ brain }) {
   }
 
   const globalTools = new Map()
+  const guards = new Set()
   const provided = new Map()
   const ctx = {
     globalTools,
+    guards,
     tools: {
+      guard: (fn) => {
+        guards.add(fn)
+        return () => guards.delete(fn)
+      },
       register: (t) => {
         if (globalTools.has(t.name)) throw new Error('dup ' + t.name)
         globalTools.set(t.name, t)

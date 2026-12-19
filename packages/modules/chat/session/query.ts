@@ -1,5 +1,6 @@
 import { mappedIds, sameLogin } from './ownership.ts'
 import { isPrivateRoom, scopeOfRoom, userOf } from '../../../../src/core/bot/room.ts'
+import { OPERATOR } from './authority.ts'
 
 export interface SessionQueryDeps {
   getConfig: () => any
@@ -65,48 +66,60 @@ export function createSessionQuery(deps: SessionQueryDeps) {
     return null
   }
 
-  function ownerPrivateChat(sessionId: string): boolean {
-    try {
-      const chatId = chatOfSession(sessionId)
-      return isPrivateRoom(chatId) && isOwner(getConfig(), userOf(chatId), { chatId })
-    } catch {
-      return false
-    }
+  // Principals whose input the session has taken this turn. DSH lists a step's tools before
+  // that step's input lands, so until then the senders the turn is about to take. Turn end
+  // moves the next turn's senders in, or nobody.
+  function turnPrincipals(sessionId: string): string[] {
+    const st = turnState.get(sessionKey(sessionId))
+    if (!st) return []
+    if (st.accepted) return [...st.accepted]
+    return [...new Set([...(st.senders || []), ...(st.authoritySenders || [])].map(String))]
+  }
+
+  // For tool lists only; execution checks the accepted set. Before anything is accepted, the
+  // senders the turn is about to accept. Between turns, the person a private chat is with.
+  function visiblePrincipals(sessionId: string): string[] {
+    const st = turnState.get(sessionKey(sessionId))
+    if (st?.accepted?.size) return [...st.accepted]
+    const pending = [...new Set([...(st?.senders || []), ...(st?.authoritySenders || [])].map(String))]
+    if (pending.length) return pending
+    const chatId = chatOfSession(sessionId)
+    return isPrivateRoom(chatId) ? [String(userOf(chatId))] : []
+  }
+
+  const ownerLike = (sessionId: string) => (u: string) =>
+    u === OPERATOR || isOwner(getConfig(), u, { chatId: chatOfSession(sessionId) })
+
+  // For acting, not listing: everyone whose input this turn has actually taken is an owner.
+  function acceptedFromOwner(sessionId: string): boolean {
+    const all = [...(turnState.get(sessionKey(sessionId))?.accepted || [])]
+    return all.length > 0 && all.every(ownerLike(sessionId))
   }
 
   function turnHasOwner(sessionId: string): boolean {
-    const st = turnState.get(sessionKey(sessionId))
-    if (st && st.directOwner) return true
-    if (
-      st &&
-      [...st.senders].some((u: string) =>
-        isOwner(getConfig(), u, { chatId: chatOfSession(sessionId) }),
-      )
-    )
-      return true
-    return ownerPrivateChat(sessionId)
+    return turnPrincipals(sessionId).some(ownerLike(sessionId))
   }
 
   function turnSenders(sessionId: string): string[] {
     return [...(turnState.get(sessionKey(sessionId))?.senders || [])]
   }
 
-  function turnSendersAllOwner(sessionId: string, state?: any): boolean {
-    const st = state || turnState.get(sessionKey(sessionId))
-    if (!st?.senders.size) return Boolean(st?.directOwner) || ownerPrivateChat(sessionId)
-    return [...st.senders, ...(st.authoritySenders || [])].every((u: string) =>
-      isOwner(getConfig(), u, { chatId: chatOfSession(sessionId) }),
-    )
+  function turnSendersAllOwner(sessionId: string): boolean {
+    const all = turnPrincipals(sessionId)
+    return all.length > 0 && all.every(ownerLike(sessionId))
   }
 
   function turnDirectFromOwner(sessionId: string): boolean {
     const st = turnState.get(sessionKey(sessionId))
     const uid = String(st?.directRequester?.uid || '')
-    return Boolean(
-      uid &&
-      st?.senders.has(uid) &&
-      isOwner(getConfig(), uid, { chatId: chatOfSession(sessionId) }),
-    )
+    return Boolean(uid && turnPrincipals(sessionId).includes(uid) && ownerLike(sessionId)(uid))
+  }
+
+  function levelOfSession(key: string): string {
+    const live = mounted.get(key)?.level
+    if (live) return live
+    const chatId = findSession(key)?.chatId
+    return (chatId && map().chats?.[chatId]?.level) || ''
   }
 
   function personaOf(sessionId: string): string {
@@ -131,11 +144,14 @@ export function createSessionQuery(deps: SessionQueryDeps) {
   return {
     chatOfSession,
     findSession,
-    ownerPrivateChat,
+    turnPrincipals,
+    visiblePrincipals,
+    levelOfSession,
     turnHasOwner,
     turnSenders,
     turnSendersAllOwner,
     turnDirectFromOwner,
+    acceptedFromOwner,
     personaOf,
     hubBusy,
     isOwnedSession,

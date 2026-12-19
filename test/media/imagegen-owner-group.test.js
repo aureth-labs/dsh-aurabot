@@ -169,22 +169,19 @@ function setup(t, { beforeDraw, ownerOnly = true, rank = 1 } = {}) {
   }
 }
 
+// Authority is the lowest rank among everyone whose input the turn takes in. An explicit @ or
+// reply does not lift a drawing request over a lower-ranked member speaking in the same batch.
 for (const direct of ['at', 'reply'])
-  test(`主人明确 ${direct}，同批群友消息不误拦生图，其他工具仍按混合说话人处理`, async (t) => {
+  test(`主人明确 ${direct}，同批有一级群友时生图也按最低权限收紧`, async (t) => {
     const s = setup(t)
     const result = await s.batch(
       event(OWNER, '请画一张图', { [direct]: true }),
       event(OTHER, '普通闲聊'),
     )
-    assert.match(result.message, /生图失败/)
-    assert.equal(s.draws(), 1)
-    assert.deepEqual(s.snapshots[0], { allOwner: false, directOwner: true })
+    assert.equal(result.message, 'no such tool')
+    assert.equal(s.draws(), 0)
     if (direct === 'reply') assert.deepEqual(s.turnActors[0], [OWNER], '旁听者只限制授权，不变成请求人')
-    assert.equal(
-      s.fake.turns[0].source.speaker.role,
-      'guest',
-      '不把混合轮次标为 owner，也不扩大其他工具权限',
-    )
+    assert.equal(s.fake.turns[0].source.speaker.role, 'guest', '不把混合轮次标为 owner')
   })
 
 for (const [name, messages] of [
@@ -209,9 +206,9 @@ for (const [name, messages] of [
     assert.equal(result.message, 'no such tool')
   })
 
-test('直接请求授权在轮次结束后清除，旧群聊上下文不能给下一轮借权', async (t) => {
+test('主人的授权在轮次结束后清除，群友下一轮不能借权', async (t) => {
   const s = setup(t)
-  await s.batch(event(OWNER, '请画图', { at: true }), event(OTHER, '普通闲聊'))
+  await s.batch(event(OWNER, '请画图', { at: true }))
   assert.equal(s.draws(), 1)
   const result = await s.batch(event(OTHER, '现在给我画图'))
   assert.equal(s.draws(), 1)
@@ -278,15 +275,12 @@ for (const type of ['private', 'group']) {
     assert.equal(s.draws(), 1)
   })
 
-  test(type + ' 一级画图请求收到授权引导，普通讨论仍能聊天', async (t) => {
+  test(type + ' 一级画图请求交给模型说明需要授权，不提供生图工具', async (t) => {
     const s = setup(t, { ownerOnly: false })
-    await s.hub.onMessage(prompt('帮我画一只猫'))
-    assert.match(JSON.stringify(s.sent), /一级权限.*画图需要二级权限.*主人.*四级/)
-    assert.equal(s.fake.turns.length, 0)
-    const result = await s.batch(prompt('画图功能怎么开？'))
+    const result = await s.batch(prompt('帮我画一只猫'))
     assert.equal(result.message, 'no such tool')
-    assert.match(s.fake.turns.at(-1).userText, /画图需要二级权限/)
-    assert.doesNotMatch(s.fake.turns.at(-1).ctxText, /画图需要二级权限/)
+    assert.match(s.fake.turns.at(-1).userText, /本轮请求者最低为 1 级/)
+    assert.doesNotMatch(s.fake.turns.at(-1).ctxText, /本轮请求者最低/)
     assert.equal(s.draws(), 0)
   })
 }

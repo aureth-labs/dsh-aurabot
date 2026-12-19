@@ -1,5 +1,5 @@
 import { toolSourceFields } from '../../../../src/core/llm/tool-source.ts'
-import { creationNotice, permits } from '../../../../src/core/config/permissions.ts'
+import { permits } from '../../../../src/core/config/permissions.ts'
 import { consumeTurnRequest } from '../../../../src/core/pipeline/turn-request.ts'
 import { canCollectSticker } from '../../../../src/chat/policy/rules/sticker.ts'
 import { chatSettingsScope } from '../context/settings.ts'
@@ -24,9 +24,6 @@ import { createGroupScenes } from '../../../../src/chat/policy/rules/group-scene
 import { sleep, type ContentBlock } from '../context/context.ts'
 import { promptQuote, textElements } from '../format/prompt-message.ts'
 import { wantsVoice } from '../../../../src/chat/reply/index.ts'
-
-export const directDrawingRequest =
-  /^(?:请|麻烦)?(?:帮我|给我|替我)?(?:画一?[张只个幅]|生成一张.{0,40}(?:图|照片)|(?:画图|绘图|生图|改图|生成图片|生成图像)(?:$|[吧呀啊，,：:！!\s]))/
 
 export function createIncomingMessages({
   getConfig,
@@ -314,17 +311,6 @@ export function createIncomingMessages({
       await logIncoming()
       return
     }
-    const stop = !msg.atOthers && (!msg.replyId || quotedBot) &&
-      conversation.cancelTask?.(msg.chatId, msg.userId, msg.wakeText)
-    if (stop === 'cancelled') {
-      await logIncoming()
-      return
-    }
-    if (stop === 'clarify') {
-      await logIncoming()
-      await conversation.sendText(msg.chatId, '你有多个任务正在执行。请发「取消任务 任务编号」指定一个，也可以先问我任务进度。')
-      return
-    }
     let mode = 'must'
     if (msg.kind === 'group') {
       const effectiveWakeWords = sessionWakeWords(cfg, session.target, msg.userId)
@@ -506,21 +492,6 @@ export function createIncomingMessages({
     if (voiceText) text = (text ? text + ' ' : '') + voiceText
     if (voiceText && msg.kind === 'group') {
       if (groupEntry) groupEntry.text = text
-    }
-
-    if (
-      senderAuthority === 1 &&
-      interaction.length &&
-      !msg.atOthers &&
-      msg.forwardCaption == null &&
-      !cfg.imageGen?.ownerOnly &&
-      directDrawingRequest.test(msg.wakeText.trim())
-    ) {
-      if (groupEntry) groupEntry.fed = true
-      await logIncoming(text)
-      if (!isDisposed() && !wasCleared())
-        await conversation.sendText(msg.chatId, creationNotice('画图'))
-      return
     }
 
     const quoted =

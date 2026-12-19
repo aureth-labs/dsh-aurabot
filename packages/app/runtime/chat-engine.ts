@@ -124,7 +124,6 @@ const BY_ROOM = new Set([
   'recentMedia',
   'recentImages',
   'stickerElement',
-  'taskHandoffs',
   'listAssets',
   'readAsset',
   'recentFiles',
@@ -161,7 +160,6 @@ const BY_SESSION = new Set([
   'chatOfSession',
   'personaOf',
   'isOwnedSession',
-  'taskRoundState',
   'lastTextOf',
   'prevTextOf',
   'speakersOf',
@@ -190,6 +188,7 @@ const ANY = [
 ]
 const BROADCAST = new Set([
   'remountAll',
+  'revokeBackground',
   'refreshFriends',
   'setOutboundGuard',
   'setOutboundEngineResolver',
@@ -264,6 +263,9 @@ export function createChatEngines({ registry, create, log, ownerChat = () => '',
     'chatLogDays',
     'ensureChatLog',
     'resetPersonChat',
+    'authorityFor',
+    'onSubagentStart',
+    'onSubagentEnd',
   ]
   const names = () => [
     ...new Set([
@@ -322,6 +324,18 @@ export function createChatEngines({ registry, create, log, ownerChat = () => '',
         if (name === 'onSessionEvent')
           return (session, event) => {
             for (const hub of all()) hub.onSessionEvent(session, event)
+          }
+        // Each hub answers for its own sessions and the children spawned under them.
+        if (name === 'authorityFor')
+          return (sessionId, agent) =>
+            all().find((hub) => hub.authority?.where(sessionId, agent))?.authority
+        if (name === 'onSubagentStart')
+          return (info) => {
+            for (const hub of all()) hub.onSubagentStart?.(info)
+          }
+        if (name === 'onSubagentEnd')
+          return (info) => {
+            for (const hub of all()) hub.onSubagentEnd?.(info)
           }
         if (name === 'ensureDebugSession' || name === 'debugSay')
           return async (...args) => {

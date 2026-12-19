@@ -32,10 +32,7 @@ export function createTurnSubmission({
   release,
   startTyping,
   refreshTools,
-  applyGroupGate,
-  turnSendersAllOwner,
   turnPreamble = undefined,
-  taskNotice = undefined,
 }) {
   const { filterHistory, memoryResetAt } = store
   const { checkTurn, groupChatAllowed, running, busySessions, markRunning } = turnGuard
@@ -286,8 +283,6 @@ export function createTurnSubmission({
       origins.some((index) => index >= 0) &&
       content.filter((block) => block.type === 'image').length === imageReview.count
     if (classify) turnNotes.push(classifyImages)
-    const notice = senderId && taskNotice?.(chat.chatId, senderId)
-    if (notice) turnNotes.push(notice)
     for (const block of admitted.filter((c) => c.type === 'text')) {
       for (const r of memoryPromptRanges(block.text, { toEndOfText: true }))
         sources.memory.push(block.text.slice(r.start, r.end))
@@ -328,11 +323,19 @@ export function createTurnSubmission({
     opts.assertAuthorized?.()
     assertMemoryCurrent()
     if (!opts.steer || chat.kind === 'group') checkTurn(chat.chatId, turnToken)
+    // The people this input speaks for. Authority starts only when the model accepts it.
+    const principals = [...new Set(
+      [senderId, ...(opts.extraSenders || []), ...(opts.authoritySenders || [])].filter(Boolean).map(String),
+    )]
     const message = {
       id: randomUUID(),
       role: 'user',
       content: admitted,
-      source: { kind: SOURCE_KIND, speaker: { role: requestSource.role, chat: chat.kind } },
+      source: {
+        kind: SOURCE_KIND,
+        speaker: { role: requestSource.role, chat: chat.kind },
+        ...(principals.length && { principals }),
+      },
     }
 
     const steer = opts.steer && running.has(chat.chatId) && typeof agent.steer === 'function'
@@ -363,7 +366,6 @@ export function createTurnSubmission({
     } else {
       st.messageId = incomingId
       st.taskSourceId = opts.taskSourceId
-      if (!steer) st.taskRound = undefined
     }
     const addSender = (u) => {
       st.senders.add(String(u))
@@ -445,7 +447,6 @@ export function createTurnSubmission({
       message.content = [{ type: 'text', text: preamble }, ...message.content]
       sources.memory.push(preamble)
     }
-    if (chat.kind === 'group') applyGroupGate(key, turnSendersAllOwner(sessionId, st))
     outputSources.set(chat.chatId, sources)
 
     if (happened && noticesFor.get(chat.chatId) === happened) noticesFor.delete(chat.chatId)

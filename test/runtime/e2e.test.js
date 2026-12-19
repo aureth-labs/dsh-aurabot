@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { tempV2Dir } from '../helpers/v2-data.js'
 
 import { test, before, after } from 'node:test'
@@ -387,6 +388,17 @@ const sentTo = (kind, id) =>
 
 let privateTaskStarted = false
 let groupTaskStarted = false
+
+test('机器人还没接入时，按 AuraBot 预设建的会话不执行工具；其他 DSH 会话照常', () => {
+  const exec = (agentPreset) => ({
+    name: 'pwsh',
+    arguments: {},
+    agent: { session: { id: 'cold-' + randomUUID(), header: { agentPreset } } },
+  })
+  const verdicts = (e) => [...fake.ctx.guards].map((guard) => guard(e)).filter(Boolean)
+  assert.match(verdicts(exec('aurabot-owner')).join(), /还没接入/, '定时任务在重启后先于机器人上线唤醒会话')
+  assert.deepEqual(verdicts(exec('dsh-default')), [], '非 AuraBot 会话不受影响')
+})
 
 test('人格与规则通过提示词变量注入', () => {
   assert.match(fake.variables.get('aurabot_persona')(), /大肥鱼/)
@@ -1857,9 +1869,6 @@ test('生图工具按需加载：旧订阅接口停用后提示选择支持的�
   const prevProvider = (await fake.call('/state')).json().config.imageGen.provider || 'openai'
   try {
     await fake.call('/save', { imageGen: { enabled: true, provider: 'codex' } })
-    assert.ok(agent.tools.has('aura-tool-draw_image') ||
-      agent.tools.get('aura-tool-load_tools')?.description.includes('imagegen：'),
-      '已开启的生图工具应可发现并说明配置问题')
     const before = fake.turns.length
     mock.push(priv(OWNER, text('画一只鲸鱼，测试保存表情。')))
     await until(
@@ -1890,7 +1899,11 @@ test('面板保存设置后，已挂载会话的工具清单立即刷新（不�
     assert.ok(!agent.tools.has('aura-tool-draw_image'), '关掉生图后，已挂会话里的工具应该立刻消失')
     assert.ok(!agent.tools.get('aura-tool-load_tools')?.description.includes('imagegen：'))
     await fake.call('/save', { imageGen: { enabled: true } })
-    assert.match(agent.tools.get('aura-tool-load_tools').description, /imagegen：/)
+    // Between turns nobody is asking; the next owner turn lists it again.
+    const before = fake.turns.length
+    mock.push(priv(OWNER, text('画一只鲸鱼，重新开启以后。')))
+    await until(() => fake.turns.slice(before).some((t) => (t.toolCalls || []).some(
+      (c) => c.name === 'aura-tool-draw_image' && c.result?.message !== 'no such tool')), 15000)
   } finally {
     await fake.call('/save', { imageGen: { enabled: true } })
   }
@@ -2141,8 +2154,20 @@ test('#58 在 DSH 会话窗口里直接打字：这一轮按主人说的算（�
   )
   assert.equal(
     api.hub.turnSendersAllOwner(sid),
-    true,
-    '主人私聊里还有 #90 的安全兜底：这里只可能是主人说话',
+    false,
+    '没有请求者的输入（主动消息、后台通知）不能拿主人权限',
+  )
+  api.hub.onSessionEvent(
+    { id: sid },
+    {
+      type: 'user/message',
+      data: { role: 'user', source: { kind: 'aurabot', principals: [OWNER] }, content: [{ type: 'text', text: 'y' }] },
+    },
+  )
+  assert.equal(api.hub.turnSendersAllOwner(sid), true, '主人自己的消息被接纳后才算主人')
+  api.hub.onSessionEvent(
+    { id: sid },
+    { type: 'turn/end', data: { turn: 1000000, reason: { kind: 'completed' } } },
   )
 })
 
@@ -2349,7 +2374,7 @@ test('DSH 要授权时合并成一条通知到主人 QQ（整个 DSH，不只 Au
   assert.match(JSON.stringify(sent[0].params.message), /pwsh/, '消息里要能看到是哪个工具')
 })
 
-test('主人私聊里这一轮的说话人记录丢了，也按主人算（#90 兜底）', async () => {
+test('本轮没有请求者时私聊和群聊都不按主人算（取代 #90 兜底）', async () => {
   const n = fake.turns.length
   mock.push(priv(OWNER, text('私聊兜底测试。')))
   const turn = await until(() =>
@@ -2362,8 +2387,8 @@ test('主人私聊里这一轮的说话人记录丢了，也按主人算（#90 �
     { id: sid },
     { type: 'turn/end', data: { turn: 999, reason: { kind: 'completed' } } },
   )
-  assert.equal(api.hub.turnSendersAllOwner(sid), true, '主人私聊里仅主人操作不该被误拒')
-  assert.equal(api.hub.turnHasOwner(sid), true)
+  assert.equal(api.hub.turnSendersAllOwner(sid), false, '主人私聊也不凭会话猜请求者')
+  assert.equal(api.hub.turnHasOwner(sid), false)
   const start = fake.turns.length
   mock.push(grp('557', '999', mention('群聊兜底测试。')))
   const group = await until(() =>
@@ -2683,4 +2708,13 @@ test('非调试模式下网关只有 raw_message 时仍能处理主人私聊', a
   mock.push(priv(OWNER, undefined, { raw_message: '私聊原文测试' }))
   await until(() => sentTo('private', OWNER).slice(before).some(c => c.params.message[0].data.text === '已收到原文'))
   assert.equal(fake.turns.slice(n).filter(t => t.userText.includes('私聊原文测试')).length, 1)
+})
+
+// Last: it leaves a background session behind that earlier tests would count.
+test('后台回合要不到主人直接操作电脑的预设', async () => {
+  const before = new Set(fake.agents.keys())
+  await api.hub.runSystemTurn('level-probe', '级别探针', '在吗', { timeoutMs: 4000, level: 'host' })
+  const made = [...fake.agents.entries()].filter(([id]) => !before.has(id)).map(([, agent]) => agent.preset)
+  assert.equal(made.length, 1)
+  assert.notEqual(made[0], 'aurabot-owner')
 })

@@ -1,6 +1,5 @@
 import { recordHarnessSession } from '../session/ownership.ts'
 import { openHarnessSession } from '../session/reset-guard.ts'
-import { isOwnerRoom, ownerRoom } from '../../../../src/core/config/owners.ts'
 
 export interface SubagentDeps {
   systemChatId?: (name: string) => string
@@ -10,10 +9,11 @@ export interface SubagentDeps {
   assertActive: () => void
   capabilitiesOf: (moduleId: string) => string[]
   log: any
-  getLastOwnerChatAt: () => number
+  // Every accepted principal of the session's current turn is an owner.
+  turnFromOwner: (sessionId: string) => boolean
 }
 
-type RunSubagentTurnOptions = Partial<Record<'timeoutMs' | 'moduleId' | 'source', any>>
+type RunSubagentTurnOptions = Partial<Record<'timeoutMs' | 'moduleId' | 'sessionId', any>>
 
 export function createSubagent({
   systemChatId = (name) => `system:${name}`,
@@ -23,7 +23,7 @@ export function createSubagent({
   assertActive,
   capabilitiesOf,
   log,
-  getLastOwnerChatAt,
+  turnFromOwner,
 }: SubagentDeps) {
   async function parent() {
     const chat = {
@@ -35,25 +35,16 @@ export function createSubagent({
     return agent
   }
 
-  const OWNER_ACTIVE_MS = 5 * 60_000
-
-  function ownerSourceNow() {
-    const chatId = ownerRoom(getConfig())
-    const last = getLastOwnerChatAt()
-    if (chatId && last && Date.now() - last <= OWNER_ACTIVE_MS) return { kind: 'owner', chatId }
-    return { kind: 'system', reason: 'background' }
-  }
-
   function subagentFor(moduleId: string) {
     return (name: string, title: string, prompt: string, opts: any = {}) =>
-      runSubagentTurn(name, title, prompt, { ...opts, moduleId, source: ownerSourceNow() })
+      runSubagentTurn(name, title, prompt, { ...opts, moduleId })
   }
 
   async function runSubagentTurn(
     name: string,
     title: string,
     prompt: string,
-    { timeoutMs = 600000, moduleId = '', source = null }: RunSubagentTurnOptions = {},
+    { timeoutMs = 600000, moduleId = '', sessionId = '' }: RunSubagentTurnOptions = {},
   ) {
     assertActive()
 
@@ -66,16 +57,12 @@ export function createSubagent({
         { code: 'CAPABILITY_REQUIRED' },
       )
     }
-    const c = getConfig()
-    const ownerChat = source && source.kind === 'owner' ? String(source.chatId || '') : ''
-    const fromOwner = isOwnerRoom(c, ownerChat)
-    const fromBackground =
-      Boolean(source && source.kind === 'system') && c.subagentBackground === true
-    if (!fromOwner && !fromBackground) {
+    // A module delegates for the owner only from inside the owner's own turn, or as the bot itself
+    // when unattended delegation is on. Recent activity in another chat proves nothing.
+    const fromOwner = Boolean(sessionId) && turnFromOwner(String(sessionId))
+    if (!fromOwner && getConfig().subagentBackground !== true) {
       throw Object.assign(
-        new Error(
-          '插件委派需要主人最近 5 分钟内在私聊中说过话，或开启「允许插件无人值守委派」',
-        ),
+        new Error('插件委派需要在主人本轮的请求中发起（传入 sessionId），或开启「允许插件无人值守委派」'),
         { code: 'OWNER_REQUIRED' },
       )
     }

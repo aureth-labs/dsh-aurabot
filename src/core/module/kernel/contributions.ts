@@ -2,7 +2,7 @@ import { roomKey } from '../../bot/room.ts'
 import { createChatTools, loaderName } from './chat-tools.ts'
 import { RegistrationConflict } from '../conflict.ts'
 import { defineTool, toolResultSchema, withAuraToolPrefix, stripAuraToolPrefix } from '../../../tools/index.ts'
-import { permits, toolFeature } from '../../config/permissions.ts'
+import { permitsTool } from '../../config/permissions.ts'
 import type { ModuleRecord } from '../loader.ts'
 import type { AurabotConfig } from '../../config/shape/defaults.ts'
 
@@ -323,7 +323,7 @@ export function createContributions(
     const tools = collect(where, sessionNative, allow).map((entry) => entry.tool)
     if (where.session?.authority == null || where.chat?.kind === 'system') return tools
     const available = (tool) =>
-      permits(getConfig(), where.session.authority, toolFeature(stripAuraToolPrefix(tool.name)))
+      permitsTool(getConfig(), where.session.authority, stripAuraToolPrefix(tool.name))
     return tools.filter(available).map((tool) =>
       typeof tool.execute !== 'function'
         ? tool

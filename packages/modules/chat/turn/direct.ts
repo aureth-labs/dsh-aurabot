@@ -73,7 +73,6 @@ export function createDirectTurns({
     })
   }
 
-  type Review = { id: string; current: () => boolean; claim: () => void }
   async function runTurn(
     chatId,
     prompt,
@@ -85,20 +84,18 @@ export function createDirectTurns({
       revisit,
       suppressDelivery = false,
     }: RunTurnInChatOptions = {},
-    review?: Review,
   ) {
     assertActive()
     const id = String(chatId || '')
     const tgt = targetOf(id)
 
-    if (!tgt || (!review && (revisit ? !noTools || kind !== 'revisit' : tgt.kind !== 'private')))
+    if (!tgt || (revisit ? !noTools || kind !== 'revisit' : tgt.kind !== 'private'))
       return { ok: false, reason: 'unsupported-chat' }
     const allowed = () =>
       inRange(getConfig().adapterRanges?.[targetForRoom(id)?.botId], tgt.kind, tgt.id) &&
-      (!review || (review.current() && !isMuted?.(id) && turnGuard.groupChatAllowed(id))) &&
       (!revisit || (revisit.current() && !isMuted?.(id) && turnGuard.groupChatAllowed(id)))
     if (!allowed()) return { ok: false, reason: 'disabled' }
-    if ((revisit || review) && turnGuard.pending.has(id)) return { ok: false, reason: 'busy' }
+    if (revisit && turnGuard.pending.has(id)) return { ok: false, reason: 'busy' }
 
     if (isBusy(id) || running.has(id)) return { ok: false, reason: 'busy' }
     // Proactive drafts never change the foreground agent's tool set or enter its history.
@@ -175,8 +172,6 @@ export function createDirectTurns({
 
     await agentFor(chat)
     assertActive()
-    if (review && !allowed()) return { ok: false, reason: 'disabled' }
-    if (review && turnGuard.pending.has(id)) return { ok: false, reason: 'busy' }
 
     if (isBusy(id) || running.has(id)) return { ok: false, reason: 'busy' }
     let timer = null
@@ -212,18 +207,13 @@ export function createDirectTurns({
     )
     timer.unref?.()
 
-    turnToken = { signature: turnSignature(id), review: review?.id }
-    review?.claim()
+    turnToken = { signature: turnSignature(id) }
     busyTurns.set(id, turnToken)
     busySessions.delete(id)
     clearRunning(id)
     busy.set(id, Date.now())
     void pushToSession(chat, [{ type: 'text', text: String(prompt) }], '', {
       queryText: userText || '',
-      ...(review && {
-        assertAuthorized: () => { if (!allowed()) throw Error('原任务会话或授权已失效') },
-        archiveMessages: [],
-      }),
       turnToken,
       suppressDelivery,
 
@@ -331,7 +321,6 @@ export function createDirectTurns({
   return {
     proactiveCooldown,
     runTurnInChat: (id, prompt, opts?: RunTurnInChatOptions) => runTurn(id, prompt, opts),
-    runTaskReview: (id, prompt, review: Review) => runTurn(id, prompt, {}, review),
     receiveOwnerMessage,
     dispose: () => {
       for (const cancel of activeTurns) cancel()

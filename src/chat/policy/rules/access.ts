@@ -1,6 +1,7 @@
-import { fullHost } from '../../../core/config/permissions.ts'
+import { fullHost, permits } from '../../../core/config/permissions.ts'
+import { computerOf, directComputer } from '../../../core/config/computer.ts'
 import { acceptsInbound } from '../../inbound/filter/global-access.ts'
-import { scopeOfRoom } from '../../../core/bot/room.ts'
+import { roomOf, scopeOfRoom } from '../../../core/bot/room.ts'
 import { isOwnerOf, ownerId } from '../../../core/config/owners.ts'
 
 const scopeOf = (where) => {
@@ -66,7 +67,9 @@ export function groupOwnerTools(cfg, chat) {
 export function levelFor(cfg, chat) {
   if (chat.kind === 'private' && isOwner(cfg, chat.userId, chat)) {
     if (!fullHost(cfg) && cfg.ownerLevel !== 'chat') return 'social'
-    return LEVELS.includes(cfg.ownerLevel) ? cfg.ownerLevel : 'full'
+    const level = LEVELS.includes(cfg.ownerLevel) ? cfg.ownerLevel : 'full'
+    // 'host': the owner's chat itself runs commands. Other levels never mount host tools.
+    return level === 'full' && directComputer(computerOf(cfg, scopeOf(chat))) ? 'host' : level
   }
 
   if (chat.kind === 'group' && groupOwnerTools(cfg, chat) !== 'off' && fullHost(cfg)) return 'group-full'
@@ -74,10 +77,27 @@ export function levelFor(cfg, chat) {
 }
 
 export function presetFor(level, _cfg, _chat?) {
+  if (level === 'host') return 'aurabot-owner'
   if (level === 'group-full') return 'aurabot-group-owner'
   if (level !== 'full') return 'aurabot-social'
-  // 保留既有默认预设 ID，升级后继续使用原主会话。
+  // 保留既有预设 ID：隔离执行和不用电脑的主人私聊继续使用原会话。
   return 'aurabot-private-long'
+}
+
+// Who may hand local work to an isolated worker from this chat. The owner's chat
+// with direct computer access spawns its own children instead.
+export function workerAccess(cfg, chatId: string, user: string, rank: number): boolean {
+  const room = roomOf(chatId)
+  const scope = scopeOfRoom(chatId)
+  if (!room || !scope || !cfg.enabled || !fullHost(cfg) || !permits(cfg, rank, 'chat') ||
+      !permits(cfg, rank, 'tools')) return false
+  const computer = computerOf(cfg, scope).mode
+  if (computer === 'off') return false
+  const owner = rank === 5 && isOwner(cfg, user, { chatId })
+  const admin = rank === 4 && cfg.delegateAdminHost === true &&
+    (['localRead', 'localSend', 'localWrite', 'web'] as const).every((k) => permits(cfg, rank, k))
+  if (room.kind === 'private') return cfg.ownerLevel === 'full' && (owner ? computer === 'isolated' : admin)
+  return groupOwnerTools(cfg, { kind: 'group', groupId: room.id }) !== 'off' && (owner || admin)
 }
 
 export function isOwner(cfg, userId, where?) {
