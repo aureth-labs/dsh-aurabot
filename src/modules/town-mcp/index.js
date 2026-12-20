@@ -15,7 +15,7 @@
 // - 凭据用长期角色令牌（actor_credentials），MCP 入口双凭据都认，不用每小时换 OAuth 令牌。
 // - 契约坑：roomId / turnId 必须 JSON number（传字符串服务端会炸），本模块统一强转。
 import { registerTownPanel, townBase, townConnection, changedConnection, isVerifiedOwnerTurn, createRequestSignal } from '../town-fish/connection.js'
-import { actionTools, gardenTools, rideTools, castTool, observation, rodStatus, rodTools, pullResult } from '../town-fish/actions.js'
+import { actionTools, gardenTools, rideTools, castTool, observation, rodStatus, rodTools, pullResult, signTools } from '../town-fish/actions.js'
 import { defineTool } from '../../tools/tools.js'
 
 const MCP_PROTOCOL_VERSION = '2025-06-18'
@@ -350,6 +350,39 @@ export default {
       return { ok: true, token, actorName: body?.data?.actorName }
     }
 
+    // 撤牌只有 HTTP 写面（DELETE /v1/signs/:signId），镇服 MCP 没有对应工具。
+    // 与 claim 一样是 REST 例外：仍只使用当前选中 MCP 线路的地址和角色令牌，不读 HTTP 卡片，
+    // 也不先握手/消耗 MCP 会话；失败直接透出镇服的错误码与说明。
+    async function withdrawSign(signId) {
+      if (!connection.active()) return { ...changedConnection(), connectionChanged: true }
+      const s = connection.settings()
+      const base = endpointBase()
+      const token = String(s.credential || '').trim()
+      if (!base) return { ok: false, message: '还没配置镇服地址（设置页 baseUrl）' }
+      if (!token) return { ok: false, message: '还没配置镇服角色令牌（设置页 credential）' }
+      let res
+      let text
+      try {
+        res = await fetch(`${base}/v1/signs/${signId}`, {
+          method: 'DELETE',
+          headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        })
+        text = await res.text()
+      } catch (error) {
+        return { ok: false, message: `连不上镇服（${base}）：${error?.message || error}` }
+      }
+      if (!connection.active()) return { ...changedConnection(), connectionChanged: true }
+      let body = null
+      try { body = text ? JSON.parse(text) : null } catch { body = null }
+      if (!body || typeof body !== 'object') return { ok: false, message: `镇服返回了非 JSON 响应（HTTP ${res.status}）` }
+      if (!res.ok || body.ok === false) {
+        return { ok: false, ...((body.error || body.code && body.code !== 'OK') && { code: body.error || body.code }), message: String(body.message || body.error || `HTTP ${res.status}`) }
+      }
+      return { ok: true, data: body.data }
+    }
+
     const tools = [
       defineTool({
         name: 'town_list_rooms',
@@ -605,7 +638,7 @@ export default {
     api.tool((where) => {
       return connection.mount(
         where,
-        [...tools, ...actionTools({ api, where, observe, action, pollStatus, isActive, recheck }), ...gardenTools({ api, where, observe, travel, invite, inspect, work, worldEdit, pollStatus, isActive, recheck }), ...rideTools({ api, where, observe, ride, pollStatus, isActive, recheck })],
+        [...tools, ...actionTools({ api, where, observe, action, pollStatus, isActive, recheck }), ...gardenTools({ api, where, observe, travel, invite, inspect, work, worldEdit, pollStatus, isActive, recheck }), ...rideTools({ api, where, observe, ride, pollStatus, isActive, recheck }), ...signTools({ withdrawSign })],
         claimTool(where),
       )
     })

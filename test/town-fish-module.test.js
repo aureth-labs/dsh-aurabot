@@ -79,6 +79,7 @@ test('房间、移动、聊天和钓鱼工具使用跨平台命名', (t) => {
     'town_stop', 'town_look', 'town_say', 'town_fishing', 'town_fish_status', 'town_fish_pull',
     'town_list_rods', 'town_equip_rod',
     'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride',
+    'town_withdraw_sign',
   ])
   for (const def of m.tools) {
     assert.equal(def.parameters.type, 'object')
@@ -108,6 +109,43 @@ test('HTTP 鱼可在房外查装备和换竿，编号错误不发送写请求', 
   assert.match((await m.tool('town_list_rods').execute({})).message, /金鳞竿（已装备）/)
   assert.equal((await equip.execute({ rodId: 99 })).code, 'NOT_FOUND')
   assert.ok(m.calls.every(call => call.path.startsWith('/v1/agent/activity/rod')))
+})
+
+test('HTTP 撤牌只删自己的路牌：编号校验、成功后确认与错误透传', async (t) => {
+  const m = loadModule({ routes: {
+    'DELETE /v1/signs/42': { ok: true, data: { signId: 42 } },
+    'DELETE /v1/signs/43': () => new Response(JSON.stringify({ ok: false, error: 'FORBIDDEN', message: '只有牌主可以撤下这块牌' }), { status: 403, headers: { 'content-type': 'application/json' } }),
+    'DELETE /v1/signs/44': () => new Response(JSON.stringify({ ok: false, error: 'SIGN_NOT_FOUND', message: '地图牌不存在或已撤下' }), { status: 404, headers: { 'content-type': 'application/json' } }),
+    'DELETE /v1/signs/45': { ok: true, data: { signId: 450 } },
+  } })
+  t.after(m.restore)
+  const withdraw = m.tool('town_withdraw_sign')
+  for (const signId of [undefined, 0, -1, 2.5, '42', Number.MAX_SAFE_INTEGER + 1]) {
+    const bad = await withdraw.execute({ signId })
+    assert.equal(bad.ok, false)
+    assert.match(bad.message, /正整数/)
+  }
+  assert.equal(m.calls.length, 0)
+  const ok = await withdraw.execute({ signId: 42 })
+  assert.equal(ok.ok, true)
+  assert.equal(ok.data.signId, 42)
+  assert.match(ok.message, /已撤回自己的路牌 #42/)
+  assert.equal(m.calls[0].method, 'DELETE')
+  assert.equal(m.calls[0].path, '/v1/signs/42')
+  assert.equal(m.calls[0].body, undefined)
+  assert.equal(m.calls[0].headers.authorization, 'Bearer tok-1')
+  const denied = await withdraw.execute({ signId: 43 })
+  assert.equal(denied.ok, false)
+  assert.equal(denied.code, 'FORBIDDEN')
+  assert.equal(denied.message, '只有牌主可以撤下这块牌')
+  const missing = await withdraw.execute({ signId: 44 })
+  assert.equal(missing.code, 'SIGN_NOT_FOUND')
+  assert.match(missing.message, /不存在或已撤下/)
+  const wrong = await withdraw.execute({ signId: 45 })
+  assert.equal(wrong.ok, false)
+  assert.match(wrong.message, /没有确认撤回路牌/)
+  assert.equal(m.calls.length, 4)
+  assert.ok(m.calls.every(call => !call.path.startsWith('/v1/agent/')))
 })
 
 test('未配置 baseUrl 时不注册镇服工具，且不发请求', async (t) => {

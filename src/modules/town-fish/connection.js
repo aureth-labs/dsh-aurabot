@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { parseChatId } from '../../gateway/address.js'
 
 const INVITE_CODE = /^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{24}$/i
-const OWNER_ONLY_TOOLS = new Set(['town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride'])
+const OWNER_ONLY_TOOLS = new Set(['town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_withdraw_sign'])
 
 export function townBase(value) {
   try {

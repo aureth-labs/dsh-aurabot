@@ -261,6 +261,25 @@ export function rodTools({ listRods, equipRod }) {
   ]
 }
 
+// 两条线路都向模型展示同一个撤牌工具；MCP 线路的撤牌请求也走镇服 HTTP 路牌写面。
+export function signTools({ withdrawSign }) {
+  return [
+    defineTool({
+      name: 'town_withdraw_sign',
+      description: '撤回这个角色自己立下的一块玩家路牌。signId 是路牌编号（正整数），可按编号用镇服查牌工具确认。撤下后路牌不再显示且不能恢复；不能撤回其他玩家或角色立的牌，不需要先进房。',
+      properties: { signId: { type: 'integer', minimum: 1, description: '要撤回的玩家路牌编号' } },
+      required: ['signId'],
+      execute: async ({ signId }) => {
+        if (!Number.isSafeInteger(signId) || signId < 1) return fail('路牌编号须为正整数')
+        const r = await withdrawSign(signId)
+        if (!r.ok) return r
+        if (r.data?.signId !== signId) return fail('镇服没有确认撤回路牌，请核对路牌编号')
+        return { ...r, message: `已撤回自己的路牌 #${signId}` }
+      },
+    }),
+  ]
+}
+
 export function pullResult(r) {
   if (!r.ok) return r
   return { ...r, message: outcome(r.data) || `已提竿，当前进度 ${Math.round(Number(r.data?.progress ?? 0) * 100)}%` }
