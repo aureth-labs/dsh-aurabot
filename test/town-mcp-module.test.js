@@ -22,9 +22,16 @@ const jsonResponse = (obj, headers = {}) => new Response(JSON.stringify(obj), {
 // 假镇服 MCP server：按 JSON-RPC method 路由；tools/call 的结果按镇服真实形状
 // 包成 result.content[0].text（text 是一段 JSON 字符串）。记录每次请求。
 // claim 是 REST 端点（POST /v1/agent/claim，非 JSON-RPC），用 opts.claim(body, calls) 单独路由。
-function fakeMcp({ handlers = {}, sessionId = 'sess-1', rawToolsCall, claim } = {}) {
+function fakeMcp({ handlers = {}, sessionId = 'sess-1', rawToolsCall, claim, signs } = {}) {
   const calls = []
-  const fetch = async (url, init) => {
+  const restCalls = []
+  const fetch = async (url, init = {}) => {
+    const method = String(init.method || 'POST').toUpperCase()
+    if (String(url).includes('/v1/signs/')) {
+      restCalls.push({ method, url: String(url), headers: init.headers, body: init.body })
+      if (signs) return signs({ method, url: String(url), headers: init.headers, body: init.body }, restCalls)
+      return new Response(JSON.stringify({ ok: false, error: 'SIGN_NOT_FOUND', message: '假镇服未配置 signs 处理器' }), { status: 404, headers: { 'content-type': 'application/json' } })
+    }
     const body = JSON.parse(init.body)
     calls.push({ url, headers: init.headers, body })
     if (String(url).includes('/v1/agent/claim')) {
@@ -47,7 +54,7 @@ function fakeMcp({ handlers = {}, sessionId = 'sess-1', rawToolsCall, claim } = 
     }
     return jsonResponse({ jsonrpc: '2.0', id: body.id, error: { code: -32601, message: 'Method not found' } })
   }
-  return { calls, fetch }
+  return { calls, restCalls, fetch }
 }
 
 function mcpOwnerIdentity(ownerAccount = '1') {
@@ -83,7 +90,7 @@ function loadModule({ settings, mcp, core, mount } = {}) {
   // town_claim 会经 api.setConfig 写 credential：把 patch 应用到一份样例配置上验效果
   const applySetConfig = (cfg) => setConfigPatches.reduce((acc, p) => (typeof p === 'function' ? p(acc) : { ...acc, ...p }), cfg)
   return {
-    tools, tool, calls: server.calls, setConfigPatches, applySetConfig,
+    tools, tool, calls: server.calls, restCalls: server.restCalls, setConfigPatches, applySetConfig,
     restore: () => { globalThis.fetch = originalFetch },
   }
 }
@@ -96,13 +103,84 @@ test('镇服 MCP 工具与共用动作齐备且符合命名规范', (t) => {
     'town_events', 'town_fishing', 'town_fishing_status', 'town_pull', 'town_list_rods', 'town_equip_rod',
     'town_journal', 'town_chat', 'town_next_turn',
     'town_request_turn', 'town_reply', 'town_call', 'town_move', 'town_follow', 'town_fish_once',
-    'town_action_status', 'town_stop', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_claim',
+    'town_action_status', 'town_stop', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_withdraw_sign', 'town_claim',
   ])
   for (const def of m.tools) {
     assert.match(def.name, /^[a-z][a-z0-9_]*$/)
     assert.equal(def.parameters.type, 'object')
     assert.equal(def.parameters.additionalProperties, false)
   }
+})
+
+test('town_withdraw_sign 走所选 MCP 线路的 REST 写面，不握手且透传镇服错误', async (t) => {
+  const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  const m = loadModule({
+    settings: { baseUrl: 'http://town.test/town/v1', credential: 'tok-mcp', mcpPath: '/custom/mcp' },
+    mcp: { signs: ({ url }) => {
+      const id = new URL(url).pathname.split('/').pop()
+      if (id === '42') return reply(200, { ok: true, data: { signId: 42 } })
+      if (id === '43') return reply(403, { ok: false, error: 'FORBIDDEN', message: '只有牌主可以撤下这块牌' })
+      if (id === '44') return reply(404, { ok: false, error: 'SIGN_NOT_FOUND', message: '地图牌不存在或已撤下' })
+      if (id === '45') return reply(500, { ok: false, error: 'INTERNAL_ERROR', message: '镇服内部错误' })
+      if (id === '46') return new Response('<html>bad gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } })
+      if (id === '47') return reply(200, { ok: true, data: { signId: 470 } })
+      return reply(404, { ok: false, error: 'SIGN_NOT_FOUND', message: '地图牌不存在或已撤下' })
+    } },
+  })
+  t.after(m.restore)
+  const withdraw = m.tool('town_withdraw_sign')
+  assert.equal(withdraw.parameters.properties.signId.type, 'integer')
+  for (const signId of [undefined, 0, -1, 2.5, '42', Number.MAX_SAFE_INTEGER + 1]) {
+    const bad = await withdraw.execute({ signId })
+    assert.equal(bad.ok, false)
+    assert.match(bad.message, /路牌编号须为正整数/)
+  }
+  assert.equal(m.restCalls.length, 0)
+  assert.equal(m.calls.length, 0)
+  const ok = await withdraw.execute({ signId: 42 })
+  assert.equal(ok.ok, true)
+  assert.deepEqual(ok.data, { signId: 42 })
+  assert.match(ok.message, /已撤回自己的路牌 #42/)
+  assert.equal(m.restCalls.length, 1)
+  assert.equal(m.restCalls[0].method, 'DELETE')
+  assert.equal(m.restCalls[0].url, 'http://town.test/town/v1/signs/42')
+  assert.equal(m.restCalls[0].headers.authorization, 'Bearer tok-mcp')
+  assert.equal(m.restCalls[0].body, undefined)
+  assert.equal(m.calls.length, 0, '撤牌 REST 例外不应消耗 MCP 会话')
+  const denied = await withdraw.execute({ signId: 43 })
+  assert.equal(denied.ok, false)
+  assert.equal(denied.code, 'FORBIDDEN')
+  assert.equal(denied.message, '只有牌主可以撤下这块牌')
+  const missing = await withdraw.execute({ signId: 44 })
+  assert.equal(missing.ok, false)
+  assert.equal(missing.code, 'SIGN_NOT_FOUND')
+  assert.equal(missing.message, '地图牌不存在或已撤下')
+  const failed = await withdraw.execute({ signId: 45 })
+  assert.equal(failed.ok, false)
+  assert.equal(failed.code, 'INTERNAL_ERROR')
+  assert.equal(failed.message, '镇服内部错误')
+  const html = await withdraw.execute({ signId: 46 })
+  assert.equal(html.ok, false)
+  assert.match(html.message, /非 JSON 响应（HTTP 502）/)
+  const mismatch = await withdraw.execute({ signId: 47 })
+  assert.equal(mismatch.ok, false)
+  assert.match(mismatch.message, /没有确认撤回路牌/)
+  assert.equal(m.restCalls.length, 6)
+  assert.ok(m.restCalls.every(call => call.method === 'DELETE' && !call.url.includes('/custom/mcp')))
+  assert.equal(m.calls.length, 0)
+})
+
+test('town_withdraw_sign 仅核实过的所有者轮次可调用，非主人轮次不发送撤牌请求', async (t) => {
+  const m = loadModule({
+    core: { hub: { turnSendersAllOwner: () => false } },
+    mount: { chat: { kind: 'group', chatId: 'qq:group:99' }, level: 'limited', sessionId: 's-withdraw-guest' },
+  })
+  t.after(m.restore)
+  const result = await m.tool('town_withdraw_sign').execute({ signId: 42 })
+  assert.equal(result.ok, false)
+  assert.match(result.message, /主人/)
+  assert.equal(m.restCalls.length, 0)
+  assert.equal(m.calls.length, 0)
 })
 
 test('MCP 鱼直接查询目录和装备鱼竿，老镇服仍可按编号换竿', async (t) => {

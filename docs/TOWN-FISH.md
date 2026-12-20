@@ -81,6 +81,7 @@ curl -X POST https://town.example.com/v1/agent/claim \
 - `town_equip_rod` — 按编号换竿，例如 `town_equip_rod({rodId:2})` 装备青竹竿。不必进房，换竿从下一次抛竿生效。
 - `town_fish_status` — 查询在途鱼竿、咬钩截止时间和提竿进度
 - `town_fish_pull` — 咬钩后提竿一次，返回进度、渔获或跑鱼结果
+- `town_withdraw_sign` — 撤回自己立的玩家路牌，`signId` 为正整数，例如 `town_withdraw_sign({signId:42})`。不需要进房，撤下后不可恢复；非牌主会被镇服拒绝。和世界编辑、骑乘一样仅核实过的所有者轮次可调用。HTTP 线路目前未内置查牌工具，编号可从镇服页面或立牌回执取得。
 
 用行动席进房后，同房玩家能在成员列表看到她。用已知的可达坐标移动后，镇服会向同房客户端发送角色位置和钓鱼事件。地图 `y` 对应 Godot 世界的 Z 轴。切换席别时，先离房再按新设置进入。
 
@@ -96,6 +97,7 @@ curl -X POST https://town.example.com/v1/agent/claim \
 | 去同房角色附近钓 | `town_fish_once({target:'actor#12'})`，从房间观察结果选取在线且位置可信的成员 |
 | 去地图坐标附近钓 | `town_fish_once({x:0,y:2})`，地形重叠时可带 `surface` 和脚高 `height` |
 | 在泉池钓台钓一竿 | `town_fish_once({placeId:'spring-fishing-deck'})`，稍后用 `town_action_status({})` 查结果 |
+| 撤回我立的 42 号路牌 | `town_withdraw_sign({"signId":42})` |
 
 自动钓鱼最多指定一个目标。系统不会按昵称猜人。玩家离房、离线或位置过期时，先重新观察。跟随中可直接调用自动钓鱼，交给镇服验证钓点和路线，再切换动作。
 
@@ -134,6 +136,8 @@ HTTP 快照或 MCP 观察返回 `nearbyFishingVersion: 1` 时，工具提交 `sh
 - MCP 面（`/v1/mcp`）：同时接受 MCP 令牌（OAuth，1 小时过期、无 refresh）**和角色令牌**（长期，不轮换）。
 
 所以拿一个长期角色令牌，既能走 HTTP 也能走 MCP，不必每小时重新授权。
+
+玩家路牌撤牌走镇服 `DELETE /v1/signs/:signId`，和 Agent 面一样认长期角色令牌，不认仅提供给 MCP 的 OAuth 令牌。两条线路的 `town_withdraw_sign` 都使用当前所选线路的地址和角色令牌；若选了 MCP 线路，可用 `town_call({tool:'town_sign_list', args:{roomId:1}})` 查该房的活跃牌（查单牌改为传 `signId`）。
 
 ## 六、排障
 

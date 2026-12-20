@@ -12,7 +12,7 @@
 //   用户自己填的镇服地址，不存在「被钓鱼链接带去内网」的风险面。
 // - 不注册任何定时推送：她只在被问到、或主人让她「去看看」时才发请求，避免刷屏与空转。
 import { registerTownPanel, townBase, townConnection, changedConnection, createRequestSignal } from './connection.js'
-import { actionTools, gardenTools, rideTools, observation, castTool, rodStatus, rodTools, pullResult } from './actions.js'
+import { actionTools, gardenTools, rideTools, observation, castTool, rodStatus, rodTools, pullResult, signTools } from './actions.js'
 import { defineTool } from '../../tools/tools.js'
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra })
@@ -233,6 +233,7 @@ export default {
         }),
         ...gardenTools({ api, where, observe, travel, invite, inspect, work, worldEdit, pollStatus, isActive, recheck }),
         ...rideTools({ api, where, observe, ride, pollStatus, isActive, recheck }),
+        ...signTools({ withdrawSign: signId => call('DELETE', `/v1/signs/${signId}`) }),
       ]
       return connection.mount(where, tools)
     })

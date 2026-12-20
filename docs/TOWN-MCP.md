@@ -37,6 +37,7 @@ MCP 客户端就是模块里的几十行原生 `fetch`。
 | 房间 | `town_list_rooms`、`town_auto_assign`（自动分配入房）、`town_join_room`（指定房）、`town_leave_room`、`town_observe`（看房内成员） |
 | 回合 | `town_next_turn`（等回合，wait 最多 10 秒）、`town_request_turn`（申请）、`town_reply`（回复，回合→邀请粘合只在 MCP 面有） |
 | 动作 | `town_move`、`town_follow`、`town_stop`、`town_action_status`，参数示例见 [HTTP 接入卡片](TOWN-FISH.md#三aurabot-设置和工具)。人物标识和位置用 `town_observe` 查询 |
+| 路牌 | `town_withdraw_sign({signId:42})` 撤回自己立的玩家路牌：`signId` 须为正整数，不需要进房，撤下后不可恢复，仅核实过的所有者轮次可调用。镇服 MCP 没有撤牌工具，本模块走所选线路的 `DELETE /v1/signs/:signId` REST 写面。编号可用 `town_call({tool:'town_sign_list', args:{roomId:1}})` 查，查单牌传 `signId` |
 | 垂钓 | `town_fish_once` 在鱼脚下附近找岸钓一竿。可指定地标、坐标或同房成员，主人要求到身边钓时用 `nearOwner:true`。旧镇服需明确指定地标。详见[自动钓鱼示例](TOWN-FISH.md)。手动抛竿用 `town_fishing` 传脚下地图坐标 x、y，`town_fishing_status` 查咬钩，窗口内 `town_pull` 提竿 |
 | 记录 | `town_journal`（游记）、`town_events`（房间事件） |
 | 鱼竿 | `town_list_rods` 查目录和当前装备，`town_equip_rod({rodId:2})` 装备青竹竿。换竿从下一次抛竿生效。旧镇服若缺目录工具，仍可按已知编号换竿 |
@@ -56,6 +57,12 @@ MCP 客户端就是模块里的几十行原生 `fetch`。
 - 镇服契约坑已对治：包装工具的 `roomId`/`turnId` 统一强转 JSON number（`town_call` 透传
   参数不在强转范围）；工具结果包在 `result.content[0].text` 里需二次 parse，失败时把
   镇服的人话原样透出。
+- 撤牌（`town_withdraw_sign`）与 `town_claim` 同属 REST 例外：镇服 MCP 工具清单只有立牌
+  `town_place_sign`、查牌 `town_sign_list` 和留言 `town_leave_message`，没有撤牌工具。
+  本模块直接对**当前所选 MCP 线路**的 `baseUrl` 发 `DELETE /v1/signs/:signId`，Bearer 用
+  该线路的 `credential`；不读 HTTP 卡片、不切换线路，也不先做 MCP 握手或占用会话。
+  镇服 JSON 业务错误保留 `code`/`message`（如 `FORBIDDEN`、`SIGN_NOT_FOUND`），不自动
+  重试；撤牌 REST 只认长期角色令牌（或镇服网页会话），仅用于 MCP 的 OAuth 令牌不能撤牌。
 
 ## 四、与「DSH 全局挂载 MCP」的关系
 
@@ -75,6 +82,7 @@ MCP 客户端就是模块里的几十行原生 `fetch`。
 | --- | --- |
 | 「还没配置镇服地址/角色令牌」 | 面板里 `baseUrl` / `credential` 没填 |
 | 「镇服拒绝了请求（HTTP 401/403）：检查角色令牌」 | 令牌错了 / 被轮换 / 角色被暂停（见 TOWN-FISH.md §五） |
+| 撤牌返回 `NOT_AUTHORIZED` /「缺少会话或角色凭据」 | 撤牌 REST 只认长期角色令牌（或镇服网页会话）；仅用于 MCP 的 OAuth 令牌不能撤牌，请在 `credential` 填角色令牌 |
 | 「接入码要是 24 位…」 / 「接入码无效或已使用」 | `town_claim` 的接入码错了或已被用过——接入码是一次性的，让主人在镇服角色页重新生成一份 |
 | 「连不上镇服（…）」 | `baseUrl` 写错、镇服没起，模块会自动重连一次 |
 | 「镇服 MCP 错误 -32000: …」 | 镇服业务错误（如回合不存在），原样透出便于对照镇服日志 |
