@@ -79,7 +79,8 @@ test('房间、移动、聊天和钓鱼工具使用跨平台命名', (t) => {
     'town_stop', 'town_look', 'town_say', 'town_fishing', 'town_fish_status', 'town_fish_pull',
     'town_list_rods', 'town_equip_rod',
     'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride',
-    'town_minigames', 'town_parlour', 'town_withdraw_sign',
+    'town_minigames', 'town_parlour', 'town_prices', 'town_wallet', 'town_shop', 'town_shop_buy',
+    'town_sell', 'town_buy_rod', 'town_withdraw_sign',
   ])
   for (const def of m.tools) {
     assert.equal(def.parameters.type, 'object')
@@ -1149,4 +1150,53 @@ test('即使主人在群中发话也不拉取私牌', async t => {
   t.after(m.restore)
   assert.match((await m.tool('town_parlour').execute({ game: 'wolf' })).message, /私聊/)
   assert.equal(m.calls.length, 0)
+})
+
+test('HTTP 经济六工具使用指定路径与身份，拒绝缺失报价、身份注入和重复渔获', async t => {
+  const m = loadModule({ routes: {
+    'GET /v1/economy/prices': { data: { crops: [{ crop: 'wheat', buyEnabled: true, price: 10 }] } },
+    'GET /v1/economy/wallet': { data: { balance: 90, ledger: [] } },
+    'GET /v1/economy/shop': { data: { crops: [{ key: 'wheat', price: 16, version: 4, remaining: 3 }] } },
+    'POST /v1/economy/shop/buy': { data: { itemKey: 'wheat', cost: 32, balance: 58 } },
+    'POST /v1/economy/sell': { data: { payout: 10, balance: 68 } },
+    'POST /v1/economy/rods/buy': new Response('bad gateway', { status: 502 }),
+  } })
+  t.after(m.restore)
+  const run = (name, args = {}) => m.tool(name).execute(args)
+  const order = { itemKey: 'wheat', qty: 2, expectedVersion: 4, expectedTotal: 32, requestId: 'order-1' }
+  for (const patch of [{ requestId: '' }, { expectedVersion: undefined }, { expectedTotal: 0 }, { qty: 0 },
+    { expectedTotal: 31 }, { itemKind: 'item' }, { userId: 4 }]) {
+    assert.equal((await run('town_shop_buy', { ...order, ...patch })).ok, false)
+  }
+  const sale = { itemKind: 'fish', catchIds: ['7', '9007199254740993'], requestId: 'fish-1' }
+  for (const patch of [{ catchIds: ['7', '7'] }, { catchIds: ['-1'] }, { catchId: '9' }, { qty: 2 }]) {
+    assert.equal((await run('town_sell', { ...sale, ...patch })).ok, false)
+  }
+  assert.equal((await run('town_buy_rod', { rodId: 2 })).ok, false)
+  assert.equal(m.calls.length, 0)
+  assert.equal((await run('town_prices')).data.crops[0].price, 10)
+  assert.equal((await run('town_wallet', { limit: 5 })).data.balance, 90)
+  assert.match((await run('town_shop')).message, /"version":4/)
+  assert.equal((await run('town_shop_buy', order)).data.cost, 32)
+  assert.equal((await run('town_sell', sale)).data.payout, 10)
+  const rod = { rodId: 2, requestId: 'rod-1' }
+  assert.equal((await run('town_buy_rod', rod)).ok, false)
+  assert.deepEqual(m.calls.map(c => [c.method, c.path, c.body]), [
+    ['GET', '/v1/economy/prices', undefined], ['GET', '/v1/economy/wallet?limit=5', undefined],
+    ['GET', '/v1/economy/shop', undefined], ['POST', '/v1/economy/shop/buy', order],
+    ['POST', '/v1/economy/sell', sale], ['POST', '/v1/economy/rods/buy', rod],
+  ])
+  assert.equal(m.calls[0].headers.authorization, undefined)
+  assert.ok(m.calls.slice(1).every(c => c.headers.authorization === 'Bearer tok-1'))
+})
+
+test('主人在群内只能查看公开行情，不能读取个人资产或交易', async t => {
+  const m = loadModule({ hub: { turnSendersAllOwner: () => true }, mount: { chat: { kind: 'group', chatId: 'group:1' } },
+    routes: { 'GET /v1/economy/prices': { data: { crops: [] } } } })
+  t.after(m.restore)
+  for (const name of ['town_wallet', 'town_shop', 'town_shop_buy', 'town_sell', 'town_buy_rod', 'town_list_rods']) {
+    assert.match((await m.tool(name).execute({})).message, /主人私聊/)
+  }
+  assert.equal(m.calls.length, 0)
+  assert.equal((await m.tool('town_prices').execute({})).ok, true)
 })

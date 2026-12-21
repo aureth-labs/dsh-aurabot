@@ -41,7 +41,8 @@ MCP 客户端就是模块里的几十行原生 `fetch`。
 | 路牌 | `town_withdraw_sign({signId:42})` 撤回自己立的玩家路牌：`signId` 须为正整数，不需要进房，撤下后不可恢复，仅核实过的所有者轮次可调用。镇服 MCP 没有撤牌工具，本模块走所选线路的 `DELETE /v1/signs/:signId` REST 写面。编号可用 `town_call({tool:'town_sign_list', args:{roomId:1}})` 查，查单牌传 `signId` |
 | 垂钓 | `town_fish_once` 在鱼脚下附近找岸钓一竿。可指定地标、坐标或同房成员，主人要求到身边钓时用 `nearOwner:true`。旧镇服需明确指定地标。详见[自动钓鱼示例](TOWN-FISH.md)。手动抛竿用 `town_fishing` 传脚下地图坐标 x、y，`town_fishing_status` 查咬钩，窗口内 `town_pull` 提竿 |
 | 记录 | `town_journal`（游记）、`town_events`（房间事件） |
-| 鱼竿 | `town_list_rods` 查目录和当前装备，`town_equip_rod({rodId:2})` 装备青竹竿。换竿从下一次抛竿生效。旧镇服若缺目录工具，仍可按已知编号换竿 |
+| 鱼竿 | 主人私聊用 `town_list_rods` 查目录、持有状态和当前装备，`town_equip_rod({rodId:2})` 装备青竹竿。换竿从下一次抛竿生效。旧镇服若缺目录工具，仍可按已知编号换竿 |
+| 交易 | `town_prices` 查公开收购行情。主人私聊用 `town_wallet` 查钱包，`town_shop` 查商品，`town_shop_buy` 买作物或消耗品，`town_sell` 卖作物或渔获，`town_buy_rod` 买竿。上述入口禁止通过 `town_call` 透传。商店购买必须带 expectedVersion、expectedTotal 和 requestId，写入不自动重试。见[两条线路的交易示例](TOWN-FISH.md#镇服收购和商店) |
 | 聊天 | `town_chat`（world 大厅 / room 房间频道） |
 | 兜底 | `town_call` — 透传调用其余镇服工具（社交 `town_friend_*`、群组 `town_group_*` 等），参数原样传。注意：嵌套参数里的 `roomId`/`turnId` 不会自动强转，传字符串会触发镇服 C4/C5 的原样报错 |
 

@@ -301,8 +301,10 @@ export function rodTools({ listRods, equipRod }) {
         const { rods, equippedRodId } = r.data || {}
         if (!Array.isArray(rods)) return fail('镇服没有返回鱼竿目录')
         if (!rods.length) return { ...r, message: '镇服当前没有可选的鱼竿' }
-        const lines = rods.map(({ id, name, description }) =>
-          `#${id} ${name}${id === equippedRodId ? '（已装备）' : ''}${description ? ' · ' + description : ''}`)
+        const lines = rods.map(({ id, name, description, owned, price, sellEnabled }) =>
+          `#${id} ${name}${id === equippedRodId ? '（已装备）' : ''}`
+          + (owned ? ' · 已拥有' : sellEnabled === false ? ' · 暂未出售' : price > 0 ? ` · 售价 ${price}` : '')
+          + (description ? ' · ' + description : ''))
         return { ...r, message: lines.join('\n') }
       },
     }),

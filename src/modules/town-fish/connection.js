@@ -1,4 +1,5 @@
 import { isOwnerPrivateChat } from '../../chat/access.js'
+import { privateEconomy } from './economy.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { parseChatId } from '../../gateway/address.js'
 
@@ -65,6 +66,11 @@ export function townConnection(api, transport) {
     const guard = overrideGuard || scope.getStore()?.__guard
     if (guard) {
       const { where, toolName, fromWudu, originChatId } = guard
+      if (privateEconomy.has(toolName) && (where?.chat?.kind !== 'private'
+        || !isOwnerPrivateChat(api.core?.identity, originChatId)
+        || !isVerifiedOwnerTurn(api, where, originChatId))) {
+        return { ok: false, message: '交易和个人资产只能在主人私聊中使用' }
+      }
       // A verified owner may still be speaking in a group. Never return a hand or secret role there.
       if (toolName === 'town_parlour' && (where?.chat?.kind !== 'private'
         || !isOwnerPrivateChat(api.core?.identity, originChatId))) {

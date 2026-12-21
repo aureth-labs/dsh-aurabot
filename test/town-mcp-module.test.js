@@ -103,7 +103,8 @@ test('镇服 MCP 工具与共用动作齐备且符合命名规范', (t) => {
     'town_events', 'town_fishing', 'town_fishing_status', 'town_pull', 'town_list_rods', 'town_equip_rod',
     'town_journal', 'town_chat', 'town_next_turn',
     'town_request_turn', 'town_reply', 'town_call', 'town_move', 'town_follow', 'town_fish_once',
-    'town_action_status', 'town_stop', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_minigames', 'town_parlour', 'town_withdraw_sign', 'town_claim',
+    'town_action_status', 'town_stop', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_minigames', 'town_parlour',
+    'town_prices', 'town_wallet', 'town_shop', 'town_shop_buy', 'town_sell', 'town_buy_rod', 'town_withdraw_sign', 'town_claim',
   ])
   for (const def of m.tools) {
     assert.match(def.name, /^[a-z][a-z0-9_]*$/)
@@ -887,5 +888,37 @@ test('MCP 非主人私聊不读取隐藏身份', async t => {
   const m = loadModule({ mount: { chat: { kind: 'private', chatId: 'private:2', userId: '2' } } })
   t.after(m.restore)
   assert.equal((await m.tool('town_parlour').execute({ game: 'wolf' })).ok, false)
+  assert.equal(m.calls.length, 0)
+})
+
+test('MCP 交易按原参数提交，502 不自动重放，所有经济入口禁止透传', async t => {
+  const m = loadModule({ mcp: { rawToolsCall: ({ id, params }) => {
+    if (params.arguments.requestId) return new Response('bad gateway', { status: 502 })
+    const result = { ok: true, data: { currencyName: '雾币' } }
+    return jsonResponse({ id, jsonrpc: '2.0', result: { content: [{ type: 'text', text: JSON.stringify(result) }] } })
+  } } })
+  t.after(m.restore)
+  const query = ['town_prices', 'town_wallet', 'town_shop']
+  const writes = [
+    { name: 'town_shop_buy', arguments: { itemKey: 'bait', qty: 2, expectedTotal: 24, expectedVersion: 3, requestId: 'a' } },
+    { name: 'town_sell', arguments: { itemKind: 'crop', crop: 'rice', qty: 3, requestId: 'b' } },
+    { name: 'town_buy_rod', arguments: { rodId: 2, requestId: 'c' } },
+  ]
+  for (const tool of [...query, ...writes.map(w => w.name), 'town_order_claim', 'town_market_buy', 'town_list_rods']) {
+    assert.equal((await m.tool('town_call').execute({ tool: ' ' + tool })).ok, false)
+  }
+  assert.equal(m.calls.length, 0)
+  for (const name of query) assert.match((await m.tool(name).execute({})).message, /雾币/)
+  for (const w of writes) assert.equal((await m.tool(w.name).execute(w.arguments)).ok, false)
+  assert.deepEqual(m.calls.filter(c => c.body.method === 'tools/call').map(c => c.body.params),
+    [...query.map(name => ({ name, arguments: {} })), ...writes])
+})
+
+test('MCP 非主人私聊不能通过经济工具读取资产', async t => {
+  const m = loadModule({ mount: { chat: { kind: 'private', chatId: 'private:2', userId: '2' } } })
+  t.after(m.restore)
+  for (const name of ['town_wallet', 'town_shop', 'town_shop_buy', 'town_sell', 'town_buy_rod']) {
+    assert.match((await m.tool(name).execute({})).message, /主人私聊/)
+  }
   assert.equal(m.calls.length, 0)
 })

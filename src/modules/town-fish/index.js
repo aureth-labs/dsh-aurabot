@@ -13,6 +13,7 @@
 // - 不注册任何定时推送：她只在被问到、或主人让她「去看看」时才发请求，避免刷屏与空转。
 import { registerTownPanel, townBase, townConnection, changedConnection, createRequestSignal } from './connection.js'
 import { actionTools, gardenTools, rideTools, observation, castTool, rodStatus, rodTools, pullResult, signTools, parlourTools } from './actions.js'
+import { economyTools } from './economy.js'
 import { defineTool } from '../../tools/tools.js'
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra })
@@ -61,7 +62,7 @@ export default {
       try {
         res = await fetch(base + path, {
           method,
-          headers: { ...(path !== '/v1/minigames' && { authorization: `Bearer ${token}` }), 'content-type': 'application/json' },
+          headers: { ...(!['/v1/minigames', '/v1/economy/prices'].includes(path) && { authorization: `Bearer ${token}` }), 'content-type': 'application/json' },
           body: body === undefined ? undefined : JSON.stringify(body),
           signal: reqSig.signal,
           redirect: 'manual',
@@ -237,6 +238,17 @@ export default {
           catalog: opts => call('GET', '/v1/minigames', undefined, opts),
           table: (body, opts) => call('POST', '/v1/agent/parlour', body, opts),
           recheck,
+        }),
+        ...economyTools({
+          recheck,
+          invoke(name, args, opts) {
+            const paths = {
+              town_prices: 'prices', town_wallet: 'wallet' + (args.limit ? `?limit=${args.limit}` : ''),
+              town_shop: 'shop', town_shop_buy: 'shop/buy', town_sell: 'sell', town_buy_rod: 'rods/buy',
+            }
+            const write = ['town_shop_buy', 'town_sell', 'town_buy_rod'].includes(name)
+            return call(write ? 'POST' : 'GET', '/v1/economy/' + paths[name], write ? args : undefined, opts)
+          },
         }),
         ...signTools({ withdrawSign: signId => call('DELETE', `/v1/signs/${signId}`) }),
       ]
