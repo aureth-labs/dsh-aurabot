@@ -2752,6 +2752,14 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     selfId = String(event.self_id || selfId || getConfig().botQQ)
     const cfg = getConfig()
     const msg = parseMessageEvent(event, selfId, { faceName: faces.nameOf })
+    // 部分 OneBot 实现会把 QQ 灰条、文件接收回执等系统事件也以 message 事件上报，
+    // 但消息段为空；这类事件不是用户发言，不能插进当前对话。
+    const hasContent = segmentsOf(event).some((seg) => {
+      if (!seg || typeof seg !== 'object' || !seg.type) return false
+      if (seg.type === 'text') return String(seg.data?.text ?? '').trim() !== ''
+      return true
+    })
+    if (!hasContent) return
     if (msg.userId === selfId) {
       // 网关上报本号自己发的消息（reportSelfMessage）时：只补进群聊上下文，让她知道
       // 主人可能用别的客户端代发过这句话。不触发回复，也不重复记她自己刚发出去的那条。
