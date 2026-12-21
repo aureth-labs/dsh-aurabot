@@ -15,7 +15,7 @@
 // - 凭据用长期角色令牌（actor_credentials），MCP 入口双凭据都认，不用每小时换 OAuth 令牌。
 // - 契约坑：roomId / turnId 必须 JSON number（传字符串服务端会炸），本模块统一强转。
 import { registerTownPanel, townBase, townConnection, changedConnection, isVerifiedOwnerTurn, createRequestSignal } from '../town-fish/connection.js'
-import { actionTools, gardenTools, rideTools, castTool, observation, rodStatus, rodTools, pullResult, signTools } from '../town-fish/actions.js'
+import { actionTools, gardenTools, rideTools, castTool, observation, rodStatus, rodTools, pullResult, signTools, parlourTools } from '../town-fish/actions.js'
 import { defineTool } from '../../tools/tools.js'
 
 const MCP_PROTOCOL_VERSION = '2025-06-18'
@@ -579,8 +579,8 @@ export default {
         execute: async (args) => {
           const name = String(args?.tool || '').trim()
           if (!name.startsWith('town_')) return { ok: false, message: '只能调用镇服的 town_ 开头的工具' }
-          if (['town_move', 'town_action', 'town_fishing', 'town_pull', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride'].includes(name)) {
-            return { ok: false, message: '请直接使用行走、跟随、垂钓、试坐、世界切换或庭院工具，勿通过 town_call 透传' }
+          if (['town_move', 'town_action', 'town_fishing', 'town_pull', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_minigames', 'town_parlour'].includes(name)) {
+            return { ok: false, message: '请直接使用行走、跟随、垂钓、试坐、小游戏、世界切换或庭院工具，勿通过 town_call 透传' }
           }
           let callArgs = args?.args
           if (typeof callArgs === 'string' && callArgs.trim()) {
@@ -638,7 +638,11 @@ export default {
     api.tool((where) => {
       return connection.mount(
         where,
-        [...tools, ...actionTools({ api, where, observe, action, pollStatus, isActive, recheck }), ...gardenTools({ api, where, observe, travel, invite, inspect, work, worldEdit, pollStatus, isActive, recheck }), ...rideTools({ api, where, observe, ride, pollStatus, isActive, recheck }), ...signTools({ withdrawSign })],
+        [...tools, ...actionTools({ api, where, observe, action, pollStatus, isActive, recheck }), ...gardenTools({ api, where, observe, travel, invite, inspect, work, worldEdit, pollStatus, isActive, recheck }), ...rideTools({ api, where, observe, ride, pollStatus, isActive, recheck }), ...parlourTools({
+          catalog: opts => callTool('town_minigames', {}, false, opts),
+          table: (body, opts) => callTool('town_parlour', body, false, opts),
+          recheck,
+        }), ...signTools({ withdrawSign })],
         claimTool(where),
       )
     })

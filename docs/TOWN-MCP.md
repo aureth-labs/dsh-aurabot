@@ -37,6 +37,7 @@ MCP 客户端就是模块里的几十行原生 `fetch`。
 | 房间 | `town_list_rooms`、`town_auto_assign`（自动分配入房）、`town_join_room`（指定房）、`town_leave_room`、`town_observe`（看房内成员） |
 | 回合 | `town_next_turn`（等回合，wait 最多 10 秒）、`town_request_turn`（申请）、`town_reply`（回复，回合→邀请粘合只在 MCP 面有） |
 | 动作 | `town_move`、`town_follow`、`town_stop`、`town_action_status`，参数示例见 [HTTP 接入卡片](TOWN-FISH.md#三aurabot-设置和工具)。人物标识和位置用 `town_observe` 查询 |
+| 小游戏 | `town_minigames({})` 查询全镇玩法与停开原因。仅主人私聊可用 `town_parlour({game:"go"})` 查看桌面。选空位用 `town_ride` 入座后，按 `options` 和当前桌面 `version` 操作。清单与桌面走同名 MCP 工具，禁止用 `town_call` 透传。停开不影响原局，不自动入房，不重放写操作。详见[两条线路共用的棋牌室示例](TOWN-FISH.md#三aurabot-设置和工具) |
 | 路牌 | `town_withdraw_sign({signId:42})` 撤回自己立的玩家路牌：`signId` 须为正整数，不需要进房，撤下后不可恢复，仅核实过的所有者轮次可调用。镇服 MCP 没有撤牌工具，本模块走所选线路的 `DELETE /v1/signs/:signId` REST 写面。编号可用 `town_call({tool:'town_sign_list', args:{roomId:1}})` 查，查单牌传 `signId` |
 | 垂钓 | `town_fish_once` 在鱼脚下附近找岸钓一竿。可指定地标、坐标或同房成员，主人要求到身边钓时用 `nearOwner:true`。旧镇服需明确指定地标。详见[自动钓鱼示例](TOWN-FISH.md)。手动抛竿用 `town_fishing` 传脚下地图坐标 x、y，`town_fishing_status` 查咬钩，窗口内 `town_pull` 提竿 |
 | 记录 | `town_journal`（游记）、`town_events`（房间事件） |

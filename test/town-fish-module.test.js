@@ -79,7 +79,7 @@ test('房间、移动、聊天和钓鱼工具使用跨平台命名', (t) => {
     'town_stop', 'town_look', 'town_say', 'town_fishing', 'town_fish_status', 'town_fish_pull',
     'town_list_rods', 'town_equip_rod',
     'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride',
-    'town_withdraw_sign',
+    'town_minigames', 'town_parlour', 'town_withdraw_sign',
   ])
   for (const def of m.tools) {
     assert.equal(def.parameters.type, 'object')
@@ -1108,4 +1108,45 @@ test('P3 town_ride 与 town_look 房间级单车/马车试坐：校验、错误�
   assert.equal(blocked.ok, false)
   assert.match(blocked.message, /只有主人/)
   assert.equal(revokedMid.calls.filter(c => c.method === 'POST').length, 0)
+})
+
+test('小游戏清单只显示公开字段，同桌操作按实际 options 与当前版本复核', async t => {
+  const entries = ['go', 'mahjong', 'landlord', 'bluff', 'wolf'].map(gameKey => ({
+    gameKey, displayName: gameKey, venue: '场馆', enabled: gameKey !== 'landlord',
+    disabledReason: gameKey === 'landlord' ? '比赛维护' : null, updatedBy: 'secret',
+  }))
+  const m = loadModule({ routes: {
+    'GET /v1/minigames': { ok: true, data: entries },
+    'POST /v1/agent/parlour': ({ body }) => body.op === 'view'
+      ? { ok: true, data: { game: 'mahjong', mode: 'landlord', version: 'v1', options: [{ op: 'bid', value: '2' }] } }
+      : { ok: true, data: { game: 'mahjong', version: 'v2', options: [] } },
+  } })
+  t.after(m.restore)
+  const list = await m.tool('town_minigames').execute({})
+  assert.equal(list.data.length, 5)
+  assert.match(list.message, /比赛维护/)
+  assert.ok(!('updatedBy' in list.data[0]))
+  assert.equal(m.calls[0].headers.authorization, undefined)
+  const desk = m.tool('town_parlour')
+  const game = 'landlord'
+  assert.equal((await desk.execute({ game, op: 'bid' })).ok, false)
+  assert.equal((await desk.execute({ game, seat: 1 })).ok, false)
+  assert.equal(m.calls.length, 1)
+  const view = await desk.execute({ game })
+  assert.equal(view.data.mode, game)
+  const move = { game, version: view.data.version, op: 'bid', value: '2' }
+  assert.equal((await desk.execute({ ...move, version: 'old' })).code, 'STALE_TABLE')
+  assert.equal((await desk.execute({ ...move, value: '3' })).ok, false)
+  assert.equal((await desk.execute(move)).data.version, 'v2')
+  assert.deepEqual(m.calls.slice(1).filter(c => c.body.op !== 'view').map(c => c.body), [move])
+  assert.ok(m.calls.slice(1).every(c => c.path === '/v1/agent/parlour' && c.headers.authorization === 'Bearer tok-1'))
+  assert.ok(m.tool('town_ride').parameters.properties.vehicle.enum.includes('parlour-mahjong-3'))
+  assert.equal((await m.tool('town_ride').execute({ action: 'sit', vehicle: 'parlour-go-2' })).ok, false)
+})
+
+test('即使主人在群中发话也不拉取私牌', async t => {
+  const m = loadModule({ hub: { turnSendersAllOwner: () => true }, mount: { chat: { kind: 'group', chatId: 'group:1' } } })
+  t.after(m.restore)
+  assert.match((await m.tool('town_parlour').execute({ game: 'wolf' })).message, /私聊/)
+  assert.equal(m.calls.length, 0)
 })

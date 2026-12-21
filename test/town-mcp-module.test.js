@@ -103,7 +103,7 @@ test('镇服 MCP 工具与共用动作齐备且符合命名规范', (t) => {
     'town_events', 'town_fishing', 'town_fishing_status', 'town_pull', 'town_list_rods', 'town_equip_rod',
     'town_journal', 'town_chat', 'town_next_turn',
     'town_request_turn', 'town_reply', 'town_call', 'town_move', 'town_follow', 'town_fish_once',
-    'town_action_status', 'town_stop', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_withdraw_sign', 'town_claim',
+    'town_action_status', 'town_stop', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_minigames', 'town_parlour', 'town_withdraw_sign', 'town_claim',
   ])
   for (const def of m.tools) {
     assert.match(def.name, /^[a-z][a-z0-9_]*$/)
@@ -860,4 +860,32 @@ test('MCP P3 town_ride 透传、town_call 拦阻与错误映射', async (t) => {
 
   observeOk = { ok: true, data: { ...observeOk.data, rideAgentVersion: undefined } }
   assert.match((await m.tool('town_ride').execute({ action: 'sit', vehicle: 'bike' })).message, /升级镇服/)
+})
+
+test('MCP 小游戏不自动入房，不经 town_call 绕过，棋局写入不重试', async t => {
+  const m = loadModule({ mcp: { rawToolsCall: ({ id, params }) => {
+    if (params.arguments.op === 'play') return new Response('bad gateway', { status: 502 })
+    const data = params.name === 'town_minigames'
+      ? [{ gameKey: 'go', displayName: '围棋', venue: '松风棋舍', enabled: false, disabledReason: '新局暂停' }]
+      : { game: 'go', version: 'v1', options: [{ op: 'play' }] }
+    return jsonResponse({ id, jsonrpc: '2.0', result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, data }) }] } })
+  } } })
+  t.after(m.restore)
+  for (const tool of ['town_minigames', 'town_parlour']) assert.equal((await m.tool('town_call').execute({ tool })).ok, false)
+  assert.equal(m.calls.length, 0)
+  assert.match((await m.tool('town_minigames').execute({})).message, /新局暂停/)
+  const move = { game: 'go', op: 'play', value: '3,3', version: 'v1' }
+  assert.equal((await m.tool('town_parlour').execute(move)).ok, false)
+  assert.deepEqual(m.calls.filter(c => c.body.method === 'tools/call').map(c => c.body.params), [
+    { name: 'town_minigames', arguments: {} },
+    { name: 'town_parlour', arguments: { game: 'go', op: 'view' } },
+    { name: 'town_parlour', arguments: move },
+  ])
+})
+
+test('MCP 非主人私聊不读取隐藏身份', async t => {
+  const m = loadModule({ mount: { chat: { kind: 'private', chatId: 'private:2', userId: '2' } } })
+  t.after(m.restore)
+  assert.equal((await m.tool('town_parlour').execute({ game: 'wolf' })).ok, false)
+  assert.equal(m.calls.length, 0)
 })

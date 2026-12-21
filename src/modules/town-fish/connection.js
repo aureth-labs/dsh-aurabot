@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { parseChatId } from '../../gateway/address.js'
 
 const INVITE_CODE = /^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{24}$/i
-const OWNER_ONLY_TOOLS = new Set(['town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_withdraw_sign'])
+const OWNER_ONLY_TOOLS = new Set(['town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_parlour', 'town_withdraw_sign'])
 
 export function townBase(value) {
   try {
@@ -65,6 +65,11 @@ export function townConnection(api, transport) {
     const guard = overrideGuard || scope.getStore()?.__guard
     if (guard) {
       const { where, toolName, fromWudu, originChatId } = guard
+      // A verified owner may still be speaking in a group. Never return a hand or secret role there.
+      if (toolName === 'town_parlour' && (where?.chat?.kind !== 'private'
+        || !isOwnerPrivateChat(api.core?.identity, originChatId))) {
+        return { ok: false, message: '桌面可能包含手牌和隐藏身份，只能在主人私聊中使用' }
+      }
       const needsOwner = fromWudu || OWNER_ONLY_TOOLS.has(toolName)
       if (needsOwner && !isVerifiedOwnerTurn(api, where, originChatId)) {
         return {
