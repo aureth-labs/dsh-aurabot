@@ -15,7 +15,7 @@
 // - 凭据用长期角色令牌（actor_credentials），MCP 入口双凭据都认，不用每小时换 OAuth 令牌。
 // - 契约坑：roomId / turnId 必须 JSON number（传字符串服务端会炸），本模块统一强转。
 import { registerTownPanel, townBase, townConnection, changedConnection, isVerifiedOwnerTurn, createRequestSignal } from '../town-fish/connection.js'
-import { actionTools, gardenTools, rideTools, castTool, observation, rodStatus, rodTools, pullResult, signTools, parlourTools } from '../town-fish/actions.js'
+import { actionTools, gardenTools, rideTools, castTool, observation, rodStatus, rodTools, pullResult, signTools, parlourTools, gameTools } from '../town-fish/actions.js'
 import { economyTools, privateEconomy } from '../town-fish/economy.js'
 import { defineTool } from '../../tools/tools.js'
 
@@ -587,7 +587,7 @@ export default {
           if (privateEconomy.has(name) || name === 'town_prices') {
             return { ok: false, message: '经济工具不能通过 town_call 透传，请使用专用工具' }
           }
-          if (['town_move', 'town_action', 'town_fishing', 'town_pull', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_minigames', 'town_parlour'].includes(name)) {
+          if (['town_move', 'town_action', 'town_fishing', 'town_pull', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_minigames', 'town_parlour', 'town_game_lobby', 'town_game_join', 'town_game_match'].includes(name)) {
             return { ok: false, message: '请直接使用行走、跟随、垂钓、试坐、小游戏、世界切换或庭院工具，勿通过 town_call 透传' }
           }
           let callArgs = args?.args
@@ -650,6 +650,10 @@ export default {
           catalog: opts => callTool('town_minigames', {}, false, opts),
           table: (body, opts) => callTool('town_parlour', body, false, opts),
           recheck,
+        }), ...gameTools({
+          lobby: opts => callTool('town_game_lobby', {}, false, opts),
+          join: (body, opts) => callTool('town_game_join', body, false, { ...opts, noRetry: true }),
+          match: (body, opts) => callTool('town_game_match', body, false, { ...opts, ...(body?.action === 'status' ? {} : { noRetry: true }) }),
         }), ...economyTools({
           recheck, invoke: (name, args, opts) => callTool(name, args, false, opts),
         }), ...signTools({ withdrawSign })],

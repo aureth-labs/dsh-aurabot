@@ -12,7 +12,7 @@
 //   用户自己填的镇服地址，不存在「被钓鱼链接带去内网」的风险面。
 // - 不注册任何定时推送：她只在被问到、或主人让她「去看看」时才发请求，避免刷屏与空转。
 import { registerTownPanel, townBase, townConnection, changedConnection, createRequestSignal } from './connection.js'
-import { actionTools, gardenTools, rideTools, observation, castTool, rodStatus, rodTools, pullResult, signTools, parlourTools } from './actions.js'
+import { actionTools, gardenTools, rideTools, observation, castTool, rodStatus, rodTools, pullResult, signTools, parlourTools, gameTools } from './actions.js'
 import { economyTools } from './economy.js'
 import { defineTool } from '../../tools/tools.js'
 
@@ -62,7 +62,7 @@ export default {
       try {
         res = await fetch(base + path, {
           method,
-          headers: { ...(!['/v1/minigames', '/v1/economy/prices'].includes(path) && { authorization: `Bearer ${token}` }), 'content-type': 'application/json' },
+          headers: { ...(!['/v1/minigames', '/v1/minigames/lobby', '/v1/economy/prices'].includes(path) && { authorization: `Bearer ${token}` }), 'content-type': 'application/json' },
           body: body === undefined ? undefined : JSON.stringify(body),
           signal: reqSig.signal,
           redirect: 'manual',
@@ -238,6 +238,18 @@ export default {
           catalog: opts => call('GET', '/v1/minigames', undefined, opts),
           table: (body, opts) => call('POST', '/v1/agent/parlour', body, opts),
           recheck,
+        }),
+        ...gameTools({
+          lobby: opts => call('GET', '/v1/minigames/lobby', undefined, opts),
+          join: (body, opts) => call('POST', '/v1/agent/game-table/join', {
+            gameKey: body.game,
+            ...(body.excludeRoomIds?.length ? { excludeRoomIds: body.excludeRoomIds } : {}),
+          }, opts),
+          match: (body, opts) => body.action === 'enqueue'
+            ? call('POST', '/v1/agent/game-match', { gameKey: body.game }, opts)
+            : body.action === 'status'
+              ? call('GET', `/v1/agent/game-match/${body.ticketId}`, undefined, opts)
+              : call('DELETE', `/v1/agent/game-match/${body.ticketId}`, undefined, opts),
         }),
         ...economyTools({
           recheck,

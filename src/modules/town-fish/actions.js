@@ -1117,3 +1117,201 @@ export function rideTools({ api, where, observe, ride, pollStatus, isActive, rec
     }),
   ]
 }
+
+const DEFAULT_MATCH_POLL = {
+  maxPolls: 3,
+  intervalMs: 1500,
+}
+let matchPollConfig = { ...DEFAULT_MATCH_POLL }
+export function _setMatchPollForTest(patch) {
+  matchPollConfig = patch && typeof patch === 'object' ? { ...DEFAULT_MATCH_POLL, ...patch } : { ...DEFAULT_MATCH_POLL }
+}
+
+function matchPollLimit(key, min) {
+  const value = matchPollConfig[key]
+  return Number.isSafeInteger(value) && value >= min ? value : DEFAULT_MATCH_POLL[key]
+}
+
+const validTicket = ticket => !!ticket && typeof ticket === 'object'
+  && Number.isSafeInteger(ticket.ticketId) && ticket.ticketId > 0
+  && typeof ticket.state === 'string'
+
+function describeTicket(ticket) {
+  const room = Number.isSafeInteger(ticket.roomId) ? `房间 ${ticket.roomId}` : ''
+  const vehicle = typeof ticket.vehicle === 'string' && ticket.vehicle ? `座位 ${ticket.vehicle}` : ''
+  switch (ticket.state) {
+    case 'waiting':
+      return `快速匹配排队中：ticketId ${ticket.ticketId}，排在第 ${ticket.position ?? '?'} 位（已尝试 ${ticket.attempts ?? 0} 次）。`
+    case 'reserved': {
+      const hold = ticket.holdExpiresAt ? `，座位保留至 ${ticket.holdExpiresAt}` : ''
+      const reserve = ticket.reservationExpiresAt ? `，房席保留至 ${ticket.reservationExpiresAt}` : ''
+      const sit = vehicle ? `，再用 town_ride({action:'sit', vehicle:'${ticket.vehicle}'}) 入座` : '，入座沿用 town_ride'
+      if (ticket.switched === true) {
+        return `快速匹配成功（ticketId ${ticket.ticketId}）：已在目标房 ${ticket.roomId ?? '?'}，请移动到 ${ticket.vehicle || '座位'}${sit}${reserve}${hold}。`
+      }
+      if (ticket.switched === false) {
+        return `快速匹配成功（ticketId ${ticket.ticketId}）：${[room, vehicle].filter(Boolean).join('、') || '已分配预留'}${reserve}${hold}。你尚未在该房间，还需切房到房间 ${ticket.roomId ?? '?'}${sit}；超时未入座会过期并释放预留。`
+      }
+      return `快速匹配成功（ticketId ${ticket.ticketId}）：${[room, vehicle].filter(Boolean).join('、') || '已分配预留'}${reserve}${hold}。请尽快进入或切到房间 ${ticket.roomId ?? '?'}${sit}；超时未入座会过期并释放预留。`
+    }
+    case 'done':
+      return `快速匹配已完成（ticketId ${ticket.ticketId}）${[room, vehicle].filter(Boolean).length ? '：' + [room, vehicle].filter(Boolean).join('、') : ''}。`
+    case 'cancelled':
+      return `快速匹配已取消（ticketId ${ticket.ticketId}）。`
+    case 'expired': {
+      const reason = ticket.reason ? `（${ticket.reason}）` : ''
+      const hint = ticket.reason === 'NO_MATCH'
+        ? '120 秒内没有可加入的桌，可稍后重新 enqueue，或改用 town_game_join 找桌。'
+        : ticket.reason === 'STALE' ? '预留已失效并释放，请重新 enqueue 或找桌。' : ''
+      return `快速匹配已过期（ticketId ${ticket.ticketId}）${reason}。${hint}`
+    }
+    default:
+      return `匹配票据 ${ticket.ticketId} 状态：${ticket.state}。`
+  }
+}
+
+export function gameTools({ lobby, join, match }) {
+  return [
+    defineTool({
+      name: 'town_game_lobby',
+      description: '查看棋牌小游戏大厅：按玩法汇总当前可加入的公共牌桌（房号、空位、状态）。专属房与家园不进大厅；找桌用 town_game_join，快速匹配用 town_game_match。',
+      execute: async (args, exec) => {
+        if (Object.keys(args).length) return fail('查询游戏大厅不需要参数')
+        const r = await lobby({ signal: exec?.signal })
+        if (!r.ok) return r
+        if (!Array.isArray(r.data)) return fail('镇服没有返回游戏大厅清单')
+        const lines = []
+        for (const g of r.data) {
+          if (!g || typeof g !== 'object' || typeof g.gameKey !== 'string') continue
+          const name = `${g.displayName || g.gameKey} (${g.gameKey})`
+          const closed = g.enabled === false ? ' · 暂停开放' + (g.disabledReason ? '：' + g.disabledReason : '') : ''
+          const tables = Array.isArray(g.tables) ? g.tables : []
+          const open = tables.filter(t => t && t.joinable === true && Number.isSafeInteger(t.availableSeats) && t.availableSeats > 0)
+          if (!open.length) {
+            lines.push(`${name}${closed}：暂无可加入的桌（共 ${tables.length} 桌）`)
+            continue
+          }
+          lines.push(`${name}${closed}：${open.length} 桌可加入`)
+          for (const t of open) {
+            const bits = [
+              `房号 ${t.roomId}`,
+              t.roomNo != null ? `${t.roomNo} 号房` : '',
+              typeof t.label === 'string' ? t.label : '',
+              `状态 ${t.status}`,
+              `可再加入 ${t.availableSeats} 人`,
+              `已坐 ${t.seated}${t.away ? `（含断线保座 ${t.away}）` : ''}`,
+              `准备 ${t.ready}`,
+              `在局 ${t.playing}`,
+              `行动席空余 ${t.actionFree}`,
+              t.held ? `预留 ${t.held}` : '',
+            ].filter(Boolean)
+            lines.push(`  · ${bits.join(' · ')}`)
+          }
+        }
+        const guide = '找桌用 town_game_join({game})，快速匹配用 town_game_match({game, action:\'enqueue\'})。'
+        return { ...r, message: lines.length ? lines.join('\n') + '\n' + guide : '暂无小游戏大厅数据' }
+      },
+    }),
+    defineTool({
+      name: 'town_game_join',
+      description: '让镇服为你在指定棋牌玩法里代选可加入的桌并保留空椅，返回房号、座位 vehicle、reserved 与 switched。以 switched 为准：true 表示已在目标房，直接用 town_move 走到座位旁再用 town_ride({action:\'sit\', vehicle}) 入座；false 表示尚未切房，若 reserved=false 还需切房，切房回 SEAT_FULL 时可带 excludeRoomIds 重试，最多 3 次。',
+      properties: {
+        game: { type: 'string', enum: PARLOUR_GAMES, description: '玩法（town_game_lobby 返回的 gameKey）' },
+        excludeRoomIds: { type: 'array', items: { type: 'integer', minimum: 1 }, description: '可选：排除的房间编号，切房 SEAT_FULL 后带上重试' },
+      },
+      required: ['game'],
+      execute: async (args, exec) => {
+        const { game, excludeRoomIds } = args
+        if (Object.keys(args).some(k => !['game', 'excludeRoomIds'].includes(k)) || !PARLOUR_GAMES.includes(game)) {
+          return fail('请只提供合法的 game（go、mahjong、landlord、bluff 或 wolf）和可选的 excludeRoomIds')
+        }
+        let excluded
+        if (excludeRoomIds !== undefined) {
+          if (!Array.isArray(excludeRoomIds) || excludeRoomIds.some(id => !Number.isSafeInteger(id) || id < 1)) {
+            return fail('excludeRoomIds 须为正整数房间号数组')
+          }
+          excluded = [...new Set(excludeRoomIds)]
+        }
+        const r = await join({ game, ...(excluded?.length ? { excludeRoomIds: excluded } : {}) }, { signal: exec?.signal })
+        if (!r.ok) return r
+        const d = r.data
+        if (!d || typeof d !== 'object' || !Number.isSafeInteger(d.roomId) || d.roomId < 1
+          || typeof d.vehicle !== 'string' || !d.vehicle || typeof d.reserved !== 'boolean' || typeof d.switched !== 'boolean') {
+          return fail('镇服没有返回有效的找桌结果（缺少 roomId、vehicle、reserved 或 switched）')
+        }
+        const hold = d.holdExpiresAt ? `，座位保留至 ${d.holdExpiresAt}` : ''
+        const reserve = d.reservationExpiresAt ? `，房席保留至 ${d.reservationExpiresAt}` : ''
+        const sit = `请移动到 ${d.vehicle}，再用 town_ride({action:'sit', vehicle:'${d.vehicle}'}) 入座`
+        let message
+        if (d.switched === true) {
+          message = `已在目标房 ${d.roomId}，${sit}${d.reserved ? '（行动席与座位已为你预留' + reserve + hold + '）' : '（座位已为你保留' + hold + '）'}。`
+        } else if (d.reserved === false) {
+          message = `已为你保留房间 ${d.roomId} 的座位 ${d.vehicle}${hold}，但未改动你的房席（reserved=false，switched=false），还需切房到房间 ${d.roomId}。请用切房工具前往（切房回 SEAT_FULL 时带 excludeRoomIds 重新 town_game_join，最多重试 3 次）；${sit}。`
+        } else {
+          message = `已为你预留房间 ${d.roomId} 的行动席并保留座位 ${d.vehicle}${reserve}${hold}，但尚未入房（switched=false）。请先进入房间 ${d.roomId} 完成入房确认（Room a1），再${sit}。`
+        }
+        return { ...r, message }
+      },
+    }),
+    defineTool({
+      name: 'town_game_match',
+      description: '棋牌快速匹配：action=enqueue 排队（返回 ticketId 与排队位次）；status 查询进度并自动有限轮询（必须带 ticketId，每次最多查询上限次后提示稍后再查）；cancel 取消（必须带 ticketId）。匹配成功会给出房间、座位 vehicle 与 switched（true 时已在目标房，直接 town_move 后 town_ride 入座；false 时按提示切房）；超时未入座会过期并释放预留。',
+      properties: {
+        game: { type: 'string', enum: PARLOUR_GAMES, description: '玩法（town_game_lobby 返回的 gameKey）' },
+        action: { type: 'string', enum: ['enqueue', 'status', 'cancel'], description: 'enqueue=排队；status=查询并有限轮询；cancel=取消' },
+        ticketId: { type: 'integer', minimum: 1, description: 'enqueue 返回的票据编号；status / cancel 时必填' },
+      },
+      required: ['game', 'action'],
+      execute: async (args, exec) => {
+        const { game, action, ticketId } = args
+        if (Object.keys(args).some(k => !['game', 'action', 'ticketId'].includes(k)) || !PARLOUR_GAMES.includes(game)
+          || !['enqueue', 'status', 'cancel'].includes(action)) {
+          return fail('请只提供合法的 game、action（enqueue、status 或 cancel）与可选的 ticketId')
+        }
+        const needTicket = action !== 'enqueue'
+        if (needTicket && (!Number.isSafeInteger(ticketId) || ticketId < 1)) return fail(`${action} 时须提供正整数 ticketId`)
+        if (!needTicket && ticketId !== undefined) return fail('enqueue 时不要传 ticketId')
+        const opts = { signal: exec?.signal }
+        const maxPolls = matchPollLimit('maxPolls', 1)
+        if (action !== 'status') {
+          const r = await match({ game, action, ...(needTicket ? { ticketId } : {}) }, opts)
+          if (!r.ok) return r
+          if (action === 'cancel') {
+            return { ...r, message: validTicket(r.data) ? describeTicket(r.data) : `已取消快速匹配（ticketId ${ticketId}）。` }
+          }
+          if (!validTicket(r.data)) return fail('镇服没有返回有效的匹配票据')
+          if (r.data.state !== 'waiting') return { ...r, message: describeTicket(r.data) }
+          return {
+            ...r,
+            message: `已加入 ${game} 快速匹配：ticketId ${r.data.ticketId}，排在第 ${r.data.position ?? '?'} 位。请用 town_game_match({game:'${game}', action:'status', ticketId:${r.data.ticketId}}) 查询进度（每次最多自动查询 ${maxPolls} 次），或用 action:'cancel' 取消；超过 120 秒未匹配会自动过期（NO_MATCH）。`,
+          }
+        }
+        const intervalMs = matchPollLimit('intervalMs', 0)
+        let polls = 0
+        let last = null
+        while (polls < maxPolls) {
+          if (exec?.signal?.aborted) break
+          if (polls > 0) {
+            const slept = await sleepAbortable(intervalMs, exec?.signal)
+            if (!slept) break
+          }
+          const r = await match({ game, action: 'status', ticketId }, opts)
+          polls += 1
+          if (!r.ok) return r
+          if (!validTicket(r.data)) return fail('镇服没有返回有效的匹配票据')
+          last = r
+          if (r.data.state !== 'waiting') break
+        }
+        if (!last) return fail(`已停止等待匹配结果；可用 town_game_match({game:'${game}', action:'status', ticketId:${ticketId}}) 再查`)
+        if (last.data.state !== 'waiting') return { ...last, message: describeTicket(last.data) }
+        if (polls >= maxPolls) {
+          return {
+            ...last,
+            message: `${describeTicket(last.data)}\n已自动轮询 ${polls} 次（上限 ${maxPolls} 次），仍未匹配到桌。请稍后再调用 town_game_match({game:'${game}', action:'status', ticketId:${ticketId}}) 查询，或用 action:'cancel' 取消；排队超过 120 秒未匹配会过期（NO_MATCH）。`,
+          }
+        }
+        return { ...last, message: `${describeTicket(last.data)}\n等待已中止，可稍后用 town_game_match({game:'${game}', action:'status', ticketId:${ticketId}}) 查询。` }
+      },
+    }),
+  ]
+}

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import townFish from '../src/modules/town-fish/index.js'
-import { _setStatusClockForTest } from '../src/modules/town-fish/actions.js'
+import { _setStatusClockForTest, _setMatchPollForTest } from '../src/modules/town-fish/actions.js'
 
 const silent = { debug() {}, info() {}, warn() {}, error() {} }
 
@@ -79,7 +79,8 @@ test('房间、移动、聊天和钓鱼工具使用跨平台命名', (t) => {
     'town_stop', 'town_look', 'town_say', 'town_fishing', 'town_fish_status', 'town_fish_pull',
     'town_list_rods', 'town_equip_rod',
     'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride',
-    'town_minigames', 'town_parlour', 'town_prices', 'town_wallet', 'town_shop', 'town_shop_buy',
+    'town_minigames', 'town_parlour', 'town_game_lobby', 'town_game_join', 'town_game_match',
+    'town_prices', 'town_wallet', 'town_shop', 'town_shop_buy',
     'town_sell', 'town_buy_rod', 'town_withdraw_sign',
   ])
   for (const def of m.tools) {
@@ -1199,4 +1200,210 @@ test('主人在群内只能查看公开行情，不能读取个人资产或交�
   }
   assert.equal(m.calls.length, 0)
   assert.equal((await m.tool('town_prices').execute({})).ok, true)
+})
+
+test('棋牌大厅/找桌/匹配三工具 schema 与冻结契约一致', (t) => {
+  const m = loadModule()
+  t.after(m.restore)
+  const games = ['go', 'mahjong', 'landlord', 'bluff', 'wolf']
+  const lobby = m.tool('town_game_lobby')
+  assert.deepEqual(lobby.parameters, { type: 'object', properties: {}, required: [], additionalProperties: false })
+  const join = m.tool('town_game_join')
+  assert.deepEqual(Object.keys(join.parameters.properties), ['game', 'excludeRoomIds'])
+  assert.equal(join.parameters.properties.game.type, 'string')
+  assert.deepEqual(join.parameters.properties.game.enum, games)
+  assert.equal(join.parameters.properties.excludeRoomIds.type, 'array')
+  assert.deepEqual(join.parameters.properties.excludeRoomIds.items, { type: 'integer', minimum: 1 })
+  assert.deepEqual(join.parameters.required, ['game'])
+  assert.equal(join.parameters.additionalProperties, false)
+  const match = m.tool('town_game_match')
+  assert.deepEqual(Object.keys(match.parameters.properties), ['game', 'action', 'ticketId'])
+  assert.deepEqual(match.parameters.properties.game.enum, games)
+  assert.equal(match.parameters.properties.action.type, 'string')
+  assert.deepEqual(match.parameters.properties.action.enum, ['enqueue', 'status', 'cancel'])
+  assert.equal(match.parameters.properties.ticketId.type, 'integer')
+  assert.equal(match.parameters.properties.ticketId.minimum, 1)
+  assert.deepEqual(match.parameters.required, ['game', 'action'])
+  assert.equal(match.parameters.additionalProperties, false)
+})
+
+test('HTTP 棋牌大厅公开查询：按玩法汇总可加入桌，透传原始数据', async t => {
+  const games = [
+    { gameKey: 'go', displayName: '围棋', table: 'parlour', venue: '棋牌室', minPlayers: 2, maxPlayers: 2, enabled: true, disabledReason: null, revision: 3, tables: [
+      { roomId: 12, channelNo: 2, roomNo: 5, label: '松风棋舍', tableSeats: 8, seated: 3, away: 1, ready: 2, playing: 1, activeGame: 'go', held: 1, status: 'ready', actionFree: 4, availableSeats: 2, joinable: true },
+      { roomId: 13, channelNo: 2, roomNo: 6, label: '满员桌', tableSeats: 8, seated: 8, away: 0, ready: 0, playing: 8, activeGame: 'go', held: 0, status: 'full', actionFree: 0, availableSeats: 0, joinable: false },
+    ] },
+    { gameKey: 'mahjong', displayName: '麻将', table: 'parlour', venue: '棋牌室', minPlayers: 4, maxPlayers: 4, enabled: false, disabledReason: '维护', revision: 2, tables: [
+      { roomId: 14, channelNo: 2, roomNo: 7, label: '假可加', tableSeats: 8, seated: 2, away: 0, ready: 1, playing: 0, activeGame: 'mahjong', held: 0, status: 'ready', actionFree: 3, availableSeats: 0, joinable: true },
+    ] },
+  ]
+  const m = loadModule({ routes: { 'GET /v1/minigames/lobby': { ok: true, data: games } } })
+  t.after(m.restore)
+  const lobby = m.tool('town_game_lobby')
+  assert.equal((await lobby.execute({ game: 'go' })).ok, false)
+  assert.equal(m.calls.length, 0)
+  const r = await lobby.execute({})
+  assert.equal(r.ok, true)
+  assert.deepEqual(r.data, games)
+  assert.equal(m.calls.length, 1)
+  assert.equal(m.calls[0].path, '/v1/minigames/lobby')
+  assert.equal(m.calls[0].headers.authorization, undefined)
+  assert.match(r.message, /围棋 \(go\)：1 桌可加入/)
+  assert.match(r.message, /房号 12/)
+  assert.match(r.message, /5 号房/)
+  assert.match(r.message, /松风棋舍/)
+  assert.match(r.message, /可再加入 2 人/)
+  assert.match(r.message, /含断线保座 1/)
+  assert.match(r.message, /预留 1/)
+  assert.match(r.message, /麻将 \(mahjong\).*暂停开放：维护：暂无可加入的桌（共 1 桌）/)
+  assert.doesNotMatch(r.message, /房号 13/)
+  assert.doesNotMatch(r.message, /房号 14/)
+  assert.match(r.message, /town_game_join/)
+  assert.match(r.message, /town_game_match/)
+})
+
+test('HTTP 棋牌大厅拒绝畸形回执并透传镇服错误', async t => {
+  let mode = 'array'
+  const m = loadModule({ routes: { 'GET /v1/minigames/lobby': () => mode === 'error'
+    ? new Response(JSON.stringify({ ok: false, error: 'MAINTENANCE', message: '镇服维护中' }), { status: 503, headers: { 'content-type': 'application/json' } })
+    : { ok: true, data: { not: 'array' } } } })
+  t.after(m.restore)
+  const r1 = await m.tool('town_game_lobby').execute({})
+  assert.equal(r1.ok, false)
+  assert.match(r1.message, /没有返回游戏大厅清单/)
+  mode = 'error'
+  const r2 = await m.tool('town_game_lobby').execute({})
+  assert.equal(r2.ok, false)
+  assert.equal(r2.code, 'MAINTENANCE')
+  assert.match(r2.message, /镇服维护中/)
+})
+
+test('HTTP 找桌走智能体面：参数校验、excludeRoomIds 去重、switched 文案与错误透传', async t => {
+  const entered = { roomId: 12, gameKey: 'mahjong', vehicle: 'parlour-mahjong-0', reserved: true, switched: true, reservationExpiresAt: '2026-12-22T06:00:00.000Z', holdExpiresAt: '2026-12-22T06:00:00.000Z' }
+  const switched = { roomId: 15, gameKey: 'go', vehicle: 'parlour-go-2', reserved: false, switched: true, holdExpiresAt: '2026-12-22T06:00:00.000Z' }
+  const notSwitched = { roomId: 16, gameKey: 'mahjong', vehicle: 'parlour-mahjong-3', reserved: false, switched: false, holdExpiresAt: '2026-12-22T06:00:00.000Z' }
+  const reservedNotSwitched = { roomId: 18, gameKey: 'landlord', vehicle: 'parlour-landlord-0', reserved: true, switched: false, reservationExpiresAt: '2026-12-22T06:00:00.000Z', holdExpiresAt: '2026-12-22T06:00:00.000Z' }
+  let mode = 'entered'
+  const m = loadModule({ routes: {
+    'POST /v1/agent/game-table/join': ({ body }) => {
+      if (body.gameKey === 'wolf') return new Response(JSON.stringify({ ok: false, error: 'SEAT_FULL', message: '目标房行动席已满，请排除后重试' }), { status: 409, headers: { 'content-type': 'application/json' } })
+      if (body.gameKey === 'bluff') return { ok: true, data: { roomId: 17, gameKey: 'bluff', vehicle: 'parlour-bluff-0', reserved: true } }
+      if (body.gameKey === 'landlord') return { ok: true, data: reservedNotSwitched }
+      if (body.gameKey === 'go') return { ok: true, data: switched }
+      if (mode === 'notSwitched') return { ok: true, data: notSwitched }
+      return { ok: true, data: entered }
+    },
+  } })
+  t.after(m.restore)
+  const join = m.tool('town_game_join')
+  for (const bad of [{}, { game: 'chess' }, { game: 'go', userId: 1 }, { game: 'go', excludeRoomIds: '12' }, { game: 'go', excludeRoomIds: [0] }, { game: 'go', excludeRoomIds: [1.5] }, { game: 'go', excludeRoomIds: ['12'] }, { game: 'go', excludeRoomIds: [Number.MAX_SAFE_INTEGER + 1] }]) {
+    assert.equal((await join.execute(bad)).ok, false)
+  }
+  assert.equal(m.calls.length, 0)
+  const first = await join.execute({ game: 'mahjong' })
+  assert.equal(first.ok, true)
+  assert.deepEqual(first.data, entered)
+  assert.match(first.message, /已在目标房 12/)
+  assert.match(first.message, /parlour-mahjong-0/)
+  assert.match(first.message, /town_ride\(\{action:'sit', vehicle:'parlour-mahjong-0'\}\)/)
+  const second = await join.execute({ game: 'go', excludeRoomIds: [12, 13, 12] })
+  assert.equal(second.ok, true)
+  assert.match(second.message, /已在目标房 15/)
+  assert.match(second.message, /parlour-go-2/)
+  mode = 'notSwitched'
+  const third = await join.execute({ game: 'mahjong' })
+  assert.equal(third.ok, true)
+  assert.match(third.message, /reserved=false，switched=false/)
+  assert.match(third.message, /还需切房到房间 16/)
+  assert.match(third.message, /excludeRoomIds 重新 town_game_join，最多重试 3 次/)
+  const fourth = await join.execute({ game: 'landlord' })
+  assert.equal(fourth.ok, true)
+  assert.match(fourth.message, /尚未入房（switched=false）/)
+  assert.match(fourth.message, /Room a1/)
+  const wolf = await join.execute({ game: 'wolf' })
+  assert.equal(wolf.ok, false)
+  assert.equal(wolf.code, 'SEAT_FULL')
+  assert.match(wolf.message, /行动席已满/)
+  const missing = await join.execute({ game: 'bluff' })
+  assert.equal(missing.ok, false)
+  assert.match(missing.message, /switched/)
+  assert.deepEqual(m.calls.map(c => [c.method, c.path, c.body]), [
+    ['POST', '/v1/agent/game-table/join', { gameKey: 'mahjong' }],
+    ['POST', '/v1/agent/game-table/join', { gameKey: 'go', excludeRoomIds: [12, 13] }],
+    ['POST', '/v1/agent/game-table/join', { gameKey: 'mahjong' }],
+    ['POST', '/v1/agent/game-table/join', { gameKey: 'landlord' }],
+    ['POST', '/v1/agent/game-table/join', { gameKey: 'wolf' }],
+    ['POST', '/v1/agent/game-table/join', { gameKey: 'bluff' }],
+  ])
+  assert.ok(m.calls.every(c => c.headers.authorization === 'Bearer tok-1'))
+})
+test('HTTP 快速匹配：入队/有限轮询/取消与提示，轮询有上限', async t => {
+  _setMatchPollForTest({ maxPolls: 3, intervalMs: 0 })
+  t.after(() => _setMatchPollForTest())
+  const waiting = { ticketId: 7, gameKey: 'mahjong', state: 'waiting', position: 2, attempts: 0 }
+  let statusCalls = 0
+  let statusPlan = []
+  const m = loadModule({ routes: {
+    'POST /v1/agent/game-match': { ok: true, data: waiting },
+    'GET /v1/agent/game-match/7': () => ({ ok: true, data: statusPlan[Math.min(statusCalls++, statusPlan.length - 1)] }),
+    'GET /v1/agent/game-match/8': { ok: true, data: { ticketId: 8, gameKey: 'go', state: 'expired', attempts: 4, reason: 'NO_MATCH' } },
+    'GET /v1/agent/game-match/10': { ok: true, data: { ticketId: 10, gameKey: 'mahjong', state: 'reserved', attempts: 1, roomId: 21, vehicle: 'parlour-mahjong-1', switched: false, holdExpiresAt: '2026-12-22T06:00:00.000Z' } },
+    'GET /v1/agent/game-match/9': new Response(JSON.stringify({ ok: false, error: 'NOT_FOUND', message: '匹配票据不存在或已过期' }), { status: 404, headers: { 'content-type': 'application/json' } }),
+    'DELETE /v1/agent/game-match/7': { ok: true },
+  } })
+  t.after(m.restore)
+  const gameMatch = m.tool('town_game_match')
+  for (const bad of [{}, { game: 'chess', action: 'enqueue' }, { game: 'go', action: 'wait' }, { game: 'go', action: 'status' }, { game: 'go', action: 'status', ticketId: 0 }, { game: 'go', action: 'cancel', ticketId: 1.5 }, { game: 'go', action: 'cancel', ticketId: '7' }, { game: 'go', action: 'enqueue', ticketId: 7 }, { game: 'go', action: 'enqueue', x: 1 }, { game: 'go', action: 'status', ticketId: Number.MAX_SAFE_INTEGER + 1 }]) {
+    assert.equal((await gameMatch.execute(bad)).ok, false)
+  }
+  assert.equal(m.calls.length, 0)
+  const enq = await gameMatch.execute({ game: 'mahjong', action: 'enqueue' })
+  assert.equal(enq.ok, true)
+  assert.deepEqual(enq.data, waiting)
+  assert.match(enq.message, /ticketId 7/)
+  assert.match(enq.message, /排在第 2 位/)
+  assert.match(enq.message, /每次最多自动查询 3 次/)
+  assert.match(enq.message, /120 秒/)
+  statusCalls = 0
+  statusPlan = [waiting, { ...waiting, attempts: 1 }, { ticketId: 7, gameKey: 'mahjong', state: 'reserved', attempts: 1, roomId: 15, vehicle: 'parlour-mahjong-2', switched: true, holdExpiresAt: '2026-12-22T06:00:00.000Z' }]
+  const matched = await gameMatch.execute({ game: 'mahjong', action: 'status', ticketId: 7 })
+  assert.equal(matched.ok, true)
+  assert.equal(matched.data.state, 'reserved')
+  assert.match(matched.message, /已在目标房 15/)
+  assert.match(matched.message, /parlour-mahjong-2/)
+  assert.equal(statusCalls, 3)
+  statusCalls = 0
+  statusPlan = [{ ...waiting, position: 4 }]
+  const capped = await gameMatch.execute({ game: 'mahjong', action: 'status', ticketId: 7 })
+  assert.equal(capped.ok, true)
+  assert.equal(statusCalls, 3)
+  assert.match(capped.message, /排在第 4 位/)
+  assert.match(capped.message, /已自动轮询 3 次（上限 3 次）/)
+  assert.match(capped.message, /120 秒未匹配会过期/)
+  assert.match(capped.message, /town_game_match\(\{game:'mahjong', action:'status', ticketId:7\}\)/)
+  const expired = await gameMatch.execute({ game: 'go', action: 'status', ticketId: 8 })
+  assert.equal(expired.ok, true)
+  assert.match(expired.message, /已过期/)
+  assert.match(expired.message, /NO_MATCH/)
+  assert.match(expired.message, /120 秒内没有可加入的桌/)
+  const notSwitched = await gameMatch.execute({ game: 'mahjong', action: 'status', ticketId: 10 })
+  assert.equal(notSwitched.ok, true)
+  assert.match(notSwitched.message, /还需切房到房间 21/)
+  const cancelled = await gameMatch.execute({ game: 'mahjong', action: 'cancel', ticketId: 7 })
+  assert.equal(cancelled.ok, true)
+  assert.match(cancelled.message, /已取消快速匹配（ticketId 7）/)
+  const notFound = await gameMatch.execute({ game: 'go', action: 'status', ticketId: 9 })
+  assert.equal(notFound.ok, false)
+  assert.equal(notFound.code, 'NOT_FOUND')
+  assert.match(notFound.message, /票据不存在/)
+  assert.deepEqual(m.calls.map(c => [c.method, c.path, c.body]), [
+    ['POST', '/v1/agent/game-match', { gameKey: 'mahjong' }],
+    ['GET', '/v1/agent/game-match/7', undefined], ['GET', '/v1/agent/game-match/7', undefined], ['GET', '/v1/agent/game-match/7', undefined],
+    ['GET', '/v1/agent/game-match/7', undefined], ['GET', '/v1/agent/game-match/7', undefined], ['GET', '/v1/agent/game-match/7', undefined],
+    ['GET', '/v1/agent/game-match/8', undefined],
+    ['GET', '/v1/agent/game-match/10', undefined],
+    ['DELETE', '/v1/agent/game-match/7', undefined],
+    ['GET', '/v1/agent/game-match/9', undefined],
+  ])
+  assert.ok(m.calls.every(c => c.headers.authorization === 'Bearer tok-1'))
 })

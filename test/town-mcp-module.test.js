@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import townMcp from '../src/modules/town-mcp/index.js'
+import { _setMatchPollForTest } from '../src/modules/town-fish/actions.js'
 
 const silent = { debug() {}, info() {}, warn() {}, error() {} }
 
@@ -104,6 +105,7 @@ test('镇服 MCP 工具与共用动作齐备且符合命名规范', (t) => {
     'town_journal', 'town_chat', 'town_next_turn',
     'town_request_turn', 'town_reply', 'town_call', 'town_move', 'town_follow', 'town_fish_once',
     'town_action_status', 'town_stop', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_minigames', 'town_parlour',
+    'town_game_lobby', 'town_game_join', 'town_game_match',
     'town_prices', 'town_wallet', 'town_shop', 'town_shop_buy', 'town_sell', 'town_buy_rod', 'town_withdraw_sign', 'town_claim',
   ])
   for (const def of m.tools) {
@@ -921,4 +923,278 @@ test('MCP 非主人私聊不能通过经济工具读取资产', async t => {
     assert.match((await m.tool(name).execute({})).message, /主人私聊/)
   }
   assert.equal(m.calls.length, 0)
+})
+
+test('MCP 棋牌大厅/找桌/匹配：schema 与 town_call 禁透传', async (t) => {
+  const m = loadModule()
+  t.after(m.restore)
+  const lobbySchema = m.tool('town_game_lobby').parameters
+  assert.deepEqual({
+    type: lobbySchema.type,
+    properties: lobbySchema.properties,
+    required: lobbySchema.required,
+    additionalProperties: lobbySchema.additionalProperties,
+  }, { type: 'object', properties: {}, required: [], additionalProperties: false })
+  const joinSchema = m.tool('town_game_join').parameters
+  assert.equal(joinSchema.type, 'object')
+  assert.equal(joinSchema.additionalProperties, false)
+  assert.deepEqual(Object.keys(joinSchema.properties), ['game', 'excludeRoomIds'])
+  assert.equal(joinSchema.properties.game.type, 'string')
+  assert.deepEqual(joinSchema.properties.game.enum, ['go', 'mahjong', 'landlord', 'bluff', 'wolf'])
+  assert.equal(joinSchema.properties.excludeRoomIds.type, 'array')
+  assert.deepEqual(joinSchema.properties.excludeRoomIds.items, { type: 'integer', minimum: 1 })
+  assert.deepEqual(joinSchema.required, ['game'])
+  const matchSchema = m.tool('town_game_match').parameters
+  assert.equal(matchSchema.type, 'object')
+  assert.equal(matchSchema.additionalProperties, false)
+  assert.deepEqual(Object.keys(matchSchema.properties), ['game', 'action', 'ticketId'])
+  assert.equal(matchSchema.properties.game.type, 'string')
+  assert.deepEqual(matchSchema.properties.game.enum, ['go', 'mahjong', 'landlord', 'bluff', 'wolf'])
+  assert.deepEqual(matchSchema.properties.action.enum, ['enqueue', 'status', 'cancel'])
+  assert.equal(matchSchema.properties.ticketId.type, 'integer')
+  assert.equal(matchSchema.properties.ticketId.minimum, 1)
+  assert.deepEqual(matchSchema.required, ['game', 'action'])
+  for (const tool of ['town_game_lobby', 'town_game_join', 'town_game_match']) {
+    const res = await m.tool('town_call').execute({ tool: ' ' + tool })
+    assert.equal(res.ok, false)
+    assert.match(res.message, /勿通过 town_call 透传/)
+  }
+  assert.equal(m.calls.length, 0)
+})
+
+test('MCP 棋牌大厅与找桌：参数校验、switched 文案、错误透传与写入 502 不重放', async (t) => {
+  const okResp = (id, data) => jsonResponse({ id, jsonrpc: '2.0', result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, data }) }] } })
+  const lobby = [
+    {
+      gameKey: 'go', displayName: '围棋', venue: '松风棋舍', enabled: true,
+      tables: [{
+        roomId: 12, channelNo: 1, roomNo: 5, label: '松风棋舍', tableSeats: 4, seated: 3, away: 1, ready: 2, playing: 1,
+        activeGame: 'go', held: 1, status: 'ready', actionFree: 4, availableSeats: 2, joinable: true,
+      }],
+    },
+    {
+      gameKey: 'mahjong', displayName: '麻将', venue: '竹影牌室', enabled: false, disabledReason: '维护中',
+      tables: [{ roomId: 13, joinable: false, availableSeats: 0, status: 'full' }],
+    },
+  ]
+  let write502 = false
+  const m = loadModule({ mcp: { rawToolsCall: ({ id, params }) => {
+    if (params.name === 'town_game_lobby') return okResp(id, lobby)
+    if (params.name === 'town_game_join') {
+      if (write502) return new Response('bad gateway', { status: 502 })
+      switch (params.arguments.game) {
+        case 'mahjong': return okResp(id, { roomId: 12, gameKey: 'mahjong', vehicle: 'parlour-mahjong-0', reserved: true, switched: true, reservationExpiresAt: '2026-12-22T14:00:00.000Z', holdExpiresAt: '2026-12-22T13:55:00.000Z' })
+        case 'go': return okResp(id, { roomId: 15, gameKey: 'go', vehicle: 'parlour-go-2', reserved: false, switched: true, holdExpiresAt: '2026-12-22T13:55:00.000Z' })
+        case 'landlord': return okResp(id, { roomId: 16, gameKey: 'landlord', vehicle: 'parlour-landlord-1', reserved: false, switched: false, holdExpiresAt: '2026-12-22T13:55:00.000Z' })
+        case 'bluff': return okResp(id, { roomId: 17, gameKey: 'bluff', vehicle: 'parlour-bluff-0', reserved: true })
+        case 'wolf': return jsonResponse({ id, jsonrpc: '2.0', result: { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'OBSERVE_FULL', message: '旁观席已满' }) }] } })
+        default: return okResp(id, {})
+      }
+    }
+    return jsonResponse({ id, jsonrpc: '2.0', error: { code: -32000, message: '假镇服没配工具 ' + params.name } })
+  } } })
+  t.after(m.restore)
+
+  const lobbyTool = m.tool('town_game_lobby')
+  const joinTool = m.tool('town_game_join')
+  assert.equal((await lobbyTool.execute({ game: 'go' })).ok, false)
+  assert.equal((await lobbyTool.execute({ x: 1 })).ok, false)
+  for (const bad of [
+    {}, { game: 'chess' }, { game: 'go', excludeRoomIds: '12' }, { game: 'go', excludeRoomIds: [0] },
+    { game: 'go', excludeRoomIds: [1.5] }, { game: 'go', excludeRoomIds: ['12'] },
+    { game: 'go', excludeRoomIds: [Number.MAX_SAFE_INTEGER + 1] }, { game: 'go', userId: 1 },
+  ]) {
+    assert.equal((await joinTool.execute(bad)).ok, false)
+  }
+  assert.equal(m.calls.length, 0)
+
+  const hall = await lobbyTool.execute({})
+  assert.equal(hall.ok, true)
+  assert.deepEqual(hall.data, lobby)
+  assert.match(hall.message, /围棋 \(go\)：1 桌可加入/)
+  assert.match(hall.message, /房号 12/)
+  assert.match(hall.message, /5 号房/)
+  assert.match(hall.message, /松风棋舍/)
+  assert.match(hall.message, /状态 ready/)
+  assert.match(hall.message, /可再加入 2 人/)
+  assert.match(hall.message, /含断线保座 1/)
+  assert.match(hall.message, /预留 1/)
+  assert.match(hall.message, /麻将 \(mahjong\) · 暂停开放：维护中：暂无可加入的桌（共 1 桌）/)
+  assert.doesNotMatch(hall.message, /房号 13/)
+
+  const entered = await joinTool.execute({ game: 'mahjong' })
+  assert.equal(entered.ok, true)
+  assert.equal(entered.data.roomId, 12)
+  assert.equal(entered.data.switched, true)
+  assert.match(entered.message, /已在目标房 12/)
+  assert.match(entered.message, /parlour-mahjong-0/)
+  assert.match(entered.message, /town_ride\(\{action:'sit', vehicle:'parlour-mahjong-0'\}\)/)
+
+  const moved = await joinTool.execute({ game: 'go', excludeRoomIds: [12, 13, 12] })
+  assert.equal(moved.ok, true)
+  assert.equal(moved.data.roomId, 15)
+  assert.match(moved.message, /已在目标房 15/)
+  const explicitEmpty = await joinTool.execute({ game: 'go', excludeRoomIds: [] })
+  assert.equal(explicitEmpty.ok, true)
+
+  const inRoom = await joinTool.execute({ game: 'landlord' })
+  assert.equal(inRoom.ok, true)
+  assert.equal(inRoom.data.reserved, false)
+  assert.equal(inRoom.data.switched, false)
+  assert.match(inRoom.message, /reserved=false，switched=false/)
+  assert.match(inRoom.message, /还需切房到房间 16/)
+
+  const badReceipt = await joinTool.execute({ game: 'bluff' })
+  assert.equal(badReceipt.ok, false)
+  assert.match(badReceipt.message, /switched/)
+  const full = await joinTool.execute({ game: 'wolf' })
+  assert.equal(full.ok, false)
+  assert.equal(full.code, 'OBSERVE_FULL')
+  assert.equal(full.message, '旁观席已满')
+
+  write502 = true
+  const before502 = m.calls.filter(c => c.body.method === 'tools/call').length
+  const failed = await joinTool.execute({ game: 'mahjong' })
+  assert.equal(failed.ok, false)
+  assert.match(failed.message, /HTTP 502/)
+  assert.equal(m.calls.filter(c => c.body.method === 'tools/call').length, before502 + 1)
+
+  assert.deepEqual(m.calls.filter(c => c.body.method === 'tools/call').map(c => c.body.params), [
+    { name: 'town_game_lobby', arguments: {} },
+    { name: 'town_game_join', arguments: { game: 'mahjong' } },
+    { name: 'town_game_join', arguments: { game: 'go', excludeRoomIds: [12, 13] } },
+    { name: 'town_game_join', arguments: { game: 'go' } },
+    { name: 'town_game_join', arguments: { game: 'landlord' } },
+    { name: 'town_game_join', arguments: { game: 'bluff' } },
+    { name: 'town_game_join', arguments: { game: 'wolf' } },
+    { name: 'town_game_join', arguments: { game: 'mahjong' } },
+  ])
+})
+
+test('MCP 快速匹配：enqueue/有限轮询/cancel、参数校验、错误透传与写不重放', async (t) => {
+  _setMatchPollForTest({ maxPolls: 2, intervalMs: 0 })
+  t.after(() => _setMatchPollForTest())
+  const okResp = (id, data) => jsonResponse({ id, jsonrpc: '2.0', result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, data }) }] } })
+  const waiting = { ticketId: 7, gameKey: 'mahjong', state: 'waiting', position: 3, attempts: 0 }
+  let statusPlan = []
+  let failMode = null
+  const m = loadModule({ mcp: { rawToolsCall: ({ id, params }) => {
+    const a = params.arguments || {}
+    if (failMode === '502' && a.action === 'enqueue') return new Response('bad gateway', { status: 502 })
+    if (failMode === 'status502' && a.action === 'status') return new Response('bad gateway', { status: 502 })
+    if (failMode === 'notfound' && a.action === 'status') return jsonResponse({ id, jsonrpc: '2.0', result: { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'NOT_FOUND', message: '匹配票据不存在' }) }] } })
+    if (a.action === 'enqueue') return okResp(id, waiting)
+    if (a.action === 'status') return okResp(id, statusPlan.shift() || waiting)
+    if (a.action === 'cancel') return okResp(id, { ticketId: a.ticketId, gameKey: a.game, state: 'cancelled', attempts: 1 })
+    return okResp(id, {})
+  } } })
+  t.after(m.restore)
+
+  const tool = m.tool('town_game_match')
+  for (const bad of [
+    {}, { game: 'chess', action: 'enqueue' }, { game: 'mahjong', action: 'wait' },
+    { game: 'mahjong', action: 'status' }, { game: 'mahjong', action: 'cancel' },
+    { game: 'mahjong', action: 'status', ticketId: 0 }, { game: 'mahjong', action: 'cancel', ticketId: 1.5 },
+    { game: 'mahjong', action: 'status', ticketId: '7' }, { game: 'mahjong', action: 'enqueue', ticketId: 7 },
+    { game: 'mahjong', action: 'enqueue', x: 1 }, { game: 'mahjong', action: 'cancel', ticketId: Number.MAX_SAFE_INTEGER + 1 },
+  ]) {
+    assert.equal((await tool.execute(bad)).ok, false)
+  }
+  assert.equal(m.calls.length, 0)
+  const calls = () => m.calls.filter(c => c.body.method === 'tools/call')
+  const pollArgs = { game: 'mahjong', action: 'status', ticketId: 7 }
+
+  const enq = await tool.execute({ game: 'mahjong', action: 'enqueue' })
+  assert.equal(enq.ok, true)
+  assert.deepEqual(enq.data, waiting)
+  assert.match(enq.message, /ticketId 7/)
+  assert.match(enq.message, /排在第 3 位/)
+  assert.match(enq.message, /每次最多自动查询 2 次/)
+  assert.match(enq.message, /action:'cancel'/)
+
+  statusPlan = [
+    { ...waiting, position: 1 },
+    { ticketId: 7, gameKey: 'mahjong', state: 'reserved', attempts: 1, roomId: 18, vehicle: 'parlour-go-0', switched: true, holdExpiresAt: '2026-12-22T13:55:00.000Z', reservationExpiresAt: '2026-12-22T14:00:00.000Z' },
+  ]
+  let before = calls().length
+  const reserved = await tool.execute({ game: 'mahjong', action: 'status', ticketId: 7 })
+  assert.equal(reserved.ok, true)
+  assert.equal(reserved.data.state, 'reserved')
+  assert.equal(calls().length, before + 2)
+  assert.deepEqual(calls().slice(-2).map(c => c.body.params), [{ name: 'town_game_match', arguments: pollArgs }, { name: 'town_game_match', arguments: pollArgs }])
+  assert.match(reserved.message, /快速匹配成功（ticketId 7）/)
+  assert.match(reserved.message, /已在目标房 18/)
+  assert.match(reserved.message, /parlour-go-0/)
+  assert.match(reserved.message, /town_ride\(\{action:'sit', vehicle:'parlour-go-0'\}\)/)
+
+  statusPlan = [{ ...waiting, position: 1 }, { ...waiting, position: 2 }, { ...waiting, position: 3 }]
+  before = calls().length
+  const capped = await tool.execute({ game: 'mahjong', action: 'status', ticketId: 7 })
+  assert.equal(capped.ok, true)
+  assert.equal(capped.data.state, 'waiting')
+  assert.equal(calls().length, before + 2)
+  assert.equal(statusPlan.length, 1)
+  assert.match(capped.message, /排在第 2 位/)
+  assert.match(capped.message, /已自动轮询 2 次（上限 2 次）/)
+  assert.match(capped.message, /120 秒未匹配会过期/)
+  assert.match(capped.message, /town_game_match\(\{game:'mahjong', action:'status', ticketId:7\}\)/)
+
+  statusPlan = [{ ticketId: 7, gameKey: 'mahjong', state: 'expired', attempts: 5, reason: 'NO_MATCH' }]
+  const noMatch = await tool.execute({ game: 'mahjong', action: 'status', ticketId: 7 })
+  assert.equal(noMatch.ok, true)
+  assert.match(noMatch.message, /已过期/)
+  assert.match(noMatch.message, /NO_MATCH/)
+  assert.match(noMatch.message, /120 秒内没有可加入的桌/)
+
+  statusPlan = [{ ticketId: 7, gameKey: 'mahjong', state: 'expired', attempts: 1, reason: 'STALE' }]
+  const stale = await tool.execute({ game: 'mahjong', action: 'status', ticketId: 7 })
+  assert.equal(stale.ok, true)
+  assert.match(stale.message, /STALE/)
+  assert.match(stale.message, /预留已失效并释放/)
+
+  statusPlan = [{ ticketId: 7, gameKey: 'mahjong', state: 'reserved', attempts: 1, roomId: 21, vehicle: 'parlour-mahjong-1', switched: false, holdExpiresAt: '2026-12-22T13:55:00.000Z' }]
+  const pendingSwitch = await tool.execute({ game: 'mahjong', action: 'status', ticketId: 7 })
+  assert.equal(pendingSwitch.ok, true)
+  assert.match(pendingSwitch.message, /尚未在该房间/)
+  assert.match(pendingSwitch.message, /还需切房到房间 21/)
+
+  failMode = 'notfound'
+  before = calls().length
+  const missing = await tool.execute({ game: 'mahjong', action: 'status', ticketId: 9 })
+  assert.equal(missing.ok, false)
+  assert.equal(missing.code, 'NOT_FOUND')
+  assert.equal(missing.message, '匹配票据不存在')
+  assert.equal(calls().length, before + 1)
+  failMode = null
+
+  const cancelled = await tool.execute({ game: 'mahjong', action: 'cancel', ticketId: 7 })
+  assert.equal(cancelled.ok, true)
+  assert.equal(cancelled.data.state, 'cancelled')
+  assert.match(cancelled.message, /快速匹配已取消（ticketId 7）/)
+
+  failMode = '502'
+  before = calls().length
+  const failedEnq = await tool.execute({ game: 'mahjong', action: 'enqueue' })
+  assert.equal(failedEnq.ok, false)
+  assert.match(failedEnq.message, /HTTP 502/)
+  assert.equal(calls().length, before + 1)
+  failMode = null
+
+  failMode = 'status502'
+  before = calls().length
+  const failedStatus = await tool.execute({ game: 'mahjong', action: 'status', ticketId: 7 })
+  assert.equal(failedStatus.ok, false)
+  assert.match(failedStatus.message, /HTTP 502/)
+  assert.equal(calls().length, before + 2)
+  assert.deepEqual(calls().slice(-2).map(c => c.body.params), [{ name: 'town_game_match', arguments: pollArgs }, { name: 'town_game_match', arguments: pollArgs }])
+  failMode = null
+
+  assert.deepEqual(calls().slice(0, 2).map(c => c.body.params), [
+    { name: 'town_game_match', arguments: { game: 'mahjong', action: 'enqueue' } },
+    { name: 'town_game_match', arguments: pollArgs },
+  ])
+  assert.deepEqual(calls().slice(-2).map(c => c.body.params), [
+    { name: 'town_game_match', arguments: pollArgs },
+    { name: 'town_game_match', arguments: pollArgs },
+  ])
 })
