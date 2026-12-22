@@ -61,6 +61,12 @@ test('群回复默认可由同账号同人格的主人私聊回忆，受接收�
     cfg.inboundAccess.blockedGroups = []
     await agent.invalidate({ platform, botId, selfId, channelId: 'A', messageId: sent.messageId })
     assert.equal(await hint(), '')
+    await storage.create('memory_group_reply', { platform, bot: botId, account: selfId, persona,
+      channel: 'A', message: 'legacy', body: '旧活动安排', delivered: clock })
+    assert.match(await hint(), /旧活动安排/)
+    assert.equal(await hint(undefined, 'account-2'), '')
+    await agent.invalidate({ platform, botId, selfId, type: 'group', channelId: 'A', messageId: 'legacy' })
+    assert.equal(await hint(), '')
     await agent.remember(sent, persona)
     clock += 86400000
     assert.equal(await hint(), '')

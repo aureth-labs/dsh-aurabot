@@ -355,8 +355,10 @@ export function createPanelViews(deps: PanelViewDeps) {
     const want = String(who || '').trim()
     if (!want) return { ok: false, message: '要说查谁' }
     if (isSharedRoom(chat.chatId)) {
+      const state = load()
+      const aliases = personNames(want, state)
       const relations = speakers.map(String).includes(want)
-        ? visibleRelations(chat).filter(r => relationHas(r, want, [])).slice(-6)
+        ? visibleRelations(chat, state).filter(r => relationHas(r, want, aliases)).slice(-6)
         : []
       return { ok: true, message: relations.map(relationText).join('；') || '没什么印象' }
     }

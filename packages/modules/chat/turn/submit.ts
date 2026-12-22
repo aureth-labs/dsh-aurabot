@@ -140,7 +140,8 @@ export function createTurnSubmission({
     )
     sources.userText += '\n' + userText
 
-    const archiveNamespace = store.archiveNamespace?.(botOf?.()?.selfId) || 'account:' + (botOf?.()?.selfId || '')
+    const archiveSelf = botOf?.()?.selfId
+    const archiveNamespace = store.archiveNamespace?.(archiveSelf) || 'account:' + (archiveSelf || '')
     if (switched) historySeeded.add(key)
     const isolated = switched || store.rejection?.(chat.chatId)?.failures >= 3
     const archivePersona = persona || { id: store.pnow?.() || getConfig().persona?.current || '' }
@@ -213,11 +214,7 @@ export function createTurnSubmission({
         ...content,
       ]
     }
-    if (switched) {
-      noticesFor.delete(chat.chatId)
-      saidElsewhere.delete(chat.chatId)
-      proactiveLogAt.set(chat.chatId, Date.now())
-    }
+    if (switched) noticesFor.delete(chat.chatId)
     const happened = noticesFor.get(chat.chatId)
     if (happened?.length) {
       content = [
@@ -236,13 +233,14 @@ export function createTurnSubmission({
         ...content,
       ]
     }
-    const earlier = !isolated && (saidElsewhere.get(chat.chatId) || (await proactiveFromChatLog(chat.chatId)))
+    const deliveryKey = memory.deliveryKey(chat.chatId, { selfId: archiveSelf, personaId: archivePersona.id })
+    const earlier = !isolated && (saidElsewhere.get(deliveryKey) || (await proactiveFromChatLog(chat.chatId)))
     if (earlier?.length) {
-      saidElsewhere.delete(chat.chatId)
+      saidElsewhere.delete(deliveryKey)
 
       proactiveLogAt.set(
-        chat.chatId,
-        Math.max(proactiveLogAt.get(chat.chatId) || 0, ...earlier.map((x) => Number(x.at) || 0)),
+        deliveryKey,
+        Math.max(proactiveLogAt.get(deliveryKey) || 0, ...earlier.map((x) => Number(x.at) || 0)),
       )
       const lines = earlier.map((x) => `${clockLabel(x.at)} 你：${x.text}`)
       content = [
@@ -363,10 +361,12 @@ export function createTurnSubmission({
     const batchKey = queuedNextTurn ? 'pendingInputBatch' : 'inputBatch'
     st[batchKey] = combineBatch(steer || queuedNextTurn ? st[batchKey] : undefined, inputBatch)
     if (queuedNextTurn) {
+      st.pendingArchiveSelf = archiveSelf
       st.pendingArchiveNamespace = archiveNamespace
       st.pendingArchivePersona = archivePersona
       st.pendingArchiveContextAt = archiveContextAt
     } else if (!steer || !st.archiveNamespace) {
+      st.archiveSelf = archiveSelf
       st.archiveNamespace = archiveNamespace
       st.archivePersona = archivePersona
       st.archiveContextAt = archiveContextAt

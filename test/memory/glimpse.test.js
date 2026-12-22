@@ -43,3 +43,24 @@ test('停记后清理本人参与的短期见闻，阻止继续写入', async t 
   assert.deepEqual(mem.chats().find(c => c.chatId === GID).glimpses, [])
   assert.equal(mem.recordGlimpse(GID, answer + tag, [uid]), false)
 })
+
+test('代码块保留见闻标签，未结束的示例不落库', () => {
+  const sample = '~~~xml\n' + answer + tag
+  assert.equal(parseGlimpse(sample), undefined)
+  const code = sample + '\n~~~\n'
+  assert.equal(stripGlimpses(code + answer + tag), code + answer)
+})
+
+test('普通遗忘清理相关群见闻，拦截在途写回，不阻塞其他人', async t => {
+  const mem = setup(t).make()
+  const chat = { kind: 'private', userId: uid, chatId: 'private:' + uid + '#qq/adapter-onebot' }
+  const before = Date.now() - 1
+  assert.equal(mem.recordGlimpse(GID, answer + tag, [uid]), true)
+  const topic = '<glimpse kind="topic" text="发布计划推迟"/>'
+  assert.equal(mem.recordGlimpse(GID, answer + topic, [uid]), true)
+  const result = await mem.handleCommand(chat, '忘掉解开了灯谜')
+  assert.equal(result.forgotten, 1)
+  assert.deepEqual(mem.chats().find(c => c.chatId === GID).glimpses.map(g => g.kind), ['topic'])
+  assert.equal(mem.recordGlimpse(GID, answer + tag, [uid], before), false)
+  assert.equal(mem.recordGlimpse(GID, answer + tag, ['30000002'], before), true)
+})

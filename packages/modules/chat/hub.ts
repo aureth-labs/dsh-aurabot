@@ -592,6 +592,7 @@ export function createHub({
     groupSaid,
     scenes,
     saidElsewhere,
+    deliveryKey: chatLog.deliveryKey,
     askModel,
     outputScope,
     outputSources,
@@ -837,6 +838,7 @@ export function createHub({
       noticesFor,
       saidElsewhere,
       proactiveFromChatLog,
+      deliveryKey: chatLog.deliveryKey,
       deliveryCorrection: chatLog.deliveryCorrection,
       proactiveLogAt,
       outputSources,
@@ -893,7 +895,6 @@ export function createHub({
     sendChain,
     isCreating,
     noticesFor,
-    saidElsewhere,
     currentMedia,
     scenes,
     groupBuf,
@@ -979,7 +980,6 @@ export function createHub({
     refreshQueuedTools: refreshChatTools,
     closeGroupGate: (key) => applyGroupGate(key, false),
     isDisposed,
-    selfId: () => activity.selfId,
     sessionToChat,
     store,
     findSession,
@@ -1243,7 +1243,7 @@ export function createHub({
     },
     lastPrivateAt: (qq) => activity.lastPrivateAt.get(String(qq)) || 0,
 
-    saidElsewhereOf: (chatId) => (saidElsewhere.get(String(chatId)) || []).map((x) => x.text),
+    saidElsewhereOf: (chatId) => (saidElsewhere.get(chatLog.deliveryKey(String(chatId))) || []).map((x) => x.text),
 
     proactiveHistoryOf: (chatId) => proactiveFromChatLog(String(chatId)).map((x) => x.text),
     get lastBotToOwner() {

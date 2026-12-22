@@ -178,6 +178,7 @@ export function createDeliver(deps: DeliverDeps) {
   }
 
   async function deliverTurn(chatId, text, opts: DeliverTurnOptions = {}) {
+    const deliveryKey = deps.deliveryKey?.(chatId) ?? chatId
     if (isDisposed()) return
     const cfg = getConfig()
     const rawReply = String(opts.rawReply ?? text ?? '')
@@ -594,9 +595,9 @@ export function createDeliver(deps: DeliverDeps) {
 
     if (!opts.own && sentTexts.length)
       saidElsewhere.set(
-        chatId,
+        deliveryKey,
         [
-          ...(saidElsewhere.get(chatId) || []),
+          ...(saidElsewhere.get(deliveryKey) || []),
           { at: Date.now(), text: sentTexts.join(' ').slice(0, 300) },
         ].slice(-5),
       )

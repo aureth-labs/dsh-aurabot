@@ -908,3 +908,19 @@ test('清理前的流水不占提炼预算，当天仍可从新私聊生成事�
   assert.equal(mem.list('').find((item) => item.about === A)?.text, '小明最近在学习水彩')
   assert.equal(reflectCalls(s).length, 1, '清理前当天整理过也可以重新写经验')
 })
+
+test('群内仅按在场发言人查找名称关系，不覆盖已有账号或其他群的关系', t => {
+  const s = setup(t)
+  const room = groupChat('777')
+  s.putState({
+    items: [], profiles: { [A]: { name: '小明', alias: '明明' } },
+    relations: [
+      { chatId: room.chatId, subj: '明明', pred: '认识', obj: '小河' },
+      { chatId: room.chatId, subj: '小明', subjQq: B, pred: '认识', obj: '小鱼' },
+      { chatId: groupChat('778').chatId, subj: '小明', pred: '认识', obj: '小叶' },
+    ],
+  })
+  const mem = s.make()
+  assert.equal(mem.lookupPerson(room, A, [A]).message, '明明 认识 小河')
+  assert.equal(mem.lookupPerson(room, A, [B]).message, '没什么印象')
+})

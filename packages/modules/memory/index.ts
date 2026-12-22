@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { botDataSegments } from '../../../src/core/module/context/bot-scope.ts'
 import { boundPersona } from '../../../src/persona/bindings.ts'
 import { targetOfRoom } from '../../../src/core/bot/room.ts'
 import { groupActivity } from './activity.ts'
@@ -143,8 +144,8 @@ export async function apply(ctx, config) {
   // never let a later login inherit it by reusing the adapter instance.
   const claimsFile = dataDir('memory-logins.json')
   const claims: Record<string, string> = readJson(claimsFile, {})
-  const activeStores = new Map<string, { store: MemoryStore; dir: string; botKey: string; self: string }>()
-  const fallbackStores = new Map<string, { store: MemoryStore; dir: string }>()
+  const activeStores = new Map<string, ReturnType<typeof buildStoreEntry>>()
+  const fallbackStores = new Map<string, ReturnType<typeof buildStoreEntry>>()
   ctx.on('dispose', () => {
     for (const entry of fallbackStores.values()) entry.store.close()
     fallbackStores.clear()
@@ -163,7 +164,7 @@ export async function apply(ctx, config) {
   const blockedFile = dataDir('memory-opt-outs.json')
   const optOuts: Record<string, string[]> = readJson(blockedFile, {})
   function partition(target: ReturnType<typeof resolveBotRef>, input: any, override?: string) {
-    if (!target) return { key: '', persona: '', self: '', suffix: '' }
+    if (!target) return { botKey: '', persona: '', self: '', suffix: '' }
     const self = ctx.bots?.get?.(target.botId, target.platform)?.selfId || ''
     const room = targetOfRoom(typeof input === 'string' ? input : input?.chatId || input?.chat?.chatId)
     const cfg = ctx.root.config
@@ -177,7 +178,22 @@ export async function apply(ctx, config) {
     }
     const original = !claims[target.key] || claims[target.key] === JSON.stringify([self, persona])
     const suffix = original ? '' : createHash('sha256').update(JSON.stringify([self, persona])).digest('hex')
-    return { key: suffix ? target.key + ':' + JSON.stringify([self, persona]) : target.key, self, persona, suffix }
+    return { botKey: target.key, self, persona, suffix }
+  }
+
+  function storageKey(scope: string, part: ReturnType<typeof partition>) {
+    return part.suffix ? scope + ':' + JSON.stringify([part.self, part.persona]) : scope
+  }
+
+  // The scope is [platform, botId, optionalProfile], followed by an optional login/persona tuple.
+  function storedScope(key: string, botKey: string) {
+    const prefix = botKey.slice(0, -1)
+    if (!key.startsWith(prefix)) return
+    const rest = key.slice(prefix.length)
+    const match = /^(?:,"([a-zA-Z0-9_-]{1,64})")?\](?::(.+))?$/.exec(rest)
+    if (!match) return
+    const scope = key.slice(0, key.length - (match[2] ? match[2].length + 1 : 0))
+    return { scope, profile: match[1], identity: match[2] || claims[botKey] }
   }
 
   function buildStoreEntry(
@@ -186,11 +202,12 @@ export async function apply(ctx, config) {
     readMemConfig: () => Record<string, any>,
     part: ReturnType<typeof partition>,
   ) {
-    const storage = repository.open(part.key)
+    const key = storageKey(scopeKey, part)
+    const storage = repository.open(key)
     if (part.suffix) directory = join(directory, part.suffix)
-    const scopedBot = parseBotOverrideKey(scopeKey)
+    const scopedBot = parseBotOverrideKey(part.botKey)
     const baseRoot = typeof ctx.baseDir === 'string' && ctx.baseDir.trim() ? ctx.baseDir : directory
-    const cardsDir = scopeKey && !scopedBot ? join(directory, 'person-cards') : scopedBot
+    const cardsDir = scopeKey !== part.botKey ? join(directory, 'person-cards') : scopedBot
       ? join(
           baseRoot,
           'person-cards',
@@ -221,7 +238,7 @@ export async function apply(ctx, config) {
         : hub
     const engine = createMemoryStore({
       storage,
-      blocked: id => optOuts[JSON.stringify([scopeKey, part.self])]?.includes(id) || false,
+      blocked: id => optOuts[JSON.stringify([part.botKey, part.self])]?.includes(id) || false,
       dsh: ctx.harness,
       generate: ctx.ask,
       getConfig: () => ({
@@ -269,8 +286,8 @@ export async function apply(ctx, config) {
         }
       },
     }) as MemoryStore
-    const entry = { store, dir: directory, scopeKey: part.key, botKey: scopeKey, self: part.self }
-    activeStores.set(part.key, entry)
+    const entry = { store, dir: directory, scopeKey: key, botKey: part.botKey, self: part.self }
+    activeStores.set(key, entry)
     return entry
   }
 
@@ -281,7 +298,15 @@ export async function apply(ctx, config) {
     if (target && typeof ctx.forBot === 'function') {
       return ctx.forBot(
         target,
-        (scope) => buildStoreEntry(scope.key, scope.dataDir(), () => scope.config, part),
+        (scope) => {
+          const key = storageKey(scope.key, part)
+          const cached = fallbackStores.get(key)
+          if (cached) {
+            fallbackStores.delete(key)
+            return cached
+          }
+          return buildStoreEntry(scope.key, scope.dataDir(), () => scope.config, part)
+        },
         {
           key: 'memory-store:' + JSON.stringify([part.self, part.persona]),
           dispose: (entry) => {
@@ -291,7 +316,7 @@ export async function apply(ctx, config) {
         },
       )
     }
-    const scopeKey = part.key
+    const scopeKey = storageKey(part.botKey, part)
     let entry = fallbackStores.get(scopeKey)
     if (!entry) {
       const dir = target
@@ -313,7 +338,7 @@ export async function apply(ctx, config) {
     return storeFor(room).groupNews(room, self, persona)
   }
   ctx.provide('group-activity', {
-    brief: (room, self, persona) => [news(room, self, persona), activity.brief(room, self, persona)]
+    brief: (room, self, persona) => !memoryConfigFor(room).enabled ? '' : [news(room, self, persona), activity.brief(room, self, persona)]
       .filter(Boolean).join('\n'),
   })
   ctx.provide('group-interests', {
@@ -377,8 +402,8 @@ export async function apply(ctx, config) {
     }
     if (typeof ctx.botScopes === 'function') {
       for (const scope of ctx.botScopes()) {
-        if (scope.platform !== '_default')
-          seen.set(scope.key, { platform: scope.platform, botId: scope.botId })
+        const ref = resolveBotRef(scope)
+        if (ref && ref.platform !== '_default') seen.set(ref.key, ref)
       }
     }
     for (const key of repository.scopes()) {
@@ -402,12 +427,23 @@ export async function apply(ctx, config) {
     if (!ref) return [primary]
     const { self } = partition(ref, bot)
     const stores = new Set([primary])
-    for (const key of repository.scopes()) {
-      if (key !== ref.key && !key.startsWith(ref.key + ':')) continue
-      const identity = key === ref.key ? claims[ref.key] : key.slice(ref.key.length + 1)
-      if (!identity) continue
-      const [login, persona] = JSON.parse(identity)
-      if (login === self) stores.add(storeEntryFor(ref, persona).store)
+    for (const key of new Set([...repository.scopes(), ...activeStores.keys()])) {
+      const saved = storedScope(key, ref.key)
+      if (!saved?.identity) continue
+      let pair: unknown
+      try { pair = JSON.parse(saved.identity) } catch { continue }
+      if (!Array.isArray(pair) || pair.length !== 2 || pair[0] !== self || typeof pair[1] !== 'string') continue
+      const part = partition(ref, bot, pair[1])
+      if (storageKey(saved.scope, part) !== key) continue
+      let entry = activeStores.get(key)
+      if (!entry) {
+        // A privacy request can arrive after restart, before the isolated profile has run.
+        const extra = saved.profile ? ['profiles', saved.profile] : []
+        const dir = ctx.dataDir(...botDataSegments(ref.platform, ref.botId), ...extra)
+        entry = buildStoreEntry(saved.scope, dir, () => memoryConfigFor(ref), part)
+        fallbackStores.set(key, entry)
+      }
+      stores.add(entry.store)
     }
     return [...stores]
   }
@@ -436,7 +472,7 @@ export async function apply(ctx, config) {
     const ref = resolveBotRef(bot)
     if (!ref) return
     ctx.disposeBotScope?.(ref)
-    const matches = (key: string) => key === ref.key || key.startsWith(ref.key + ':')
+    const matches = (key: string) => !!storedScope(key, ref.key)
     for (const [key, fb] of fallbackStores) {
       if (!matches(key)) continue
       fb.store.close()
@@ -585,7 +621,7 @@ export async function apply(ctx, config) {
     if (!room || room.kind === 'private' || !source.selfId ||
         ctx.bots?.get(room.botId, room.platform)?.selfId !== source.selfId ||
         partition(resolveBotRef(a.chatId), a.chatId).persona !== source.persona) return
-    await storeFor(a.chatId).recordGlimpse(a.chatId, a.rawReply, source.speakers)
+    await storeFor(a.chatId).recordGlimpse(a.chatId, a.rawReply, source.speakers, source.contextAt)
   })
   ctx.prompt.section('affinity', ({ chat }) => {
     if (!chat || chat.kind === 'system' || !memoryConfigFor(chat).enabled) return ''

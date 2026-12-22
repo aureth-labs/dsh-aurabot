@@ -5,6 +5,8 @@ import { formatLocalDateTime } from '../../../src/core/support/time/local-clock.
 import type { Target } from '../../../src/types/core/target.ts'
 
 const hour = 3600_000
+// A local day can be longer than 24 hours on a DST transition.
+const activityStart = (at: number) => Math.min(at - 24 * hour, new Date(at).setHours(0, 0, 0, 0))
 type Sample = { at: number; uid: string; mention: boolean }
 type Bucket = { room: string; self: string; persona: string; name: string; events: Map<string, Sample>; truncated: boolean }
 type Account = { selfId: string; status: string }
@@ -50,11 +52,11 @@ export function groupActivity(config: () => SharingPolicy, account: (id: string,
     for (const bucket of buckets.values()) {
       const source = roomOf(bucket.room)!
       if (bucket.self === event.selfId && source.platform === event.platform && source.botId === event.botId &&
-        source.id === event.channelId) bucket.events.delete(event.messageId)
+        source.id === event.channelId && (!event.type || event.type === source.kind)) bucket.events.delete(event.messageId)
     }
   }
   function sweep() {
-    const cutoff = now() - 24 * hour
+    const cutoff = activityStart(now())
     for (const bucket of buckets.values()) {
       for (const [id, sample] of bucket.events) {
         if (sample.at >= cutoff) break
@@ -69,6 +71,7 @@ export function groupActivity(config: () => SharingPolicy, account: (id: string,
     const bot = account(dest.botId, dest.platform)
     if (!bot || !self || bot.selfId !== self) return ''
     const time = now()
+    const cutoff = activityStart(time)
     const today = new Date(time).setHours(0, 0, 0, 0)
     const rows = []
     const candidates = new Map<string, Bucket>()
@@ -92,7 +95,7 @@ export function groupActivity(config: () => SharingPolicy, account: (id: string,
       if (!canReadGroup(cfg, chat, b.room, self, persona)) continue
       const id = roomOf(b.room)!.id
       if (group && group !== id && group !== b.name) continue
-      const events = [...b.events.values()].filter(e => e.at >= time - 24 * hour)
+      const events = [...b.events.values()].filter(e => e.at >= cutoff)
       const incoming = events.filter(e => e.uid)
       const recent = incoming.filter(e => e.at >= time - hour)
       const daily = incoming.filter(e => e.at >= today)

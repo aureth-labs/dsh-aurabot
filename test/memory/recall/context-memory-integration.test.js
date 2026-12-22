@@ -406,3 +406,18 @@ test('忘记请求发生在模型生成中，迟到回复也不能重新带回�
   await pending
   assert.ok(!(await s.hub.recentMessagesOf(ownerChat.chatId)).some((m) => /Coffee/.test(m.text)))
 })
+
+test('切换人格时保留新人格已经送达的主动消息，不带入原人格内容', async t => {
+  const s = await setup(t)
+  await s.send('开始对话')
+  const proactive = text => s.hub.sendText(ownerChat.chatId, text, undefined, undefined, undefined,
+    { proactive: true, proactiveCause: 'test' })
+  await proactive('旧人格私有提醒')
+  s.cfg.persona.current = 'other'
+  await proactive('新人格已发提醒')
+  await s.send('切换后第一轮')
+  await s.send('切换后第二轮')
+  const turns = s.fake.turns.slice(-2).map(turn => turn.userText).join('\n')
+  assert.doesNotMatch(turns, /旧人格私有提醒/)
+  assert.equal(turns.match(/新人格已发提醒/g)?.length, 1)
+})

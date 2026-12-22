@@ -69,3 +69,26 @@ test('策略在读取时核对来源、目标、账号和分群人格，不向�
   cfg.memory.sharing = 'off'
   assert.equal(brief(), '')
 })
+
+test('同号频道的撤回不能抹去群消息', () => {
+  const { service, brief } = setup()
+  service.record(A, 'one', '1', 'u')
+  const event = { ...bot, selfId: 'one', channelId: 'A', messageId: '1' }
+  service.invalidate({ ...event, type: 'channel' })
+  assert.match(brief('A'), /1条\/1人/)
+  service.invalidate({ ...event, type: 'group' })
+  assert.doesNotMatch(brief('A'), /1条\/1人/)
+})
+
+test('回拨日定时清理后仍保留本地今天凌晨的发言', t => {
+  const previous = process.env.TZ
+  t.after(() => { if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous })
+  process.env.TZ = 'America/New_York'
+  const { cfg, account } = setup()
+  let time = new Date(2026, 10, 1, 0, 5).getTime()
+  const service = groupActivity(() => cfg, () => account, () => time)
+  service.record(A, 'one', '1', 'u')
+  time += 24.5 * 3600000
+  service.sweep()
+  assert.match(service.brief(owner, 'one', 'fish', 'A'), /今日":"1条\/1人/)
+})

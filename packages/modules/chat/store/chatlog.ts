@@ -168,11 +168,12 @@ export function createChatLog(deps: ChatLogDeps) {
   }
 
   async function noteSaid(chatId: string, text: string) {
+    const key = deliveryKey(chatId)
     await logChat(chatId, 'bot', text)
     saidElsewhere.set(
-      chatId,
+      key,
       [
-        ...(saidElsewhere.get(chatId) || []),
+        ...(saidElsewhere.get(key) || []),
         { at: Date.now(), text: String(text).slice(0, 300) },
       ].slice(-5),
     )
@@ -193,12 +194,13 @@ export function createChatLog(deps: ChatLogDeps) {
       .trim()
     if (!said) return
 
+    const key = deliveryKey(chatId)
     await logChat(chatId, 'bot', said, '', {
       proactive: String(opts.proactiveCause || 'proactive'),
     })
     saidElsewhere.set(
-      chatId,
-      [...(saidElsewhere.get(chatId) || []), { at: Date.now(), text: said.slice(0, 300) }].slice(
+      key,
+      [...(saidElsewhere.get(key) || []), { at: Date.now(), text: said.slice(0, 300) }].slice(
         -5,
       ),
     )
@@ -256,7 +258,7 @@ export function createChatLog(deps: ChatLogDeps) {
     const key = deliveryKey(chatId, identity)
     if (proactiveQueried.has(key)) return []
     proactiveQueried.add(key)
-    const since = Math.max(Date.now() - 24 * 3600_000, proactiveLogAt.get(chatId) || 0)
+    const since = Math.max(Date.now() - 24 * 3600_000, proactiveLogAt.get(key) || 0)
     const days = [0, 1].map((n) => {
       const d = new Date(Date.now() - n * 86400_000)
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -276,13 +278,19 @@ export function createChatLog(deps: ChatLogDeps) {
       .sort((a, b) => Number(a.t) - Number(b.t))
       .slice(-5)
     if (!rows.length) return []
-    proactiveLogAt.set(chatId, Number(rows[rows.length - 1].t))
+    proactiveLogAt.set(key, Number(rows[rows.length - 1].t))
     return rows.map((r) => ({ at: Number(r.t), text: String(r.text || '') }))
   }
 
   return {
     logChat,
     deliveryCorrection,
+    deliveryKey,
+    clearProactive(room: string) {
+      for (const key of saidElsewhere.keys()) {
+        if (JSON.parse(key)[0] === room) saidElsewhere.delete(key)
+      }
+    },
     readChatLog,
     ensureChatLog,
     noteSaid,

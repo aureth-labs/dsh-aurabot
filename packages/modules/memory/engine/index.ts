@@ -133,6 +133,11 @@ export function createMemoryStore({
   }
   let closed = false
   let forgetVersion = 0
+  const forgottenAt = new Map<string, number>()
+  function bumpForgetVersion(user: string) {
+    forgetVersion++
+    forgottenAt.set(String(user), Date.now())
+  }
   const currentForgetVersion = () => forgetVersion
   const { shortTermFresh, shortTermOf } = createShortTerm({ getConfig, load, remembers })
 
@@ -298,7 +303,9 @@ export function createMemoryStore({
   const rememberedRelation = (r, state = load()) =>
     relationPeople(r, state).every((qq) => remembers(qq, state))
 
-  function recordGlimpse(chatId: string, raw: string, speakers: string[]) {
+  function recordGlimpse(chatId: string, raw: string, speakers: string[], contextAt?: number) {
+    if (closed || getConfig().memory?.enabled === false) return false
+    if (contextAt != null && speakers?.some(id => (forgottenAt.get(id) ?? -1) >= contextAt)) return false
     const item = parseGlimpse(raw)
     if (!item || !speakers?.length) return false
     const state = load()
@@ -328,7 +335,7 @@ export function createMemoryStore({
     id,
     { keepNoMemory = false, reset = false }: ClearPersonMemoryOptions = {},
   ) {
-    forgetVersion++
+    bumpForgetVersion(id)
     const s = load()
     const names = [s.profiles?.[id]?.name, s.profiles?.[id]?.alias].filter(Boolean)
     const noMemory = keepNoMemory && !remembers(id, s)
@@ -421,7 +428,7 @@ export function createMemoryStore({
     if (!isChatId(id) || typeof enabled !== 'boolean')
       return { ok: false, message: '用户 ID 或开关不对' }
     if (isOwner(id)) return { ok: false, message: '不能对主人设置不再记住' }
-    forgetVersion++
+    bumpForgetVersion(id)
     const s = load()
     s.profiles ||= {}
     s.profiles[id] = { ...(s.profiles[id] || {}), noMemory: enabled }
@@ -526,6 +533,7 @@ export function createMemoryStore({
     guard = null,
     acquaintedOnly = false,
   }: MemoryInput) {
+    if (getConfig().memory?.enabled === false) return { ok: false, message: '当前机器人的记忆已关闭' }
     if (getConfig().debug) {
       log.info(`[调试] 不写记忆：${String(text || '').slice(0, 120)}`)
       return { ok: true, debug: true, message: '调试模式：不写记忆' }
@@ -1134,9 +1142,7 @@ export function createMemoryStore({
     hintCache,
     load,
     save,
-    bumpForgetVersion: () => {
-      forgetVersion++
-    },
+    bumpForgetVersion,
     currentForgetVersion,
     profileKey,
     add,

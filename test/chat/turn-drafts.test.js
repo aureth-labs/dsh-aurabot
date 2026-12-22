@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createTurnEvents } from '../../packages/modules/chat/turn/events.ts'
 
-function setup(chat = {}) {
+function setup(chat = {}, overrides = {}) {
   const sent = [],
     rewrites = []
   const noop = () => {}
@@ -25,6 +25,7 @@ function setup(chat = {}) {
       sent.push(text)
       return { sent: text }
     },
+    ...overrides,
     mounted: new Map([['sample', { agent: { followup: async (msg) => rewrites.push(msg) } }]]),
   })
   return {
@@ -94,4 +95,29 @@ test('同一轮只去掉相邻的重复文本，保留不同数值、引用和�
   s.step(2, [text(one + one)])
   s.end(2)
   assert.deepEqual(s.sent, [one + two + quote + quote, one])
+})
+
+test('无令牌的延迟结束回执使用原会话键和旧轮身份，不借用排队轮次的时间', async () => {
+  const releases = []
+  let source
+  const room = 'private:1#qq/adapter-onebot'
+  const sendChain = new Map([[room, Promise.resolve()]])
+  const state = {
+    lastTurn: -1, text: '', senders: new Set(['u']), archiveSelf: 'one',
+    archivePersona: { id: 'fish' }, archiveContextAt: 15,
+    pendingArchiveNamespace: 'other', pendingArchiveSelf: 'two',
+    pendingArchivePersona: { id: 'bird' }, pendingArchiveContextAt: 88,
+  }
+  const s = setup({}, {
+    turnState: new Map([['sample', state]]),
+    release: (...args) => releases.push(args),
+    sendChain,
+    deliver: async (_, text, opts) => { source = opts.impressionSource; return { sent: text } },
+  })
+  s.step(1, [text('<message>第一轮</message>')])
+  s.end(1)
+  assert.equal(state.archiveContextAt, 88)
+  await sendChain.get(room)
+  assert.deepEqual(source, { selfId: 'one', persona: 'fish', speakers: ['u'], contextAt: 15 })
+  assert.deepEqual(releases, [['private:1#qq/adapter-onebot', 'sample']])
 })
