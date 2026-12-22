@@ -298,7 +298,18 @@ export function createPluginContext(
     host.dynamicSchemas.forPlugin(ctx, (cleanup) => api.onDispose(cleanup)),
   )
   getter('permissions', () => native.permissions)
-  value('component', (name, component, options) => native.component(name, component))
+  value('component', (name, component) => {
+    const dispose = native.component(name, component)
+    const entries = extras.components
+    if (!entries) return dispose
+    const token = Symbol()
+    entries.set(token, name)
+    const remove = native.collect('catalog ' + name, () => entries.delete(token))
+    return () => {
+      dispose()
+      remove()
+    }
+  })
   for (const key of ['sleep', 'throttle'] as const) value(key, native[key].bind(native))
   value('harness', api.dsh)
 

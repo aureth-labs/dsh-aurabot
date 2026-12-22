@@ -178,14 +178,14 @@ test('usePanelSubview：子视图持久化与回退行为正常', () => {
   }
 })
 
-test('Manage：保留命令和工具两个标签，工具折叠摘要包含名称和描述', async () => {
+test('Manage：展示命令、工具和 XML 渲染器，工具折叠摘要包含名称和描述', async () => {
   const p = loadPanel()
   const props = { st: { modules: [] }, go() {} }
 
   const tree = p.panelTest.Manage(props)
   const tabs = findAll(tree, (n) => n.props?.role === 'tab')
   assert.equal(tabs[0].props['aria-selected'], true)
-  assert.deepEqual(tabs.map(text), ['聊天命令', 'AI 工具'])
+  assert.deepEqual(tabs.map(text), ['聊天命令', 'AI 工具', 'XML 渲染器'])
   p.setReply({
     ok: true,
     tools: [

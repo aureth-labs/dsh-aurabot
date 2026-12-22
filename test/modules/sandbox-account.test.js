@@ -108,6 +108,14 @@ test('宿主按实际注册区分沙盒与同号 Satori，隔离 Admin、名单�
   const generic = await until(() => app.bots.get(sharedId, 'satori'))
   assert.equal(isSandboxBot(localBot), true)
   assert.ok(localBot.replyElements['sandbox:markdown'])
+  const rows = (await call('/modules')).list
+  const info = (id) => rows.find((m) => m.id === id)?.renderers
+  assert.ok(info('adapter-sandbox').standard.includes('text'))
+  assert.deepEqual(info('adapter-sandbox').extensions, ['sandbox:markdown'])
+  for (const id of ['adapter-satori', 'foreign-satori']) {
+    assert.ok(info(id).reported)
+    assert.deepEqual(info(id).extensions, [])
+  }
   for (const bot of [externalBot, generic]) {
     assert.equal(isSandboxBot(bot), false)
     assert.equal(bot.selfId, sharedId)

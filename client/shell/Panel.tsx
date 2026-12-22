@@ -89,6 +89,7 @@ import {
 import { PluginPageFrame } from '../tabs/system/page.ts'
 import { moodPages } from '../../packages/modules/mood/web/client.ts'
 import { browserPages } from '../../packages/modules/browser/web/client.ts'
+import { rendererGroups } from '../tabs/manage/renderers.ts'
 import { About, Manage, Overview } from '../tabs/overview/overview.ts'
 import { personaPages } from '../../packages/modules/persona/web/client.ts'
 import { stickerPages } from '../../packages/modules/stickers/web/client.ts'
@@ -2178,6 +2179,9 @@ function AurabotPage() {
                 usage="由 AI 调用"
                 names={contributions?.tools}
               />
+              {rendererGroups(contributions).map((group) => (
+                <CapabilityNotice key={group.title} {...group} />
+              ))}
             </div>
           )}
           {!curTab.page && startingAdapter !== pageMod?.id && disabledPage && (

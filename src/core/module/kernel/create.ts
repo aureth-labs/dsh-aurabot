@@ -397,6 +397,8 @@ export function createModules({
     dshTools,
   } = createContributions(live, getConfig, rejectConflict, note)
   const { status, summarizeModules } = createModuleCatalog({
+    bots: () => core.bots?.list() ?? [],
+    instanceOf: (platform, id) => core.adapters?.instanceOf?.(platform, id),
     registeredToolNames,
     installedDefinition,
     panelFile,
@@ -600,6 +602,7 @@ export function createModules({
       exports: null,
       lifetime: new AbortController(),
       offs: [],
+      components: new Map(),
       tools: [],
       contexts: [],
       rules: [],
@@ -642,6 +645,7 @@ export function createModules({
       }
 
       const ctx = createPluginContext(api, {
+        components: rec.components,
         hostContext,
         dispatch: events.dispatch,
         bots: core.bots,

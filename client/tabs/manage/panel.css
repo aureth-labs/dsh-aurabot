@@ -162,3 +162,29 @@
 .ab-debug-actions small {
   flex: 1 1 220px;
 }
+
+.ab-renderer-row {
+  display: grid;
+  gap: 12px;
+  padding-block: 16px;
+  border-top: 1px solid var(--ab-line);
+  overflow-wrap: anywhere;
+}
+.ab-renderer-row .ab-flex {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ab-renderer-row span + small {
+  margin-inline-start: 10px;
+}
+.ab-renderer-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 6px;
+}
+.ab-renderer-tags code {
+  padding: 3px 7px;
+  border: 1px solid var(--ab-line);
+  border-radius: 6px;
+}

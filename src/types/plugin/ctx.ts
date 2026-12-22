@@ -274,6 +274,7 @@ export interface ScopeFactory {
 }
 
 export interface PluginContextExtras {
+  components?: Map<symbol, string>
   hostContext?: import('../../core/module/context/runtime.ts').Context
   dispatch?: (
     mode: 'emit' | 'parallel' | 'serial' | 'bail' | 'waterfall' | 'chain',

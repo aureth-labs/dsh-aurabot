@@ -17,6 +17,7 @@ import { sessionOwner } from '../../src/core/llm/session-turn.ts'
 import { Pipeline } from '../../src/core/pipeline/index.ts'
 
 function setup(t, bots = [], commandTool = undefined) {
+  const components = new Map()
   const root = new Context()
   const services = new ServiceRegistry()
   const unlink = linkServices(root, services)
@@ -52,6 +53,7 @@ function setup(t, bots = [], commandTool = undefined) {
       pipeline,
       services,
       bots: botCollection(bots),
+      components,
       hostContext: root,
       dispatch: events.dispatch,
     },
@@ -66,7 +68,7 @@ function setup(t, bots = [], commandTool = undefined) {
     unlink()
     await root.stop()
   })
-  return { root, ctx, pipeline, stop }
+  return { root, ctx, pipeline, stop, components }
 }
 
 test('once survives a nonmatching event, unsubscribes before re-entry and obeys prepend', (t) => {
@@ -151,8 +153,9 @@ test('injected command follows provider removal and later reactivation', async (
 })
 
 test('component rendering uses the same application as plugin registration', async (t) => {
-  const { ctx, pipeline } = setup(t)
+  const { ctx, pipeline, stop, components } = setup(t)
   const off = ctx.component('demo-greet', (attrs) => 'Hello ' + attrs.name)
+  assert.deepEqual([...components.values()], ['demo-greet'])
   const nodes = [{ type: 'demo-greet', attrs: { name: 'A' }, children: [] }]
   assert.equal(
     (await renderComponents(pipeline, nodes, { type: 'send' }))[0].attrs.content,
@@ -160,6 +163,11 @@ test('component rendering uses the same application as plugin registration', asy
   )
   off()
   assert.equal(await renderComponents(pipeline, nodes, {}), nodes)
+  assert.equal(components.size, 0)
+  ctx.component('demo-greet', () => 'again')
+  stop()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(components.size, 0)
 })
 
 test('set activates an earlier inject and isolated registrations remain separate', async (t) => {

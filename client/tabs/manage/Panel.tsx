@@ -4,10 +4,12 @@ import { pluginSettingsTab } from '../../core/nav.ts'
 import { useState, useEffect } from '../../core/ui/react.ts'
 import { get } from '../../core/api/api.ts'
 import { Btn, Card, cx, usePersisted } from '../../core/ui/ui.ts'
+import { rendererGroups } from './renderers.ts'
 import styles from './panel.css'
 const manageTabs = [
   { id: 'commands', label: '聊天命令' },
   { id: 'tools', label: 'AI 工具' },
+  { id: 'renderers', label: 'XML 渲染器' },
 ]
 
 function Manage(props) {
@@ -51,11 +53,73 @@ function Manage(props) {
       <div id="ab-manage-panel" role="tabpanel" aria-labelledby={'ab-manage-' + view}>
         {view === 'commands' ? (
           <CommandList st={props.st} go={props.go} onSelectCommand={props.onSelectCommand} />
+        ) : view === 'renderers' ? (
+          <ManageRenderers mods={props.st.modules || []} go={props.go} st={props.st} reload={props.reload} />
         ) : (
           <ManageTools mods={props.st.modules || []} go={props.go} st={props.st} />
         )}
       </div>
     </div>
+  )
+}
+
+export function ManageRenderers({ mods, st, go, reload }) {
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLowerCase()
+  const rows = mods.flatMap((mod) =>
+    [mod, ...(mod.instances || [])].flatMap((row) => {
+      const groups = rendererGroups(row)
+      const unknown = row.renderers?.reported === false
+      if (!groups.length && !unknown) return []
+      const key = row.key || mod.id
+      const label = row === mod ? mod.name : mod.name + ' · ' + row.id
+      const terms = [label, key, ...groups.flatMap((g) => [g.title, ...g.names])]
+      return terms.some((v) => v?.toLowerCase().includes(query))
+        ? [{ mod, key, label, groups, unknown }]
+        : []
+    }),
+  )
+  return (
+    <Card
+      title="XML 渲染器"
+      right={
+        <div className="ab-flex">
+          <span className="ab-muted">{rows.length} 个实例</span>
+          {reload && <Btn small onClick={() => reload()}>刷新</Btn>}
+        </div>
+      }
+    >
+      <style>{styles}</style>
+      <input
+        className="ab-input ab-tool-search"
+        type="search"
+        placeholder="搜索插件、适配器、工具或 XML 标签"
+        aria-label="搜索 XML 渲染器"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
+      {!rows.length && <p className="ab-muted">{query ? '没有匹配的实例。' : '当前没有可展示的渲染能力。'}</p>}
+      {rows.map(({ mod, key, label, groups, unknown }) => (
+        <section className="ab-renderer-row" key={key}>
+          <div className="ab-flex">
+            <strong>{label}</strong>
+            <Btn small onClick={() => go(key === mod.id ? pluginSettingsTab(mod.id, mod.kind, st) : 'ext:' + key)}>
+              打开插件设置
+            </Btn>
+          </div>
+          {groups.map(({ title, usage, names }) => (
+            <div key={title}>
+              <span>{title} · {names.length}</span>
+              <small className="ab-muted">{usage}</small>
+              <div className="ab-renderer-tags">
+                {names.map((name) => <code key={name}>{name}</code>)}
+              </div>
+            </div>
+          ))}
+          {unknown && <small className="ab-muted">暂未获取到适配器的标准元素支持情况。</small>}
+        </section>
+      ))}
+    </Card>
   )
 }
 

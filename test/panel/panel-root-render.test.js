@@ -406,7 +406,7 @@ test('指令详情和旧指令链接共用控制台的管理功能入口，保�
   assert.equal(ids(list).filter((id) => id === 'manage').length, 1)
   assert.deepEqual(current(list), ['manage'])
   assert.ok(find(list, (n) => n.props?.['data-page'] === 'manage'))
-  assert.deepEqual(findAll(list, (n) => n.props?.role === 'tab').map(text), ['聊天命令', 'AI 工具'])
+  assert.deepEqual(findAll(list, (n) => n.props?.role === 'tab').map(text), ['聊天命令', 'AI 工具', 'XML 渲染器'])
   assert.deepEqual(ids(detail), ids(list))
   assert.deepEqual(current(detail), ['manage'])
   const page = find(detail, (n) => n.props?.['data-page'] === 'cmd:' + name)

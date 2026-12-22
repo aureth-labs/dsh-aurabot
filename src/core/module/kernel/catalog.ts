@@ -4,8 +4,12 @@ import { supportsPluginFilter } from '../filter.ts'
 import { dependencyEntries } from '../dependency-declaration.ts'
 import { withAuraToolPrefix } from '../../../tools/index.ts'
 import type { ModuleDef, ModuleRecord, ModuleError, UserModule } from '../loader.ts'
+import { rendererInfo } from './renderers.ts'
+import type { BotLike } from '../../../types/adapter/bot.ts'
 
 interface CatalogOptions {
+  bots?: () => readonly BotLike[]
+  instanceOf?: (platform: string, id: string) => string | undefined
   installedDefinition: (id: string, source?: UserModule) => ModuleDef
   panelFile: (id: string, rec?: ModuleRecord, source?: UserModule) => unknown
   serviceState?: (id: string) => string | undefined
@@ -53,6 +57,8 @@ export function createModuleCatalog({
   isCoreModule = () => false,
   revision,
   commandsOf,
+  bots,
+  instanceOf,
   registeredToolNames,
 }: CatalogOptions) {
   function health(id: string, kind?: string) {
@@ -78,6 +84,7 @@ export function createModuleCatalog({
   function status() {
     const users = new Map(discover().map((source) => [source.id, source]))
     const instances = instancesByModule()
+    const connected = bots?.() ?? []
 
     const moduleIds = [...live.values()].map((rec) => rec.moduleId)
     const ids = [
@@ -144,6 +151,7 @@ export function createModuleCatalog({
               errors: item.errors,
               tools: toolNames(item),
               commands: commandsOf(item.key),
+              renderers: rendererInfo(item, connected, instanceOf),
               routes: [...routes]
                 .filter(([, route]) => route.id === item.key)
                 .map(([p]) => p.replace('/aurabot/api', '')),
@@ -180,6 +188,7 @@ export function createModuleCatalog({
           errors: rec ? rec.errors : [],
           tools: rec ? toolNames(rec) : [],
           commands: commandsOf(id),
+          renderers: rec && rendererInfo(rec, connected, instanceOf),
           routes: [...routes]
             .filter(([, r]) => r.id === id)
             .map(([p]) => p.replace('/aurabot/api', '')),

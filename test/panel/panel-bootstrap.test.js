@@ -78,6 +78,7 @@ before(async () => {
     join(meter, 'index.mjs'),
     `export const kind = 'service'
     export function apply(ctx) {
+      ctx.component('meter-demo', () => 'sample')
       const calls = globalThis.__aurabotProbeMeter
       ctx.provide('metered-work', { async run(status) { return new Response(null, { status }) } })
       return { checkService() { calls.local++; return true }, testService() { calls.real++; return true } }
@@ -164,6 +165,9 @@ test('面板开关、测试按钮和业务调用各自按实际请求更新可�
   await toggle(false)
   assert.equal(calls.real, 0)
   assert.equal((await toggle(true)).json.ok, true)
+  assert.deepEqual(api.modules.status().find((m) => m.id === 'voice')?.renderers?.reply, ['voice'])
+  const components = () => api.modules.status().find((m) => m.id === 'metered-service')?.renderers?.components
+  assert.deepEqual(components(), ['meter-demo'])
   assert.equal(calls.real, 1)
   await toggle(true)
   assert.equal(calls.real, 1)
@@ -180,7 +184,9 @@ test('面板开关、测试按钮和业务调用各自按实际请求更新可�
   await toggle(true)
   assert.equal(calls.real, 3)
   assert.equal(calls.local, 1)
+  assert.deepEqual(components(), ['meter-demo'])
   await toggle(false)
+  assert.equal(components(), undefined)
 })
 
 test('bootstrap：字段齐全，bootId 是 UUID，三条 GET 同一 bootId', async () => {

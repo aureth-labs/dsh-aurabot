@@ -47,6 +47,7 @@ export interface ModuleRecord {
   source: 'builtin' | 'user'
   exports: Record<string, any> | null
   offs: Array<() => void>
+  components?: Map<symbol, string>
   tools: any[]
   toolSummary?: string | ((where: any) => string)
 
