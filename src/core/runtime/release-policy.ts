@@ -7,6 +7,7 @@ export function betaParts(tag: string) {
 export function v2ReleaseKind(tag: string) {
   if (/^v2\.\d+\.\d+$/.test(tag)) return 'stable'
   if (/^v2\.\d+\.\d+-candy(?:\.\d+)?$/i.test(tag)) return 'candy'
+  if (/^v2\.(0|[1-9]\d*)\.(0|[1-9]\d*)-canvas\.(0|[1-9]\d*)$/.test(tag)) return 'canvas'
   return betaParts(tag) ? 'beta' : 'preview'
 }
 

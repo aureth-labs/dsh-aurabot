@@ -58,10 +58,17 @@ jobs:
           fi
           version=$(node -p "require('./package.json').version")
           [[ "$version" =~ ^2\.[0-9]+\.[0-9]+(-[0-9a-zA-Z.-]+)?$ ]]
+          kind=$(node --input-type=module -e "import { v2ReleaseKind } from './src/core/runtime/release-policy.ts'; console.log(v2ReleaseKind(process.argv[1]))" "v$version")
+          case "$kind" in
+            beta|canvas) ;;
+            *) echo "::error::Unsupported V2 npm channel for $version"; exit 1 ;;
+          esac
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --slurp > "$RUNNER_TEMP/releases.json"
           echo "package_version=$version" >> "$GITHUB_OUTPUT"
           release=$(jq -c --arg tag "v$version" 'add[] | select(.tag_name == $tag)' "$RUNNER_TEMP/releases.json")
           if [[ -n "$release" ]]; then
+            if [[ "$kind" == canvas && "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then exit 0; fi
             if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
               file="aurabot-$version.tgz"
               digest=$(jq -r --arg file "$file" '.assets[] | select(.name == $file and .state == "uploaded") | .digest' <<<"$release")
@@ -74,7 +81,6 @@ jobs:
             echo "version=$version" >> "$GITHUB_OUTPUT"
           fi
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
-          node --input-type=module -e "import { v2ReleaseKind } from './src/core/runtime/release-policy.ts'; console.log('kind=' + v2ReleaseKind(process.argv[1]))" "v$version" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@v4
         with:
           version: '12.29.0'
@@ -125,7 +131,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.package_version }}
         run: |
-          npm publish "$GITHUB_WORKSPACE/aurabot-$VERSION.tgz" --dry-run --ignore-scripts --tag beta --access public --registry=https://registry.npmjs.org/
+          npm publish "$GITHUB_WORKSPACE/aurabot-$VERSION.tgz" --dry-run --ignore-scripts --tag "${{ steps.version.outputs.kind }}" --access public --registry=https://registry.npmjs.org/
       - uses: actions/upload-artifact@v4
         with:
           name: framework
@@ -150,7 +156,7 @@ jobs:
           flags=()
           case "$KIND" in
             stable|candy) ;;
-            beta|preview) flags+=(--prerelease) ;;
+            beta|canvas) flags+=(--prerelease) ;;
             *) echo "::error::Unknown release kind"; exit 1 ;;
           esac
           gh release create "v$VERSION" "aurabot-$VERSION.tgz" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes "${flags[@]}"
@@ -185,12 +191,15 @@ jobs:
           test "$(tar -xOf "$file" package/lib/revision.txt)" = "$GITHUB_SHA"
       - name: Publish V2 to npm with OIDC
         env:
+          CHANNEL: ${{ needs.build.outputs.kind }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
           file="aurabot-$VERSION.tgz"
           registry=https://registry.npmjs.org
-          # V2 使用 beta，latest 留给 V1。重试时只接受内容完全相同的已发布版本。
+          # Beta 和 Canvas 独立发布，latest 留给 V1。
+          [[ "$CHANNEL" == beta || "$CHANNEL" == canvas ]]
+          echo "Publishing dsh-aurabot-qq@$VERSION with dist-tag $CHANNEL"
           code=$(curl -sS --retry 3 -o metadata.json -w '%{http_code}' "$registry/dsh-aurabot-qq/$VERSION")
           case "$code" in
             200)
@@ -199,7 +208,7 @@ jobs:
               echo "dsh-aurabot-qq@$VERSION already published with matching integrity"
               ;;
             404)
-              npm publish "./$file" --ignore-scripts --tag beta --access public --provenance --registry="$registry/"
+              npm publish "./$file" --ignore-scripts --tag "$CHANNEL" --access public --provenance --registry="$registry/"
               ;;
             *) echo "::error::npm registry returned HTTP $code"; exit 1 ;;
           esac
@@ -217,7 +226,8 @@ jobs:
 
   installer:
     needs: [build, attach-model]
-    if: ${{ !cancelled() && needs.attach-model.result == 'success' }}
+    # Canvas 使用独立的版本化附件，保留 Beta 的 v2-latest 和更新索引。
+    if: ${{ !cancelled() && needs.build.outputs.kind != 'canvas' && needs.attach-model.result == 'success' }}
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -234,7 +244,7 @@ jobs:
   indexes:
     needs: [build, installer]
     if: >-
-      ${{ !cancelled() && needs.build.result == 'success' &&
+      ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.kind != 'canvas' &&
           (!needs.build.outputs.tag || needs.installer.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:

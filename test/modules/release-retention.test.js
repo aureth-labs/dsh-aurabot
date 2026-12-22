@@ -69,10 +69,13 @@ test('V2 stable channel includes Candy and final releases, never V1 or other pre
   assert.equal(v2ReleaseKind('v2.1.0-candy'), 'candy')
   assert.equal(v2ReleaseKind('v2.1.0'), 'stable')
   assert.equal(v2ReleaseKind('v2.1.0-beta.2'), 'beta')
+  assert.equal(v2ReleaseKind('v2.0.0-canvas.1'), 'canvas')
+  assert.equal(v2ReleaseKind('v2.0.0-canvas.x'), 'preview')
+  assert.equal(v2ReleaseKind('v2.0.0-canvas.01'), 'preview')
   assert.equal(v2ReleaseKind('v2.1.0-rc.1'), 'preview')
   const rows = [
     'v1.3.4', 'v2.0.0', 'v2.1.0-candy.1', 'v2.1.0-candy.12', 'v2.1.0-candy.9',
-    'v2.2.0-beta.1', 'v2.2.0-rc.1', 'v2.3.0-candy.bad', 'v2-latest',
+    'v2.2.0-beta.1', 'v2.4.0-canvas.1', 'v2.2.0-rc.1', 'v2.3.0-candy.bad', 'v2-latest',
   ].map(tag_name => ({ tag_name, prerelease: false, draft: false }))
   const check = createUpdateChecker({
     pkg: { name: 'dsh-aurabot-qq', version: '2.0.0' },
