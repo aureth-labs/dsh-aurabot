@@ -1,5 +1,5 @@
 import { bindProfile } from '../../../../src/core/service/profile-scope.ts'
-import { voiceUrl } from '../../../../src/core/message/element/voice-element.ts'
+import { MissingVoiceRenderer, voiceUrl } from '../../../../src/core/message/element/voice-element.ts'
 import { isOwnerRoom } from '../../../../src/core/config/owners.ts'
 export const externalMedia = (s: unknown) =>
   /^(?:https?:\/\/|base64:\/\/|data:[\w.+/-]+;base64,)/i.test(String(s))
@@ -428,6 +428,7 @@ export function createOutbound(deps: OutboundDeps) {
       engine = voice.engine
       b64 = readFileSync(voice.file).toString('base64')
     } catch (error) {
+      if (error instanceof MissingVoiceRenderer) return false
       log.warn('语音没合成出来，改发文字：', error.message)
       await fallback()
       return false
@@ -579,11 +580,7 @@ export function createOutbound(deps: OutboundDeps) {
               (Array.isArray(node.children) && node.children.length) ||
               String(node.attrs?.content ?? node.attrs?.text ?? '').trim(),
             )
-          if (spokenVoice && !allowVoice) {
-            if (node.children?.length) prepared.push(...(await prepare(node.children)))
-            else prepared.push(text(String(node.attrs.content ?? node.attrs.text)))
-            continue
-          }
+          if (spokenVoice && !allowVoice) continue
           if (
             ['image', 'file', 'video'].includes(node.type) ||
             (node.type === 'voice' && !spokenVoice)

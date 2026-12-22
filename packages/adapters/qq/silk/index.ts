@@ -3,8 +3,8 @@ import { randomUUID, createHash } from 'node:crypto'
 import { mkdir, readFile, stat, rename, rm, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { getDuration, getWavFileInfo, isSilk, isWav } from 'silk-wasm'
-import { fileLimitBytes } from '../../../src/core/message/media/limits.ts'
-import type { PluginContext } from '../../../src/types/plugin/ctx.ts'
+import { fileLimitBytes } from '../../../../src/core/message/media/limits.ts'
+import type { PluginContext } from '../../../../src/types/plugin/ctx.ts'
 import type { SilkAudioResult, SilkCodec } from './types.ts'
 
 const codecs = new WeakMap<PluginContext, SilkCodec>()

@@ -42,7 +42,6 @@ export function wrapAdapterBot(bot: AdapterBot, options: WrapAdapterBotOptions):
   }
 
   const finalizeVoice = async (content: unknown): Promise<unknown> => {
-    if (!options.speak || !supports('voice')) return content
     if (
       typeof content !== 'string' &&
       !isElement(content) &&
@@ -50,7 +49,7 @@ export function wrapAdapterBot(bot: AdapterBot, options: WrapAdapterBotOptions):
     )
       return content
     if (!needsVoiceResolve(content)) return content
-    return resolveVoice(content, options.speak)
+    return resolveVoice(content, supports('voice') ? options.speak : undefined)
   }
 
   const prepare = async (content: unknown): Promise<unknown> =>
@@ -83,6 +82,7 @@ export function wrapAdapterBot(bot: AdapterBot, options: WrapAdapterBotOptions):
             : nextElements
           : prepared
       payload = await finalizeVoice(payload)
+      if (Array.isArray(payload) && !payload.length) return { ok: false, skipped: true }
       if (!options.allowed() || !canSend()) return { ok: false, skipped: true }
       return method === 'sendMessage'
         ? bot.sendMessage(targetId, payload, sendOptions)

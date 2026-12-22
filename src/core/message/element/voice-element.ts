@@ -1,5 +1,7 @@
 import { isElement, normalize, toText, type Element, type ElementSource } from './element.ts'
 
+export class MissingVoiceRenderer extends Error {}
+
 export type VoiceResolver = (text: string) => Promise<string>
 
 const VOICE_TAG_RE = /<voice[\s>/]/i
@@ -24,7 +26,7 @@ function voiceTextOf(element: Element): string {
 
 export async function resolveVoice(
   source: ElementSource,
-  speak: VoiceResolver,
+  speak?: VoiceResolver,
   log?: { warn: (...args: any[]) => void },
 ): Promise<Element[]> {
   const elements = normalize(source)
@@ -43,16 +45,15 @@ export async function resolveVoice(
         out.push(element)
         continue
       }
+      if (!speak) continue
       const text = voiceTextOf(element)
-      if (!text) {
-        out.push(element)
-        continue
-      }
+      if (!text) continue
       try {
         const url = String((await speak(text)) ?? '').trim()
         if (!url) throw new Error('TTS 返回了空地址')
         out.push({ type: 'voice', attrs: { ...element.attrs, url } })
       } catch (error) {
+        if (error instanceof MissingVoiceRenderer) continue
         log?.warn(`语音没合成出来，这条改发文字：${String((error as Error)?.message ?? error)}`)
         out.push({ type: 'text', attrs: { content: text } })
       }

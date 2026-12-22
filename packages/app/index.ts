@@ -1,3 +1,4 @@
+import { MissingVoiceRenderer } from '../../src/core/message/element/voice-element.ts'
 import { processClock } from '../../src/core/support/time/time-zone.ts'
 import { lifecycle } from './runtime/lifecycle.ts'
 import { registerBehavior } from './panel/system/behavior.ts'
@@ -525,7 +526,7 @@ function startAuraBot(ctx) {
   const tts = {
     speak: async (text, opts?) => {
       const v = mods?.services.get('voice')
-      if (!v?.speak) throw new Error('没有插件提供 voice 服务（语音插件关着？）')
+      if (!v?.speak) throw new MissingVoiceRenderer('没有插件提供 voice 服务（语音插件关着？）')
       return v.speak(text, opts)
     },
   }
@@ -636,6 +637,7 @@ function startAuraBot(ctx) {
       start: (spec, config, signal?: AbortSignal, instance?: string, scoped?: boolean) =>
         adapterRegistry.start(spec, config, signal, instance, scoped),
       list: () => adapterRegistry.list(),
+      instanceOf: (platform: string, id: string) => adapterRegistry.instanceOf(platform, id),
       connections: () => adapterRegistry.connections(),
     },
     root: ROOT,

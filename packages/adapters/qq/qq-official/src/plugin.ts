@@ -1,5 +1,5 @@
 import type { PluginContext } from '../../../../../src/types/plugin/ctx.ts'
-import { qqVoiceData, silkVoice } from '../../voice.ts'
+import { qqVoiceData } from '../../voice.ts'
 import { createQQOfficialBotSpec, type QQOfficialBotSpecOptions } from './index.ts'
 
 import { Schema } from '../../../../../src/core/config/shape/schema.ts'
@@ -23,7 +23,7 @@ export async function apply(ctx: PluginContext, config: QQOfficialBotSpecOptions
   if (config.appId && config.clientSecret)
     await ctx.adapter(
       createQQOfficialBotSpec({
-        voiceData: (source) => qqVoiceData(ctx, silkVoice(source)),
+        voiceData: (source) => qqVoiceData(ctx, source),
       }),
       config,
     )

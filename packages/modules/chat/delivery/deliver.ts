@@ -478,7 +478,8 @@ export function createDeliver(deps: DeliverDeps) {
         else if (it.kind === 'voice') {
           const asVoice = allowVoice()
           if (asVoice) await sendVoice(chatId, it.value, replyId, opts)
-          else await sendText(chatId, it.value, replyId, missedAt, undefined, textOptions)
+          else if (opts.voice && !/<voice[\s>/]/i.test(text))
+            await sendText(chatId, it.value, replyId, missedAt, undefined, textOptions)
 
           const next = items[i + 1]
           if (

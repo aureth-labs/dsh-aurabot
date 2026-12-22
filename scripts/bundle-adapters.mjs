@@ -86,7 +86,7 @@ export async function bundleAdapters(root, output) {
     if (folder === 'qq/onebot-v11' || folder === 'qq/qq-official') {
       await copyFile(join(silk, 'lib/silk.wasm'), join(target, 'silk.wasm'))
       await build({
-        entryPoints: [join(root, 'packages/internal/silk/codec.mjs')],
+        entryPoints: [join(root, 'packages/adapters/qq/silk/codec.mjs')],
         alias,
         outfile: join(target, 'codec.mjs'),
         platform: 'node',

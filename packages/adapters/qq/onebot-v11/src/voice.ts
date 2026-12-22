@@ -1,8 +1,7 @@
 import { isAbsolute } from 'node:path'
 import type { PluginContext } from '../../../../../src/types/plugin/ctx.ts'
-import { h } from '../../../../../src/core/message/element/element.ts'
-import { voiceUrl } from '../../../../../src/core/message/element/voice-element.ts'
-import { prepareVoice, qqVoiceData, silkVoice, type ReleaseFile } from '../../voice.ts'
+import { pathToFileURL } from 'node:url'
+import { prepareQQVoice, qqVoiceData, type ReleaseFile } from '../../voice.ts'
 import { fetchImage } from '../../../../../src/core/net/index.ts'
 import type { Element } from '../../../../../src/types/core/element.ts'
 import type { OneBotBot } from './bot.ts'
@@ -17,8 +16,8 @@ export async function recordFile(
 ) {
   if (!isAbsolute(source) && !/^(?:file:|https?:\/\/|base64:\/\/|data:)/i.test(source))
     return source
-  if (mode === 'notrainmeow') return voiceUrl(await prepareVoice(ctx, h.voice(source), release))
-  return 'base64://' + (await qqVoiceData(ctx, silkVoice(source)))
+  if (mode === 'notrainmeow') return pathToFileURL(await prepareQQVoice(ctx, source, release)).href
+  return 'base64://' + (await qqVoiceData(ctx, source))
 }
 
 export function voiceSource(bot: OneBotBot, mode: 'external' | 'notrainmeow') {

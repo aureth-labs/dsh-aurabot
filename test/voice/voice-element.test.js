@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { h, toText } from '../../src/core/message/element/element.ts'
 import {
+  MissingVoiceRenderer,
   hasVoiceText,
   needsVoiceResolve,
   resolveVoice,
@@ -46,14 +47,14 @@ test('合成失败降级成文字，并记一条 warn', async () => {
   const out = await resolveVoice(
     '<voice>念不出来</voice>',
     async () => {
-      throw new Error('语音模块关着')
+      throw new Error('合成引擎超时')
     },
     { warn: (...args) => warnings.push(args.join(' ')) },
   )
 
   assert.deepEqual(out, [{ type: 'text', attrs: { content: '念不出来' } }])
   assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /语音模块关着/)
+  assert.match(warnings[0], /合成引擎超时/)
 })
 
 test('只有真的可能有 voice 块时才进合成，普通文本一次都不碰', async () => {
@@ -62,4 +63,13 @@ test('只有真的可能有 voice 块时才进合成，普通文本一次都不�
   assert.equal(needsVoiceResolve('普通的一句话'), false)
   assert.equal(needsVoiceResolve([h.text('普通')]), false)
   assert.equal(needsVoiceResolve([h('voice', {})]), true)
+})
+
+test('没有渲染器时整段丢弃，普通文本和已合成音频不受影响', async () => {
+  const mixed = '前<voice>内部文字</voice>后'
+  for (const speak of [undefined, async () => { throw new MissingVoiceRenderer() }]) {
+    assert.equal(toText(await resolveVoice(mixed, speak)), '前后')
+    assert.deepEqual(await resolveVoice('<voice>不能回退</voice>', speak), [])
+    assert.deepEqual(await resolveVoice(h.voice('file:///ready.mp3'), speak), [h.voice('file:///ready.mp3')])
+  }
 })

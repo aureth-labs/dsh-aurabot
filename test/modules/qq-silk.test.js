@@ -12,8 +12,8 @@ import { decode } from 'silk-wasm'
 import { buildWav } from '../../src/core/message/media/wav.ts'
 import { h } from '../../src/core/message/element/element.ts'
 import { resolveVoice, needsVoiceResolve } from '../../src/core/message/element/voice-element.ts'
-import { silkCodec } from '../../packages/internal/silk/index.ts'
-import { prepareVoice, qqVoiceData, silkVoice } from '../../packages/adapters/qq/voice.ts'
+import { silkCodec } from '../../packages/adapters/qq/silk/index.ts'
+import { prepareQQVoice, qqVoiceData } from '../../packages/adapters/qq/voice.ts'
 import { QQOfficialBot } from '../../packages/adapters/qq/qq-official/src/bot.ts'
 import { recordFile } from '../../packages/adapters/qq/onebot-v11/src/voice.ts'
 import { OneBotBot } from '../../packages/adapters/qq/onebot-v11/src/bot.ts'
@@ -71,35 +71,33 @@ test('真实音频编码、缓存、私聊和群语音上传以及 OneBot 的录
   assert.deepEqual(decoded, pcm)
   assert.ok(Math.abs(pcm.duration - 1000) <= 40, '解码时长应接近输入的一秒音频')
   assert.ok(pcm.data.some((byte) => byte !== 0))
-  const voiceData = (source) => qqVoiceData(ctx, silkVoice(source))
+  const voiceData = (source) => qqVoiceData(ctx, source)
   const xml = '<silk><voice>base64://' + wav.toString('base64') + '</voice></silk>'
-  assert.deepEqual(h.parse(xml), [silkVoice('base64://' + wav.toString('base64'))])
   assert.equal(needsVoiceResolve(h.parse(xml)), false)
-  const [explicit] = await resolveVoice(xml, () => assert.fail('文件地址不应送入 TTS'))
-  assert.equal(await qqVoiceData(ctx, explicit), silk.toString('base64'))
+  await resolveVoice(xml, () => assert.fail('文件地址不应送入 TTS'))
+  assert.equal(await voiceData(output), silk.toString('base64'))
   const expected = silk.toString('base64')
   assert.equal(await voiceData('base64://' + wav.toString('base64')), expected)
   const downloads = []
-  const ready = await prepareVoice(
+  const ready = await prepareQQVoice(
     { ...ctx, media: { download: async () => wav } },
-    silkVoice('https://example.org/test.wav'),
+    'https://example.org/test.wav',
     (remove) => downloads.push(remove),
   )
-  assert.match(h.stringify(ready), /^<silk>file:\/\/\/.*\.silk<\/silk>$/)
+  assert.equal(ready, output)
   assert.equal(downloads.length, 1)
   await downloads[0]()
   const original = wav.toString('base64')
   const managed = {
-    root: ctx.root,
+    ...ctx,
     media: { download: t.mock.fn(async () => wav) },
-    tempDir: ctx.tempDir,
   }
   for (const source of [input, 'base64://' + original, 'data:audio/wav;base64,' + original, 'https://example.org/sample.wav'])
   {
     let cleanup
     const url = await recordFile(managed, source, 'notrainmeow', (remove) => { cleanup = remove })
-    assert.match(url, /^file:.*\.wav$/)
-    assert.deepEqual(await readFile(new URL(url)), wav)
+    assert.match(url, /^file:.*\.silk$/)
+    assert.deepEqual(await readFile(new URL(url)), silk)
     await cleanup?.()
   }
   assert.equal(await recordFile(ctx, input, 'external'), 'base64://' + expected)
@@ -156,7 +154,7 @@ test('真实音频编码、缓存、私聊和群语音上传以及 OneBot 的录
     call: async (_, body) => {
       const url = new URL(body.message[0].data.file)
       assert.equal(url.protocol, 'file:')
-      assert.deepEqual(await readFile(url), wav)
+      assert.deepEqual(await readFile(url), silk)
       sent.push(url)
       if (sent.at(-2) instanceof URL) throw Error('Probe failed')
     },
@@ -164,8 +162,8 @@ test('真实音频编码、缓存、私聊和群语音上传以及 OneBot 的录
   })
   native.markOnline()
   await native.sendMessage('2', xml)
-  await assert.rejects(readFile(sent.at(-1)), { code: 'ENOENT' })
+  assert.equal(fileURLToPath(sent.at(-1)), output)
   await assert.rejects(native.sendMessage('2', '<voice>https://example.org/sample.wav</voice>'), /Probe failed/)
-  await assert.rejects(readFile(sent.at(-1)), { code: 'ENOENT' })
+  assert.equal(fileURLToPath(sent.at(-1)), output)
   assert.deepEqual(await readFile(input), wav)
 })

@@ -1,28 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { fileLimitBytes } from '../../../src/core/message/media/limits.ts'
-import { h, type Element } from '../../../src/core/message/element/element.ts'
-import { voiceUrl } from '../../../src/core/message/element/voice-element.ts'
 import type { PluginContext } from '../../../src/types/plugin/ctx.ts'
 import { audioFormat } from '../../../src/core/message/media/audio-input.ts'
 
 export type ReleaseFile = (remove: () => Promise<void>) => void
 
-export function silkVoice(url: string): Element {
-  const source = isAbsolute(url) ? pathToFileURL(url).href : url
-  return h('silk', {}, [h('voice', {}, [h.text(source)])])
-}
-
-export async function prepareVoice(
+export async function prepareQQVoice(
   ctx: PluginContext,
-  node: Element,
+  source: string,
   release: ReleaseFile,
-): Promise<Element> {
-  const voice = node.type === 'silk' ? node.children?.find((child) => child.type === 'voice') : node
-  if (voice?.type !== 'voice') throw Error('缺少语音元素')
-  const source = voiceUrl(voice)
+): Promise<string> {
   const limit = fileLimitBytes(ctx.root.config)
   let file = source.startsWith('file:') ? fileURLToPath(source) : source
   if (isAbsolute(file)) {
@@ -44,20 +34,17 @@ export async function prepareVoice(
     await writeFile(file, bytes, { flag: 'wx' })
     release(() => rm(file, { force: true, maxRetries: 3 }))
   }
-  const local = h('voice', {}, [h.text(pathToFileURL(file).href)])
-  if (node.type !== 'silk') return local
-  const { silkCodec } = await import('../../internal/silk/index.ts')
-  const encoded = await silkCodec(ctx).transfer(fileURLToPath(voiceUrl(local)))
-  return h('silk', {}, [h.text(pathToFileURL(encoded).href)])
+  const { silkCodec } = await import('./silk/index.ts')
+  return silkCodec(ctx).transfer(file)
 }
 
-export async function qqVoiceData(ctx: PluginContext, node: Element): Promise<string> {
+export async function qqVoiceData(ctx: PluginContext, source: string): Promise<string> {
   let cleanup: (() => Promise<void>) | undefined
   try {
-    const result = await prepareVoice(ctx, node, (remove) => {
+    const result = await prepareQQVoice(ctx, source, (remove) => {
       cleanup = remove
     })
-    return (await readFile(fileURLToPath(voiceUrl(result)))).toString('base64')
+    return (await readFile(result)).toString('base64')
   } finally {
     await cleanup?.()
   }

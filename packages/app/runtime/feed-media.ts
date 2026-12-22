@@ -6,7 +6,7 @@ import { elementBytes, fetchImage } from '../../../src/core/net/index.ts'
 import { imageSize, mediaType } from '../../../src/core/message/media/inspect.ts'
 import { findFfmpeg, findSharp, shrinkImage, shrinkWithSharp } from '../../../src/core/message/media/resize.ts'
 import { buildWav } from '../../../src/core/message/media/wav.ts'
-import { runCodec } from '../../internal/silk/index.ts'
+import { runCodec } from '../../adapters/qq/silk/index.ts'
 
 type Kind = FeedAttachment['kind']
 type Asset = { bytes: Buffer; mime: string }
