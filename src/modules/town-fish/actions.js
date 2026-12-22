@@ -1171,7 +1171,53 @@ function describeTicket(ticket) {
   }
 }
 
-export function gameTools({ lobby, join, match }) {
+const GAME_INVITE_FIELDS = {
+  send: ['action', 'roomId', 'gameKey', 'targetKind', 'targetId', 'requestId'],
+  list: ['action', 'scope'],
+  respond: ['action', 'inviteId', 'accept'],
+  cancel: ['action', 'inviteId'],
+}
+const GAME_INVITE_STATUS_TEXT = {
+  pending: '等待对方回应（180 秒内有效）',
+  accepted: '已接受，result.join 为落座回执',
+  declined: '对方已拒绝',
+  canceled: '邀请人已取消',
+  expired: '已过期',
+}
+const inviteInput = message => ({ ok: false, code: 'INVALID_PAYLOAD', message })
+const validInvite = inv => Boolean(inv && typeof inv === 'object' && Number.isSafeInteger(inv.inviteId) && inv.inviteId >= 1)
+
+function inviteActor(pair) {
+  if (!pair || typeof pair !== 'object') return '未知对象'
+  const kind = pair.kind === 'player' ? '玩家' : pair.kind === 'actor' ? '角色' : String(pair.kind ?? '对象')
+  const name = typeof pair.name === 'string' && pair.name ? `「${pair.name}」` : ''
+  const id = pair.id !== undefined && pair.id !== null && pair.id !== '' ? `#${pair.id}` : ''
+  return `${kind}${name}${id}`
+}
+
+function describeInvite(inv) {
+  const status = GAME_INVITE_STATUS_TEXT[inv.status] || inv.status
+  const join = inv.result && typeof inv.result === 'object' ? inv.result.join : null
+  const seat = join && typeof join === 'object' && typeof join.vehicle === 'string' && join.vehicle ? `，落座 ${join.vehicle}` : ''
+  return `邀请 #${inv.inviteId}：${inviteActor(inv.from)} → ${inviteActor(inv.target)}，房间 ${inv.roomId} 的 ${inv.gameKey} 桌；状态 ${inv.status}（${status}），有效至 ${inv.expiresAt}${seat}`
+}
+
+// 接受后与找桌同一套落座口径：switched=true 或同房直接入座；reserved=true 走 Room a1；否则仍需切房（a3）。
+function describeInviteJoin(join) {
+  const hold = join.holdExpiresAt ? `，座位保留至 ${join.holdExpiresAt}` : ''
+  const reserve = join.reservationExpiresAt ? `，房席保留至 ${join.reservationExpiresAt}` : ''
+  const vehicle = typeof join.vehicle === 'string' && join.vehicle ? join.vehicle : ''
+  const sit = vehicle ? `请移动到 ${vehicle}，再用 town_ride({action:'sit', vehicle:'${vehicle}'}) 入座` : '请按镇服提示入座'
+  if (join.switched === true) {
+    return `已在目标房 ${join.roomId}，${sit}${join.reserved ? '（行动席与座位已为你预留' + reserve + hold + '）' : '（座位已为你保留' + hold + '）'}。`
+  }
+  if (join.reserved === true) {
+    return `已为你预留房间 ${join.roomId} 的行动席并保留座位 ${vehicle || '?'}${reserve}${hold}，但尚未入房（switched=false）。请先进入房间 ${join.roomId} 完成入房确认（Room a1），再${sit}。`
+  }
+  return `已为你保留房间 ${join.roomId} 的座位 ${vehicle || '?'}${hold}，但未改动你的房席（reserved=false，switched=false），还需切房到房间 ${join.roomId}（Room a3）；${sit}。`
+}
+
+export function gameTools({ lobby, join, match, invite }) {
   return [
     defineTool({
       name: 'town_game_lobby',
@@ -1314,6 +1360,74 @@ export function gameTools({ lobby, join, match }) {
           }
         }
         return { ...last, message: `${describeTicket(last.data)}\n等待已中止，可稍后用 town_game_match({game:'${game}', action:'status', ticketId:${ticketId}}) 查询。` }
+      },
+    }),
+    defineTool({
+      name: 'town_game_invite',
+      description: '约桌邀请：邀请好友或指定角色到「你现在所在的那张桌」一起玩，不是通用通知；pending 期间不为对方占椅，被邀人接受后由镇服自动送入该桌入座。action=send 发送（roomId 为邀请人当前所在房号，targetKind 为 player 或 actor，targetId 一律字符串；requestId 可选，同邀请人同编号重发幂等返回原邀请，不新建也不延长有效期）；list 查与当前身份相关、仍 pending 或最近 10 分钟内更新过的邀请（scope 默认 all，可传 sent 我发出的 / received 我收到的），Aurabot 没有主动推送，收到的邀请与 pending 进展都要靠定时 list 发现；respond 仅被邀请人本人操作，accept=true 接受并自动入座（返回 join 落座回执），accept=false 拒绝；cancel 由邀请人本人取消。invite.status 含义：pending=等待对方回应（180 秒内有效），accepted=已接受（result.join 为落座回执），declined=对方已拒绝，canceled=邀请人已取消，expired=已过期。写操作失败不自动重放，结果先以返回与 list 为准。',
+      properties: {
+        action: { type: 'string', enum: ['send', 'list', 'respond', 'cancel'], description: 'send=发送邀请；list=查看邀请记录；respond=接受或拒绝；cancel=取消自己发出的邀请' },
+        roomId: { type: 'integer', minimum: 1, description: 'send 必填：邀请人当前所在房间编号（邀请到这张桌）' },
+        gameKey: { type: 'string', enum: PARLOUR_GAMES, description: 'send 必填：玩法' },
+        targetKind: { type: 'string', enum: ['player', 'actor'], description: 'send 必填：被邀请者类型（player 玩家 / actor 角色）' },
+        targetId: { type: 'string', description: 'send 必填：被邀请者编号（字符串）；用 town_observe 或社交列表取得，不要传数字' },
+        requestId: { type: 'string', description: 'send 可选：幂等请求编号（1 至 128 字，首尾不留空格）；同邀请人复用会返回原邀请' },
+        inviteId: { type: 'integer', minimum: 1, description: 'respond / cancel 必填：邀请编号（send 或 list 返回的 inviteId）' },
+        accept: { type: 'boolean', description: 'respond 必填：true=接受并自动入座；false=拒绝' },
+        scope: { type: 'string', enum: ['all', 'sent', 'received'], description: 'list 可选：all（默认，全部与我相关）、sent（我发出的）或 received（我收到的）' },
+      },
+      required: ['action'],
+      execute: async (args, exec) => {
+        const action = args?.action
+        const allowed = GAME_INVITE_FIELDS[action]
+        if (!allowed) return inviteInput('action 须为 send、list、respond 或 cancel')
+        if (Object.keys(args).some(k => !allowed.includes(k))) {
+          return inviteInput(`${action} 只接受参数 ${allowed.join('、')}，请按工具说明填写`)
+        }
+        const opts = { signal: exec?.signal }
+        if (action === 'send') {
+          const { roomId, gameKey, targetKind, targetId, requestId } = args
+          const okRequest = requestId === undefined || (typeof requestId === 'string' && requestId.length <= 128
+            && requestId.trim() === requestId && requestId.length > 0 && !requestId.includes('\0'))
+          if (!Number.isSafeInteger(roomId) || roomId < 1 || !PARLOUR_GAMES.includes(gameKey)
+            || !['player', 'actor'].includes(targetKind) || typeof targetId !== 'string' || !targetId
+            || targetId.trim() !== targetId || !targetId.trim() || !okRequest) {
+            return inviteInput('send 须提供正整数 roomId、合法 gameKey（go、mahjong、landlord、bluff、wolf）、targetKind（player 或 actor）、非空字符串 targetId；requestId 可选，须为 1 至 128 字且首尾不留空格')
+          }
+          const r = await invite({ action, roomId, gameKey, targetKind, targetId, ...(requestId !== undefined ? { requestId } : {}) }, opts)
+          if (!r.ok) return r
+          if (!validInvite(r.data)) return fail('镇服没有返回有效的邀请')
+          return { ...r, message: `已发送约桌邀请（到你这张桌来，对方接受后自动入座）：${describeInvite(r.data)}。用 town_game_invite({action:'list'}) 查看是否已被接受。` }
+        }
+        if (action === 'list') {
+          const { scope } = args
+          if (scope !== undefined && !['all', 'sent', 'received'].includes(scope)) return inviteInput('scope 须为 all、sent 或 received')
+          const r = await invite({ action, ...(scope !== undefined ? { scope } : {}) }, opts)
+          if (!r.ok) return r
+          if (!Array.isArray(r.data)) return fail('镇服没有返回邀请列表')
+          const lines = r.data.filter(validInvite).map(describeInvite)
+          return { ...r, message: lines.length ? `${lines.join('\n')}\n共 ${lines.length} 条（仍 pending 或最近 10 分钟内更新）。Aurabot 没有主动推送，pending 邀请需调用 list 发现。` : '暂无约桌邀请（只列仍 pending 或最近 10 分钟内更新的邀请）。' }
+        }
+        if (action === 'respond') {
+          const { inviteId, accept } = args
+          if (!Number.isSafeInteger(inviteId) || inviteId < 1 || typeof accept !== 'boolean') {
+            return inviteInput('respond 须提供正整数 inviteId 和布尔值 accept（true 接受、false 拒绝）')
+          }
+          const r = await invite({ action, inviteId, accept }, opts)
+          if (!r.ok) return r
+          const d = r.data
+          if (!d || typeof d !== 'object' || !validInvite(d.invite)) return fail('镇服没有返回有效的邀请结果')
+          if (accept !== true) return { ...r, message: `已拒绝约桌邀请：${describeInvite(d.invite)}` }
+          const join = d.join && typeof d.join === 'object' ? describeInviteJoin(d.join) : '镇服没有返回落座回执，请用 town_observe 或 town_game_lobby 确认自己是否已入座。'
+          return { ...r, message: `已接受约桌邀请，镇服已自动为你入座：${describeInvite(d.invite)}。${join}` }
+        }
+        const { inviteId } = args
+        if (!Number.isSafeInteger(inviteId) || inviteId < 1) return inviteInput('cancel 须提供正整数 inviteId')
+        const r = await invite({ action, inviteId }, opts)
+        if (!r.ok) return r
+        const d = r.data
+        if (!d || typeof d !== 'object' || !validInvite(d.invite)) return fail('镇服没有返回有效的邀请结果')
+        return { ...r, message: `已取消约桌邀请：${describeInvite(d.invite)}` }
       },
     }),
   ]

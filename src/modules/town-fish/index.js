@@ -254,6 +254,20 @@ export default {
             }
             return call('DELETE', `/v1/agent/game-match/${body.ticketId}`, undefined, opts)
           },
+          invite: (body, opts) => {
+            if (body.action === 'list') {
+              const q = typeof body.scope === 'string' && body.scope ? `?scope=${encodeURIComponent(body.scope)}` : ''
+              return call('GET', `/v1/agent/game-invites${q}`, undefined, opts)
+            }
+            // 写操作不重放：noRetry 作语义标注（HTTP 层 fetch 本身只发一次），与 MCP 面口径一致。
+            const writeOpts = { ...opts, noRetry: true }
+            if (body.action === 'send') {
+              const { roomId, gameKey, targetKind, targetId, requestId } = body
+              return call('POST', '/v1/agent/game-invites', { roomId, gameKey, targetKind, targetId, ...(requestId !== undefined ? { requestId } : {}) }, writeOpts)
+            }
+            if (body.action === 'respond') return call('POST', `/v1/agent/game-invites/${body.inviteId}/respond`, { accept: body.accept }, writeOpts)
+            return call('POST', `/v1/agent/game-invites/${body.inviteId}/cancel`, {}, writeOpts)
+          },
         }),
         ...economyTools({
           recheck,

@@ -587,7 +587,7 @@ export default {
           if (privateEconomy.has(name) || name === 'town_prices') {
             return { ok: false, message: '经济工具不能通过 town_call 透传，请使用专用工具' }
           }
-          if (['town_move', 'town_action', 'town_fishing', 'town_pull', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_minigames', 'town_parlour', 'town_game_lobby', 'town_game_join', 'town_game_match'].includes(name)) {
+          if (['town_move', 'town_action', 'town_fishing', 'town_pull', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_minigames', 'town_parlour', 'town_game_lobby', 'town_game_join', 'town_game_match', 'town_game_invite'].includes(name)) {
             return { ok: false, message: '请直接使用行走、跟随、垂钓、试坐、小游戏、世界切换或庭院工具，勿通过 town_call 透传' }
           }
           let callArgs = args?.args
@@ -654,6 +654,7 @@ export default {
           lobby: opts => callTool('town_game_lobby', {}, false, opts),
           join: (body, opts) => callTool('town_game_join', body, false, { ...opts, noRetry: true }),
           match: (body, opts) => callTool('town_game_match', body, false, { ...opts, ...(body?.action === 'status' ? {} : { noRetry: true }) }),
+          invite: (body, opts) => callTool('town_game_invite', body, false, { ...opts, ...(body?.action === 'list' ? {} : { noRetry: true }) }),
         }), ...economyTools({
           recheck, invoke: (name, args, opts) => callTool(name, args, false, opts),
         }), ...signTools({ withdrawSign })],

@@ -79,7 +79,7 @@ test('房间、移动、聊天和钓鱼工具使用跨平台命名', (t) => {
     'town_stop', 'town_look', 'town_say', 'town_fishing', 'town_fish_status', 'town_fish_pull',
     'town_list_rods', 'town_equip_rod',
     'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride',
-    'town_minigames', 'town_parlour', 'town_game_lobby', 'town_game_join', 'town_game_match',
+    'town_minigames', 'town_parlour', 'town_game_lobby', 'town_game_join', 'town_game_match', 'town_game_invite',
     'town_prices', 'town_wallet', 'town_shop', 'town_shop_buy',
     'town_sell', 'town_buy_rod', 'town_withdraw_sign',
   ])
@@ -1420,4 +1420,203 @@ test('HTTP 快速匹配：长轮询 wait 以秒传递且客户端上限为 5 秒
   assert.equal(r.data.state, 'done')
   assert.match(r.message, /快速匹配已完成/)
   assert.deepEqual(m.calls.map(c => [c.method, c.path]), [['GET', '/v1/agent/game-match/7?wait=5']])
+})
+
+test('town_game_invite schema：四 action 字段、枚举与本地必填校验', async (t) => {
+  const m = loadModule()
+  t.after(m.restore)
+  const inv = m.tool('town_game_invite')
+  const p = inv.parameters
+  assert.equal(p.type, 'object')
+  assert.equal(p.additionalProperties, false)
+  assert.deepEqual(Object.keys(p.properties), ['action', 'roomId', 'gameKey', 'targetKind', 'targetId', 'requestId', 'inviteId', 'accept', 'scope'])
+  assert.deepEqual(p.properties.action.enum, ['send', 'list', 'respond', 'cancel'])
+  assert.deepEqual(p.required, ['action'])
+  assert.deepEqual(p.properties.gameKey.enum, ['go', 'mahjong', 'landlord', 'bluff', 'wolf'])
+  assert.deepEqual(p.properties.targetKind.enum, ['player', 'actor'])
+  assert.deepEqual(p.properties.scope.enum, ['all', 'sent', 'received'])
+  assert.equal(p.properties.accept.type, 'boolean')
+  assert.equal(p.properties.inviteId.type, 'integer')
+  assert.equal(p.properties.inviteId.minimum, 1)
+  assert.equal(p.properties.roomId.type, 'integer')
+  assert.equal(p.properties.roomId.minimum, 1)
+  const bads = [
+    {}, { action: 'open' }, { action: 'send' },
+    { action: 'send', roomId: 12, gameKey: 'go', targetKind: 'player' },
+    { action: 'send', roomId: '12', gameKey: 'go', targetKind: 'player', targetId: '7' },
+    { action: 'send', roomId: 0, gameKey: 'go', targetKind: 'player', targetId: '7' },
+    { action: 'send', roomId: 12, gameKey: 'chess', targetKind: 'player', targetId: '7' },
+    { action: 'send', roomId: 12, gameKey: 'go', targetKind: 'npc', targetId: '7' },
+    { action: 'send', roomId: 12, gameKey: 'go', targetKind: 'player', targetId: 7 },
+    { action: 'send', roomId: 12, gameKey: 'go', targetKind: 'player', targetId: ' 7' },
+    { action: 'send', roomId: 12, gameKey: 'go', targetKind: 'player', targetId: '7', requestId: '' },
+    { action: 'send', roomId: 12, gameKey: 'go', targetKind: 'player', targetId: '7', requestId: 'r'.repeat(129) },
+    { action: 'send', roomId: 12, gameKey: 'go', targetKind: 'player', targetId: '7', accept: true },
+    { action: 'list', scope: 'mine' }, { action: 'list', roomId: 12 },
+    { action: 'respond', inviteId: 31 }, { action: 'respond', accept: true }, { action: 'respond', inviteId: 0, accept: true },
+    { action: 'respond', inviteId: 31, accept: 'true' }, { action: 'respond', inviteId: 31, accept: true, scope: 'all' },
+    { action: 'cancel' }, { action: 'cancel', inviteId: 1.5 }, { action: 'cancel', inviteId: '31' },
+  ]
+  for (const bad of bads) {
+    const r = await inv.execute(bad)
+    assert.equal(r.ok, false, JSON.stringify(bad))
+    assert.equal(r.code, 'INVALID_PAYLOAD', JSON.stringify(bad))
+    assert.match(r.message, /须|只接受/)
+  }
+  assert.equal(m.calls.length, 0)
+})
+
+test('HTTP 约桌邀请走智能体面：四 action 请求形状、接受落座回执与错误透传', async (t) => {
+  const pending = { inviteId: 31, roomId: 12, gameKey: 'go', from: { kind: 'actor', id: '9', name: '阿鱼' }, target: { kind: 'player', id: 'p-7', name: '小满' }, status: 'pending', expiresAt: '2026-12-23T06:03:00.000Z', createdAt: '2026-12-23T06:00:00.000Z', updatedAt: '2026-12-23T06:00:00.000Z' }
+  const join = { roomId: 12, gameKey: 'go', vehicle: 'parlour-go-0', reserved: true, switched: true, holdExpiresAt: '2026-12-23T06:01:00.000Z', reservationExpiresAt: '2026-12-23T06:01:00.000Z' }
+  const accepted = { ...pending, status: 'accepted', updatedAt: '2026-12-23T06:00:30.000Z', result: { join } }
+  const declined = { ...pending, inviteId: 32, status: 'declined', updatedAt: '2026-12-23T06:00:40.000Z' }
+  const canceled = { ...pending, status: 'canceled', updatedAt: '2026-12-23T06:00:50.000Z' }
+  const jsonError = (status, error, message) => new Response(JSON.stringify({ ok: false, error, message }), { status, headers: { 'content-type': 'application/json' } })
+  const m = loadModule({ routes: {
+    'POST /v1/agent/game-invites': ({ body }) => {
+      if (body.targetId === 'offline') return jsonError(409, 'TARGET_OFFLINE', '对方当前没有有效的房席，不在线')
+      if (body.targetId === 'rate') return jsonError(429, 'RATE_LIMITED', '邀请太频繁，请稍后再试')
+      return { ok: true, data: pending }
+    },
+    'GET /v1/agent/game-invites': { ok: true, data: [accepted, pending] },
+    'POST /v1/agent/game-invites/31/respond': ({ body }) => body.accept ? { ok: true, data: { invite: accepted, join } } : { ok: true, data: { invite: declined } },
+    'POST /v1/agent/game-invites/32/respond': { ok: true, data: { invite: declined } },
+    'POST /v1/agent/game-invites/33/cancel': jsonError(409, 'INVITE_NOT_PENDING', '邀请已不在等待状态'),
+    'POST /v1/agent/game-invites/34/respond': jsonError(404, 'NOT_FOUND', '邀请不存在或与你无关'),
+    'POST /v1/agent/game-invites/35/respond': jsonError(409, 'INVITE_NOT_PENDING', '邀请已不在等待状态'),
+    'POST /v1/agent/game-invites/36/respond': { ok: true, data: { invite: { ...accepted, inviteId: 36 }, join: { ...join, switched: false } } },
+    'POST /v1/agent/game-invites/37/respond': { ok: true, data: { invite: { ...accepted, inviteId: 37 }, join: { ...join, switched: false, reserved: false, reservationExpiresAt: undefined } } },
+    'POST /v1/agent/game-invites/31/cancel': { ok: true, data: { invite: canceled } },
+  } })
+  t.after(m.restore)
+  const inv = m.tool('town_game_invite')
+
+  const sent = await inv.execute({ action: 'send', roomId: 12, gameKey: 'go', targetKind: 'player', targetId: 'p-7' })
+  assert.equal(sent.ok, true)
+  assert.deepEqual(sent.data, pending)
+  assert.match(sent.message, /到你这张桌来/)
+  assert.match(sent.message, /对方接受后自动入座/)
+  assert.match(sent.message, /阿鱼/)
+  assert.match(sent.message, /小满/)
+  assert.match(sent.message, /pending/)
+  assert.match(sent.message, /180 秒/)
+
+  const resend = await inv.execute({ action: 'send', roomId: 12, gameKey: 'go', targetKind: 'player', targetId: 'p-7', requestId: 'invite-req-1' })
+  assert.equal(resend.ok, true)
+  assert.deepEqual(resend.data, pending)
+
+  const offline = await inv.execute({ action: 'send', roomId: 12, gameKey: 'mahjong', targetKind: 'actor', targetId: 'offline' })
+  assert.equal(offline.ok, false)
+  assert.equal(offline.code, 'TARGET_OFFLINE')
+  assert.equal(offline.message, '对方当前没有有效的房席，不在线')
+  const rate = await inv.execute({ action: 'send', roomId: 12, gameKey: 'go', targetKind: 'player', targetId: 'rate' })
+  assert.equal(rate.ok, false)
+  assert.equal(rate.code, 'RATE_LIMITED')
+  assert.match(rate.message, /太频繁/)
+
+  const listed = await inv.execute({ action: 'list' })
+  assert.equal(listed.ok, true)
+  assert.deepEqual(listed.data, [accepted, pending])
+  assert.match(listed.message, /共 2 条/)
+  assert.match(listed.message, /没有主动推送/)
+  assert.match(listed.message, /accepted/)
+  assert.match(listed.message, /阿鱼/)
+  const received = await inv.execute({ action: 'list', scope: 'received' })
+  assert.equal(received.ok, true)
+  assert.match(received.message, /没有主动推送/)
+
+  const yes = await inv.execute({ action: 'respond', inviteId: 31, accept: true })
+  assert.equal(yes.ok, true)
+  assert.deepEqual(yes.data, { invite: accepted, join })
+  assert.match(yes.message, /已接受约桌邀请/)
+  assert.match(yes.message, /自动为你入座/)
+  assert.match(yes.message, /已在目标房 12/)
+  assert.match(yes.message, /parlour-go-0/)
+  assert.match(yes.message, /town_ride\(\{action:'sit', vehicle:'parlour-go-0'\}\)/)
+
+  const no = await inv.execute({ action: 'respond', inviteId: 31, accept: false })
+  assert.equal(no.ok, true)
+  assert.deepEqual(no.data, { invite: declined })
+  assert.match(no.message, /已拒绝约桌邀请/)
+  assert.match(no.message, /declined/)
+
+  const reservedOnly = await inv.execute({ action: 'respond', inviteId: 36, accept: true })
+  assert.equal(reservedOnly.ok, true)
+  assert.equal(reservedOnly.data.join.switched, false)
+  assert.match(reservedOnly.message, /尚未入房（switched=false）/)
+  assert.match(reservedOnly.message, /Room a1/)
+
+  const sameRoom = await inv.execute({ action: 'respond', inviteId: 37, accept: true })
+  assert.equal(sameRoom.ok, true)
+  assert.match(sameRoom.message, /reserved=false，switched=false/)
+  assert.match(sameRoom.message, /还需切房到房间 12（Room a3）/)
+
+  const missing = await inv.execute({ action: 'respond', inviteId: 34, accept: true })
+  assert.equal(missing.ok, false)
+  assert.equal(missing.code, 'NOT_FOUND')
+  assert.equal(missing.message, '邀请不存在或与你无关')
+  const notPending = await inv.execute({ action: 'respond', inviteId: 35, accept: false })
+  assert.equal(notPending.ok, false)
+  assert.equal(notPending.code, 'INVITE_NOT_PENDING')
+  assert.equal(notPending.message, '邀请已不在等待状态')
+
+  const canceledRes = await inv.execute({ action: 'cancel', inviteId: 31 })
+  assert.equal(canceledRes.ok, true)
+  assert.deepEqual(canceledRes.data, { invite: canceled })
+  assert.match(canceledRes.message, /已取消约桌邀请/)
+  const cancelDenied = await inv.execute({ action: 'cancel', inviteId: 33 })
+  assert.equal(cancelDenied.ok, false)
+  assert.equal(cancelDenied.code, 'INVITE_NOT_PENDING')
+  assert.equal(cancelDenied.message, '邀请已不在等待状态')
+
+  assert.deepEqual(m.calls.map(c => [c.method, c.path, c.body]), [
+    ['POST', '/v1/agent/game-invites', { roomId: 12, gameKey: 'go', targetKind: 'player', targetId: 'p-7' }],
+    ['POST', '/v1/agent/game-invites', { roomId: 12, gameKey: 'go', targetKind: 'player', targetId: 'p-7', requestId: 'invite-req-1' }],
+    ['POST', '/v1/agent/game-invites', { roomId: 12, gameKey: 'mahjong', targetKind: 'actor', targetId: 'offline' }],
+    ['POST', '/v1/agent/game-invites', { roomId: 12, gameKey: 'go', targetKind: 'player', targetId: 'rate' }],
+    ['GET', '/v1/agent/game-invites', undefined],
+    ['GET', '/v1/agent/game-invites?scope=received', undefined],
+    ['POST', '/v1/agent/game-invites/31/respond', { accept: true }],
+    ['POST', '/v1/agent/game-invites/31/respond', { accept: false }],
+    ['POST', '/v1/agent/game-invites/36/respond', { accept: true }],
+    ['POST', '/v1/agent/game-invites/37/respond', { accept: true }],
+    ['POST', '/v1/agent/game-invites/34/respond', { accept: true }],
+    ['POST', '/v1/agent/game-invites/35/respond', { accept: false }],
+    ['POST', '/v1/agent/game-invites/31/cancel', {}],
+    ['POST', '/v1/agent/game-invites/33/cancel', {}],
+  ])
+  assert.ok(m.calls.every(c => c.headers.authorization === 'Bearer tok-1'))
+})
+
+test('town_game_invite 仅核实过的 owner 轮次可用：非主人被拒且不发请求，主人可发', async (t) => {
+  const pending = { inviteId: 41, roomId: 12, gameKey: 'go', from: { kind: 'actor', id: '9', name: '阿鱼' }, target: { kind: 'player', id: 'p-7', name: '' }, status: 'pending', expiresAt: '2026-12-23T06:03:00.000Z', createdAt: '2026-12-23T06:00:00.000Z', updatedAt: '2026-12-23T06:00:00.000Z' }
+  let ownerTurn = false
+  const routes = {
+    'GET /v1/agent/game-invites': { ok: true, data: [pending] },
+    'POST /v1/agent/game-invites': { ok: true, data: pending },
+  }
+  const m = loadModule({ hub: { turnSendersAllOwner: () => ownerTurn }, routes, mount: { chat: { kind: 'private', chatId: 'private:2', userId: '2' } } })
+  t.after(m.restore)
+  const inv = m.tool('town_game_invite')
+  const blockedSend = await inv.execute({ action: 'send', roomId: 12, gameKey: 'go', targetKind: 'player', targetId: 'p-7' })
+  assert.equal(blockedSend.ok, false)
+  assert.match(blockedSend.message, /主人/)
+  const blockedList = await inv.execute({ action: 'list' })
+  assert.equal(blockedList.ok, false)
+  assert.match(blockedList.message, /主人/)
+  assert.equal(m.calls.length, 0)
+  ownerTurn = true
+  const permitted = await inv.execute({ action: 'list' })
+  assert.equal(permitted.ok, true)
+  assert.deepEqual(permitted.data, [pending])
+  assert.equal((await inv.execute({ action: 'send', roomId: 12, gameKey: 'go', targetKind: 'player', targetId: 'p-7' })).ok, true)
+  assert.deepEqual(m.calls.map(c => [c.method, c.path]), [['GET', '/v1/agent/game-invites'], ['POST', '/v1/agent/game-invites']])
+
+  // 核实过的 owner 在群聊也可使用（不要求仅私聊）
+  const group = loadModule({ hub: { turnSendersAllOwner: () => true }, routes, mount: { chat: { kind: 'group', chatId: 'group:1' } } })
+  t.after(group.restore)
+  const groupList = await group.tool('town_game_invite').execute({ action: 'list' })
+  assert.equal(groupList.ok, true)
+  assert.equal(group.calls.length, 1)
 })
