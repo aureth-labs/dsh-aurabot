@@ -1121,6 +1121,7 @@ export function rideTools({ api, where, observe, ride, pollStatus, isActive, rec
 const DEFAULT_MATCH_POLL = {
   maxPolls: 3,
   intervalMs: 1500,
+  waitSeconds: 2,
 }
 let matchPollConfig = { ...DEFAULT_MATCH_POLL }
 export function _setMatchPollForTest(patch) {
@@ -1287,6 +1288,8 @@ export function gameTools({ lobby, join, match }) {
           }
         }
         const intervalMs = matchPollLimit('intervalMs', 0)
+        // GET /v1/agent/game-match/:ticketId?wait 的单位是秒；客户端保守限制每次最多 5 秒。
+        const waitSeconds = Math.min(5, matchPollLimit('waitSeconds', 0))
         let polls = 0
         let last = null
         while (polls < maxPolls) {
@@ -1295,7 +1298,7 @@ export function gameTools({ lobby, join, match }) {
             const slept = await sleepAbortable(intervalMs, exec?.signal)
             if (!slept) break
           }
-          const r = await match({ game, action: 'status', ticketId }, opts)
+          const r = await match({ game, action: 'status', ticketId }, { ...opts, waitSeconds })
           polls += 1
           if (!r.ok) return r
           if (!validTicket(r.data)) return fail('镇服没有返回有效的匹配票据')

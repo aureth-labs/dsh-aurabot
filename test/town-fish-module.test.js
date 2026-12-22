@@ -1347,7 +1347,7 @@ test('HTTP 快速匹配：入队/有限轮询/取消与提示，轮询有上限'
     'POST /v1/agent/game-match': { ok: true, data: waiting },
     'GET /v1/agent/game-match/7': () => ({ ok: true, data: statusPlan[Math.min(statusCalls++, statusPlan.length - 1)] }),
     'GET /v1/agent/game-match/8': { ok: true, data: { ticketId: 8, gameKey: 'go', state: 'expired', attempts: 4, reason: 'NO_MATCH' } },
-    'GET /v1/agent/game-match/10': { ok: true, data: { ticketId: 10, gameKey: 'mahjong', state: 'reserved', attempts: 1, roomId: 21, vehicle: 'parlour-mahjong-1', switched: false, holdExpiresAt: '2026-12-22T06:00:00.000Z' } },
+    'GET /v1/agent/game-match/10': { ok: true, data: { ticketId: 10, gameKey: 'mahjong', state: 'reserved', attempts: 1, roomId: 21, vehicle: 'parlour-mahjong-1', reserved: true, switched: false, holdExpiresAt: '2026-12-22T06:00:00.000Z' } },
     'GET /v1/agent/game-match/9': new Response(JSON.stringify({ ok: false, error: 'NOT_FOUND', message: '匹配票据不存在或已过期' }), { status: 404, headers: { 'content-type': 'application/json' } }),
     'DELETE /v1/agent/game-match/7': { ok: true },
   } })
@@ -1365,7 +1365,7 @@ test('HTTP 快速匹配：入队/有限轮询/取消与提示，轮询有上限'
   assert.match(enq.message, /每次最多自动查询 3 次/)
   assert.match(enq.message, /120 秒/)
   statusCalls = 0
-  statusPlan = [waiting, { ...waiting, attempts: 1 }, { ticketId: 7, gameKey: 'mahjong', state: 'reserved', attempts: 1, roomId: 15, vehicle: 'parlour-mahjong-2', switched: true, holdExpiresAt: '2026-12-22T06:00:00.000Z' }]
+  statusPlan = [waiting, { ...waiting, attempts: 1 }, { ticketId: 7, gameKey: 'mahjong', state: 'reserved', attempts: 1, roomId: 15, vehicle: 'parlour-mahjong-2', reserved: false, switched: true, holdExpiresAt: '2026-12-22T06:00:00.000Z' }]
   const matched = await gameMatch.execute({ game: 'mahjong', action: 'status', ticketId: 7 })
   assert.equal(matched.ok, true)
   assert.equal(matched.data.state, 'reserved')
@@ -1398,12 +1398,26 @@ test('HTTP 快速匹配：入队/有限轮询/取消与提示，轮询有上限'
   assert.match(notFound.message, /票据不存在/)
   assert.deepEqual(m.calls.map(c => [c.method, c.path, c.body]), [
     ['POST', '/v1/agent/game-match', { gameKey: 'mahjong' }],
-    ['GET', '/v1/agent/game-match/7', undefined], ['GET', '/v1/agent/game-match/7', undefined], ['GET', '/v1/agent/game-match/7', undefined],
-    ['GET', '/v1/agent/game-match/7', undefined], ['GET', '/v1/agent/game-match/7', undefined], ['GET', '/v1/agent/game-match/7', undefined],
-    ['GET', '/v1/agent/game-match/8', undefined],
-    ['GET', '/v1/agent/game-match/10', undefined],
+    ['GET', '/v1/agent/game-match/7?wait=2', undefined], ['GET', '/v1/agent/game-match/7?wait=2', undefined], ['GET', '/v1/agent/game-match/7?wait=2', undefined],
+    ['GET', '/v1/agent/game-match/7?wait=2', undefined], ['GET', '/v1/agent/game-match/7?wait=2', undefined], ['GET', '/v1/agent/game-match/7?wait=2', undefined],
+    ['GET', '/v1/agent/game-match/8?wait=2', undefined],
+    ['GET', '/v1/agent/game-match/10?wait=2', undefined],
     ['DELETE', '/v1/agent/game-match/7', undefined],
-    ['GET', '/v1/agent/game-match/9', undefined],
+    ['GET', '/v1/agent/game-match/9?wait=2', undefined],
   ])
   assert.ok(m.calls.every(c => c.headers.authorization === 'Bearer tok-1'))
+})
+
+test('HTTP 快速匹配：长轮询 wait 以秒传递且客户端上限为 5 秒', async t => {
+  _setMatchPollForTest({ maxPolls: 1, intervalMs: 0, waitSeconds: 99 })
+  t.after(() => _setMatchPollForTest())
+  const done = { ticketId: 7, gameKey: 'mahjong', state: 'done', attempts: 1, roomId: 15, vehicle: 'parlour-mahjong-2', switched: true }
+  const m = loadModule({ routes: { 'GET /v1/agent/game-match/7': { ok: true, data: done } } })
+  t.after(m.restore)
+  const gameMatch = m.tool('town_game_match')
+  const r = await gameMatch.execute({ game: 'mahjong', action: 'status', ticketId: 7 })
+  assert.equal(r.ok, true)
+  assert.equal(r.data.state, 'done')
+  assert.match(r.message, /快速匹配已完成/)
+  assert.deepEqual(m.calls.map(c => [c.method, c.path]), [['GET', '/v1/agent/game-match/7?wait=5']])
 })

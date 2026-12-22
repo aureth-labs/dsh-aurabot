@@ -245,11 +245,15 @@ export default {
             gameKey: body.game,
             ...(body.excludeRoomIds?.length ? { excludeRoomIds: body.excludeRoomIds } : {}),
           }, opts),
-          match: (body, opts) => body.action === 'enqueue'
-            ? call('POST', '/v1/agent/game-match', { gameKey: body.game }, opts)
-            : body.action === 'status'
-              ? call('GET', `/v1/agent/game-match/${body.ticketId}`, undefined, opts)
-              : call('DELETE', `/v1/agent/game-match/${body.ticketId}`, undefined, opts),
+          match: (body, opts) => {
+            if (body.action === 'enqueue') return call('POST', '/v1/agent/game-match', { gameKey: body.game }, opts)
+            if (body.action === 'status') {
+              // wait 单位是秒（服务端钳制 0..30），客户端传 0..5。
+              const waitSeconds = Number.isSafeInteger(opts?.waitSeconds) ? Math.min(5, Math.max(0, opts.waitSeconds)) : 0
+              return call('GET', `/v1/agent/game-match/${body.ticketId}?wait=${waitSeconds}`, undefined, opts)
+            }
+            return call('DELETE', `/v1/agent/game-match/${body.ticketId}`, undefined, opts)
+          },
         }),
         ...economyTools({
           recheck,

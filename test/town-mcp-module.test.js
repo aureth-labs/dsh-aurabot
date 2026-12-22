@@ -1114,7 +1114,7 @@ test('MCP 快速匹配：enqueue/有限轮询/cancel、参数校验、错误透�
 
   statusPlan = [
     { ...waiting, position: 1 },
-    { ticketId: 7, gameKey: 'mahjong', state: 'reserved', attempts: 1, roomId: 18, vehicle: 'parlour-go-0', switched: true, holdExpiresAt: '2026-12-22T13:55:00.000Z', reservationExpiresAt: '2026-12-22T14:00:00.000Z' },
+    { ticketId: 7, gameKey: 'mahjong', state: 'reserved', attempts: 1, roomId: 18, vehicle: 'parlour-go-0', reserved: false, switched: true, holdExpiresAt: '2026-12-22T13:55:00.000Z', reservationExpiresAt: '2026-12-22T14:00:00.000Z' },
   ]
   let before = calls().length
   const reserved = await tool.execute({ game: 'mahjong', action: 'status', ticketId: 7 })
@@ -1152,7 +1152,7 @@ test('MCP 快速匹配：enqueue/有限轮询/cancel、参数校验、错误透�
   assert.match(stale.message, /STALE/)
   assert.match(stale.message, /预留已失效并释放/)
 
-  statusPlan = [{ ticketId: 7, gameKey: 'mahjong', state: 'reserved', attempts: 1, roomId: 21, vehicle: 'parlour-mahjong-1', switched: false, holdExpiresAt: '2026-12-22T13:55:00.000Z' }]
+  statusPlan = [{ ticketId: 7, gameKey: 'mahjong', state: 'reserved', attempts: 1, roomId: 21, vehicle: 'parlour-mahjong-1', reserved: true, switched: false, holdExpiresAt: '2026-12-22T13:55:00.000Z' }]
   const pendingSwitch = await tool.execute({ game: 'mahjong', action: 'status', ticketId: 7 })
   assert.equal(pendingSwitch.ok, true)
   assert.match(pendingSwitch.message, /尚未在该房间/)
