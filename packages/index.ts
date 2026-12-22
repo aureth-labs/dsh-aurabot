@@ -35,6 +35,7 @@ import * as moduleWish from './modules/module-wish/index.ts'
 import * as autotelic from './modules/autotelic/index.ts'
 import * as song from './modules/song/index.ts'
 import * as video from './modules/video/index.ts'
+import * as videoUnderstand from './modules/video-understand/index.ts'
 import * as gifToGrid from './modules/gif-to-grid/index.ts'
 import * as imageRecovery from './modules/image-recovery/index.ts'
 import * as sandbox from './adapters/sandbox/index.ts'
@@ -71,6 +72,7 @@ const entries: Array<[string, Record<string, any>]> = [
   ['autotelic', autotelic],
   ['song', song],
   ['video', video],
+  ['video-understand', videoUnderstand],
   ['gif-to-grid', gifToGrid],
   ['image-recovery', imageRecovery],
 ]

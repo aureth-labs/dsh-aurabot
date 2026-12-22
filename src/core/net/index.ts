@@ -38,6 +38,8 @@ export interface FetchOptions {
 
   fetchImpl?: typeof fetch
 
+  headers?: Record<string, string>
+
   cache?: boolean
 
   mediaCache?: MediaCache
@@ -273,7 +275,7 @@ export async function fetchGuarded(url: string, o: GuardedOptions = {}): Promise
     const timeout = AbortSignal.timeout(o.timeoutMs ?? 20000)
     const signal = o.signal ? AbortSignal.any([o.signal, timeout]) : timeout
     const mode = currentSsrpMode()
-    const request = { signal, redirect: 'manual' as const, dispatcher: publicAgents[mode] }
+    const request = { signal, redirect: 'manual' as const, dispatcher: publicAgents[mode], headers: o.headers }
     let r: Response
     try {
       r = await fetchImpl(current, request)
