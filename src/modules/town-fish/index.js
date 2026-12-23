@@ -268,6 +268,20 @@ export default {
             if (body.action === 'respond') return call('POST', `/v1/agent/game-invites/${body.inviteId}/respond`, { accept: body.accept }, writeOpts)
             return call('POST', `/v1/agent/game-invites/${body.inviteId}/cancel`, {}, writeOpts)
           },
+          records: (body, opts) => {
+            const q = new URLSearchParams()
+            if (body.game !== undefined) q.set('gameKey', body.game)
+            if (body.page !== undefined) q.set('page', String(body.page))
+            if (body.pageSize !== undefined) q.set('pageSize', String(body.pageSize))
+            const qs = q.toString()
+            return call('GET', `/v1/agent/game-records${qs ? `?${qs}` : ''}`, undefined, opts)
+          },
+          stats: (body, opts) => {
+            const q = new URLSearchParams()
+            if (body.game !== undefined) q.set('gameKey', body.game)
+            const qs = q.toString()
+            return call('GET', `/v1/agent/game-records/summary${qs ? `?${qs}` : ''}`, undefined, opts)
+          },
         }),
         ...economyTools({
           recheck,

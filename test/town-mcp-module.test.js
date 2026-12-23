@@ -105,7 +105,7 @@ test('镇服 MCP 工具与共用动作齐备且符合命名规范', (t) => {
     'town_journal', 'town_chat', 'town_next_turn',
     'town_request_turn', 'town_reply', 'town_call', 'town_move', 'town_follow', 'town_fish_once',
     'town_action_status', 'town_stop', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_minigames', 'town_parlour',
-    'town_game_lobby', 'town_game_join', 'town_game_match', 'town_game_invite',
+    'town_game_lobby', 'town_game_join', 'town_game_match', 'town_game_invite', 'town_game_records', 'town_game_stats',
     'town_prices', 'town_wallet', 'town_shop', 'town_shop_buy', 'town_sell', 'town_buy_rod', 'town_withdraw_sign', 'town_claim',
   ])
   for (const def of m.tools) {
@@ -1375,4 +1375,167 @@ test('MCP 约桌邀请四 action：参数提交、join 回传、错误透传，�
   assert.equal(blocked.ok, false)
   assert.match(blocked.message, /主人/)
   assert.equal(denied.calls.length, 0)
+})
+
+test('MCP 战绩与统计：schema、分页筛选、本地校验失败、town_call 黑名单与镇服错误透传', async (t) => {
+  const goRecord = {
+    resultId: 101, gameKey: 'go', outcome: 'finished', resultText: '黑方 3.5 子胜', roomId: 7, roomNo: 12, vehicle: 'parlour-go-1',
+    startedAt: '2026-12-23T02:00:00.000Z', endedAt: '2026-12-23T02:10:00.000Z', durationSeconds: 600,
+    me: { seat: 0, outcome: 'win', rank: 1, score: 3.5 },
+    players: [
+      { seat: 0, nickname: '小满', outcome: 'win', rank: 1, score: 3.5 },
+      { seat: 1, nickname: '阿鱼', outcome: 'loss', rank: 2, score: -3.5 },
+    ],
+  }
+  const abortedRecord = {
+    resultId: 102, gameKey: 'mahjong', outcome: 'aborted', resultText: '房主关闭牌桌', roomId: 8, roomNo: null, vehicle: 'parlour-mahjong-0',
+    startedAt: '2026-12-23T03:00:00.000Z', endedAt: '2026-12-23T03:01:00.000Z', durationSeconds: 60,
+    me: { seat: 1, outcome: 'aborted', rank: null, score: null },
+    players: [
+      { seat: 0, nickname: '甲', outcome: 'aborted', rank: null, score: null },
+      { seat: 1, nickname: '乙', outcome: 'aborted', rank: null, score: null },
+    ],
+  }
+  const allPage = { items: [goRecord, abortedRecord], total: 2, page: 1, pageSize: 10 }
+  const filteredPage = { items: [goRecord], total: 1, page: 1, pageSize: 5 }
+  const pagedPage = { items: [goRecord], total: 3, page: 2, pageSize: 2 }
+  const goStats = { played: 2, wins: 1, losses: 1, draws: 0, aborted: 0 }
+  const allStats = {
+    played: 5, wins: 3, losses: 1, draws: 1, aborted: 1,
+    byGame: {
+      go: goStats,
+      mahjong: { played: 1, wins: 1, losses: 0, draws: 0, aborted: 1 },
+      landlord: { played: 2, wins: 1, losses: 0, draws: 1, aborted: 0 },
+    },
+  }
+  const m = loadModule({ mcp: { handlers: {
+    town_game_records: (args) => {
+      if (args.game === 'wolf') return { ok: false, error: 'NOT_FOUND', message: '没有该玩法的战绩' }
+      if (args.page === 2) return { ok: true, data: pagedPage }
+      if (args.game !== undefined || args.pageSize !== undefined) return { ok: true, data: filteredPage }
+      return { ok: true, data: allPage }
+    },
+    town_game_stats: (args) => {
+      if (args.game === 'mahjong') return { ok: false, error: 'NOT_FOUND', message: '没有该玩法的统计' }
+      if (args.game === 'go') return { ok: true, data: goStats }
+      return { ok: true, data: allStats }
+    },
+  } } })
+  t.after(m.restore)
+  const games = ['go', 'mahjong', 'landlord', 'bluff', 'wolf']
+  const rec = m.tool('town_game_records')
+  const rp = rec.parameters
+  assert.equal(rp.type, 'object')
+  assert.equal(rp.additionalProperties, false)
+  assert.deepEqual(Object.keys(rp.properties), ['game', 'page', 'pageSize'])
+  assert.deepEqual(rp.properties.game.enum, games)
+  assert.equal(rp.properties.page.type, 'integer')
+  assert.equal(rp.properties.page.minimum, 1)
+  assert.equal(rp.properties.pageSize.type, 'integer')
+  assert.equal(rp.properties.pageSize.minimum, 1)
+  assert.equal(rp.properties.pageSize.maximum, 50)
+  assert.deepEqual(rp.required, [])
+  const stp = m.tool('town_game_stats').parameters
+  assert.equal(stp.type, 'object')
+  assert.equal(stp.additionalProperties, false)
+  assert.deepEqual(Object.keys(stp.properties), ['game'])
+  assert.deepEqual(stp.properties.game.enum, games)
+  assert.deepEqual(stp.required, [])
+
+  const badRecords = [
+    { game: 'chess' }, { game: 'GO' }, { game: 1 }, { game: null },
+    { page: 0 }, { page: -1 }, { page: 1.5 }, { page: '1' }, { page: Number.NaN }, { page: Number.POSITIVE_INFINITY }, { page: null },
+    { pageSize: 0 }, { pageSize: -1 }, { pageSize: 51 }, { pageSize: 1.5 }, { pageSize: '10' }, { pageSize: Number.NaN }, { pageSize: Number.POSITIVE_INFINITY }, { pageSize: null },
+    { extra: 1 }, { game: 'go', userId: 'x' },
+  ]
+  for (const bad of badRecords) {
+    const r = await rec.execute(bad)
+    assert.equal(r.ok, false, JSON.stringify(bad))
+    assert.equal(r.code, 'INVALID_PAYLOAD', JSON.stringify(bad))
+    assert.ok(typeof r.message === 'string' && r.message.length > 0, JSON.stringify(bad))
+  }
+  const statsTool = m.tool('town_game_stats')
+  for (const bad of [{ game: 'chess' }, { game: 'GO' }, { game: 1 }, { game: null }, { page: 1 }, { extra: 1 }]) {
+    const r = await statsTool.execute(bad)
+    assert.equal(r.ok, false, JSON.stringify(bad))
+    assert.equal(r.code, 'INVALID_PAYLOAD', JSON.stringify(bad))
+    assert.ok(typeof r.message === 'string' && r.message.length > 0, JSON.stringify(bad))
+  }
+  for (const name of ['town_game_records', 'town_game_stats', ' town_game_records']) {
+    const r = await m.tool('town_call').execute({ tool: name })
+    assert.equal(r.ok, false, name)
+    assert.match(r.message, /勿通过 town_call 透传/)
+  }
+  assert.equal(m.calls.length, 0)
+
+  const all = await rec.execute({})
+  assert.equal(all.ok, true)
+  assert.deepEqual(all.data, allPage)
+  assert.match(all.message, /我的战绩：第 1 页（每页 10 条，共 2 条）；本页 2 局：胜 1、负 0、和 0、中止 1。/)
+  const filtered = await rec.execute({ game: 'go', page: 1, pageSize: 5 })
+  assert.equal(filtered.ok, true)
+  assert.deepEqual(filtered.data, filteredPage)
+  assert.match(filtered.message, /^go 我的战绩：第 1 页（每页 5 条，共 1 条）；本页 1 局：胜 1、负 0、和 0、中止 0。/)
+  const paged = await rec.execute({ page: 2, pageSize: 2 })
+  assert.equal(paged.ok, true)
+  assert.deepEqual(paged.data, pagedPage)
+  assert.match(paged.message, /^我的战绩：第 2 页（每页 2 条，共 3 条）；本页 1 局：胜 1、负 0、和 0、中止 0。/)
+  const onlyGame = await rec.execute({ game: 'go' })
+  assert.equal(onlyGame.ok, true)
+  assert.deepEqual(onlyGame.data, filteredPage)
+  const recError = await rec.execute({ game: 'wolf' })
+  assert.equal(recError.ok, false)
+  assert.equal(recError.code, 'NOT_FOUND')
+  assert.equal(recError.message, '没有该玩法的战绩')
+
+  const statsAll = await statsTool.execute({})
+  assert.equal(statsAll.ok, true)
+  assert.deepEqual(statsAll.data, allStats)
+  assert.match(statsAll.message, /我的战绩统计：有效 5 局（胜 3、负 1、和 1），中止 1 局（不计入 played）。/)
+  assert.match(statsAll.message, /分玩法：.*go：有效 2 局（胜 1、负 1、和 0），中止 0 局/)
+  assert.match(statsAll.message, /mahjong：有效 1 局（胜 1、负 0、和 0），中止 1 局/)
+  assert.doesNotMatch(statsAll.message, /bluff：/)
+  const statsGo = await statsTool.execute({ game: 'go' })
+  assert.equal(statsGo.ok, true)
+  assert.deepEqual(statsGo.data, goStats)
+  assert.match(statsGo.message, /^go 我的战绩统计：有效 2 局（胜 1、负 1、和 0），中止 0 局（不计入 played）。$/)
+  assert.doesNotMatch(statsGo.message, /分玩法/)
+  const statsError = await statsTool.execute({ game: 'mahjong' })
+  assert.equal(statsError.ok, false)
+  assert.equal(statsError.code, 'NOT_FOUND')
+  assert.equal(statsError.message, '没有该玩法的统计')
+
+  assert.deepEqual(m.calls.filter(c => c.body.method === 'tools/call').map(c => ({ name: c.body.params.name, arguments: c.body.params.arguments })), [
+    { name: 'town_game_records', arguments: {} },
+    { name: 'town_game_records', arguments: { game: 'go', page: 1, pageSize: 5 } },
+    { name: 'town_game_records', arguments: { page: 2, pageSize: 2 } },
+    { name: 'town_game_records', arguments: { game: 'go' } },
+    { name: 'town_game_records', arguments: { game: 'wolf' } },
+    { name: 'town_game_stats', arguments: {} },
+    { name: 'town_game_stats', arguments: { game: 'go' } },
+    { name: 'town_game_stats', arguments: { game: 'mahjong' } },
+  ])
+  assert.deepEqual(allPage.items, [goRecord, abortedRecord])
+})
+
+test('MCP 战绩只读工具不加主人闸：非主人私聊也能查询', async (t) => {
+  const emptyPage = { items: [], total: 0, page: 1, pageSize: 10 }
+  const emptyStats = { played: 0, wins: 0, losses: 0, draws: 0, aborted: 0, byGame: {} }
+  const m = loadModule({
+    mount: { chat: { kind: 'private', chatId: 'private:2', userId: '2' } },
+    mcp: { handlers: {
+      town_game_records: () => ({ ok: true, data: emptyPage }),
+      town_game_stats: () => ({ ok: true, data: emptyStats }),
+    } },
+  })
+  t.after(m.restore)
+  const rec = await m.tool('town_game_records').execute({})
+  assert.equal(rec.ok, true)
+  assert.deepEqual(rec.data, emptyPage)
+  assert.match(rec.message, /暂无战绩记录/)
+  assert.match(rec.message, /第 1 页（每页 10 条，共 0 条）/)
+  const stats = await m.tool('town_game_stats').execute({})
+  assert.equal(stats.ok, true)
+  assert.deepEqual(stats.data, emptyStats)
+  assert.match(stats.message, /有效 0 局（胜 0、负 0、和 0），中止 0 局/)
 })

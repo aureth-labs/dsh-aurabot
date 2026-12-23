@@ -233,6 +233,12 @@ export function rodStatus(r) {
 }
 
 const PARLOUR_GAMES = ['go', 'mahjong', 'landlord', 'bluff', 'wolf']
+const gameQueryInput = message => ({ ok: false, code: 'INVALID_PAYLOAD', message })
+
+function validGameStats(d) {
+  return !!d && typeof d === 'object'
+    && ['played', 'wins', 'losses', 'draws', 'aborted'].every(k => Number.isSafeInteger(d[k]) && d[k] >= 0)
+}
 
 export function parlourTools({ catalog, table, recheck }) {
   return [
@@ -1217,7 +1223,7 @@ function describeInviteJoin(join) {
   return `已为你保留房间 ${join.roomId} 的座位 ${vehicle || '?'}${hold}，但未改动你的房席（reserved=false，switched=false），还需切房到房间 ${join.roomId}（Room a3）；${sit}。`
 }
 
-export function gameTools({ lobby, join, match, invite }) {
+export function gameTools({ lobby, join, match, invite, records, stats }) {
   return [
     defineTool({
       name: 'town_game_lobby',
@@ -1428,6 +1434,86 @@ export function gameTools({ lobby, join, match, invite }) {
         const d = r.data
         if (!d || typeof d !== 'object' || !validInvite(d.invite)) return fail('镇服没有返回有效的邀请结果')
         return { ...r, message: `已取消约桌邀请：${describeInvite(d.invite)}` }
+      },
+    }),
+    defineTool({
+      name: 'town_game_records',
+      description: '查看「我的」游戏战绩（只读，仅本人：玩家账号跨设备/会话归并，角色战绩不并入主人账号）。可按玩法筛选并分页，返回本局结果与全体参赛者投影；不提供积分、排行或他人战绩。',
+      properties: {
+        game: { type: 'string', enum: PARLOUR_GAMES, description: '可选：玩法筛选（go、mahjong、landlord、bluff、wolf），不传为全部玩法' },
+        page: { type: 'integer', minimum: 1, description: '可选：页码，从 1 开始，默认 1' },
+        pageSize: { type: 'integer', minimum: 1, maximum: 50, description: '可选：每页条数，1 至 50，默认 10' },
+      },
+      execute: async (args, exec) => {
+        if (Object.keys(args).some(k => !['game', 'page', 'pageSize'].includes(k))) {
+          return gameQueryInput('战绩查询只接受 game、page、pageSize 三个可选参数')
+        }
+        const { game, page, pageSize } = args
+        if (game !== undefined && !PARLOUR_GAMES.includes(game)) {
+          return gameQueryInput('game 须为 go、mahjong、landlord、bluff 或 wolf 之一')
+        }
+        if (page !== undefined && (!Number.isSafeInteger(page) || page < 1)) {
+          return gameQueryInput('page 须为正整数')
+        }
+        if (pageSize !== undefined && (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 50)) {
+          return gameQueryInput('pageSize 须为 1 至 50 的整数')
+        }
+        const body = {
+          ...(game !== undefined ? { game } : {}),
+          ...(page !== undefined ? { page } : {}),
+          ...(pageSize !== undefined ? { pageSize } : {}),
+        }
+        const r = await records(body, { signal: exec?.signal })
+        if (!r.ok) return r
+        const d = r.data
+        if (!d || typeof d !== 'object' || !Array.isArray(d.items)
+          || !Number.isSafeInteger(d.total) || d.total < 0
+          || !Number.isSafeInteger(d.page) || d.page < 1
+          || !Number.isSafeInteger(d.pageSize) || d.pageSize < 1) {
+          return fail('镇服没有返回有效的战绩列表（需要 items、total、page、pageSize）')
+        }
+        const counts = { win: 0, loss: 0, draw: 0, aborted: 0 }
+        for (const item of d.items) {
+          const outcome = item && item.me && item.me.outcome
+          if (Object.hasOwn(counts, outcome)) counts[outcome] += 1
+        }
+        const scope = `第 ${d.page} 页（每页 ${d.pageSize} 条，共 ${d.total} 条）`
+        const message = d.items.length
+          ? `${game ? game + ' ' : ''}我的战绩：${scope}；本页 ${d.items.length} 局：胜 ${counts.win}、负 ${counts.loss}、和 ${counts.draw}、中止 ${counts.aborted}。明细见 data.items。`
+          : `${game ? game + ' ' : ''}暂无战绩记录（${scope}）。`
+        return { ...r, message }
+      },
+    }),
+    defineTool({
+      name: 'town_game_stats',
+      description: '查看「我的」游戏战绩统计（只读，仅本人）。不传 game 时汇总全部玩法并返回 byGame 分玩法统计；传 game 时只统计该玩法且不返回 byGame。中止局数不计入 played。',
+      properties: {
+        game: { type: 'string', enum: PARLOUR_GAMES, description: '可选：玩法筛选（go、mahjong、landlord、bluff、wolf），不传为全部玩法' },
+      },
+      execute: async (args, exec) => {
+        if (Object.keys(args).some(k => k !== 'game')) {
+          return gameQueryInput('战绩统计只接受可选的 game 参数')
+        }
+        const { game } = args
+        if (game !== undefined && !PARLOUR_GAMES.includes(game)) {
+          return gameQueryInput('game 须为 go、mahjong、landlord、bluff 或 wolf 之一')
+        }
+        const r = await stats({ ...(game !== undefined ? { game } : {}) }, { signal: exec?.signal })
+        if (!r.ok) return r
+        const d = r.data
+        if (!validGameStats(d)) {
+          return fail('镇服没有返回有效的战绩统计（需要 played、wins、losses、draws、aborted）')
+        }
+        let detail = ''
+        if (game === undefined && d.byGame && typeof d.byGame === 'object') {
+          const lines = PARLOUR_GAMES.filter(g => validGameStats(d.byGame[g])).map(g => {
+            const s = d.byGame[g]
+            return `${g}：有效 ${s.played} 局（胜 ${s.wins}、负 ${s.losses}、和 ${s.draws}），中止 ${s.aborted} 局`
+          })
+          if (lines.length) detail = '\n分玩法：' + lines.join('；')
+        }
+        const message = `${game ? game + ' ' : ''}我的战绩统计：有效 ${d.played} 局（胜 ${d.wins}、负 ${d.losses}、和 ${d.draws}），中止 ${d.aborted} 局（不计入 played）。${detail}`
+        return { ...r, message }
       },
     }),
   ]

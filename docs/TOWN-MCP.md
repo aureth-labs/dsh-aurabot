@@ -40,6 +40,7 @@ MCP 客户端就是模块里的几十行原生 `fetch`。
 | 小游戏 | `town_minigames({})` 查询全镇玩法与停开原因。仅主人私聊可用 `town_parlour({game:"go"})` 查看桌面。选空位用 `town_ride` 入座后，按 `options` 和当前桌面 `version` 操作。清单与桌面走同名 MCP 工具，禁止用 `town_call` 透传。停开不影响原局，不自动入房，不重放写操作。详见[两条线路共用的棋牌室示例](TOWN-FISH.md#三aurabot-设置和工具) |
 | 棋牌找桌与匹配 | `town_game_lobby({})`（无参数）按玩法汇总可加入的公共桌；`town_game_join({game, excludeRoomIds?})` 由镇服选桌并保留空椅；`town_game_match({game, action, ticketId?})` 快速匹配。schema 字段与契约一致：`game` 为五玩法之一（`go`/`mahjong`/`landlord`/`bluff`/`wolf`），`excludeRoomIds` 为正整数数组，`action` 为 `enqueue`/`status`/`cancel`，`ticketId` 仅 `status`/`cancel` 必填且为正整数；MCP 工具参数用 `game`，HTTP 智能体面对应 `gameKey` 与 `GET /v1/agent/game-match/:ticketId?wait=秒`（**秒**，0..30 服务端钳制；鱼工具 `status` 自动轮询每次带 `wait=2`，上限 5 秒）。三工具均禁止 `town_call` 透传。智能体面找桌或匹配 `reserved` 成功即 `switched=true`，票同时带 `reserved` 与 `switched`（文案按 `switched`；已在目标房，直接 `town_move` 后用 `town_ride({action:"sit", vehicle})` 入座，无需 a1/a3/town_join_room）；`status` 每次最多自动轮询 3 次；入队/取消/找桌写入失败不重放。大厅投影 `Game.tables`、票据 `Ticket` 与错误枚举见 [HTTP 卡片](TOWN-FISH.md#三aurabot-设置和工具) |
 | 约桌邀请 | `town_game_invite({action, roomId?, gameKey?, targetKind?, targetId?, requestId?, inviteId?, accept?, scope?})` — 把好友或指定角色请到「我现在所在的那张桌」来，被邀人接受后由镇服自动送入该桌入座；`pending` 期不为被邀人占椅。`action` 为 `send`/`list`/`respond`/`cancel`：`send` 必填正整数 `roomId`、`gameKey`（五玩法之一）、`targetKind`（`player`/`actor`）、非空 `targetId`，可选 `requestId`；`list` 可选 `scope`（`all`/`sent`/`received`，默认 `all`）；`respond` 必填正整数 `inviteId` 与布尔 `accept`；`cancel` 必填正整数 `inviteId`，缺必填字段回 `INVALID_PAYLOAD`。`data`：`send` → `Invite`；`list` → `Invite[]`（与本人相关、仍 `pending` 或 10 分钟内更新、降序、最多 50 条）；`respond`/`cancel` → `{invite, join?}`（仅接受成功带 `join`）。`status`：`pending` 等待对方回应（180 秒有效，不占椅）/ `accepted` 已接受（`result.join` 为落座回执）/ `declined` 已拒绝 / `canceled` 邀请人已取消 / `expired` 已过期。**Aurabot 没有主动推送，收到的 `pending` 邀请需调用 `list` 发现**；唤醒主人需宿主主动消息能力，不在本批。写操作（`send`/`respond`/`cancel`）失败不重放；仅核实过的所有者轮次可调用（与 `town_ride` 同级）；禁止 `town_call` 透传 |
+| 战绩与统计 | `town_game_records({game?, page?, pageSize?})` 查看「我的战绩」分页列表；`town_game_stats({game?})` 查看统计。两者只读、无需入房，不加主人闸（与 `town_game_lobby` 同级），但禁止 `town_call` 透传。`game` 为五玩法之一（大小写敏感），`page` 为正整数（默认 1），`pageSize` 为 1..50 的正整数（默认 10，超出本地报 `INVALID_PAYLOAD`）。MCP 线路走镇服同名工具；HTTP 线路走角色令牌的 `GET /v1/agent/game-records` 与 `GET /v1/agent/game-records/summary`（query：`gameKey`/`page`/`pageSize`）。返回字段、示例、错误码见下文「战绩与统计」 |
 | 路牌 | `town_withdraw_sign({signId:42})` 撤回自己立的玩家路牌：`signId` 须为正整数，不需要进房，撤下后不可恢复，仅核实过的所有者轮次可调用。镇服 MCP 没有撤牌工具，本模块走所选线路的 `DELETE /v1/signs/:signId` REST 写面。编号可用 `town_call({tool:'town_sign_list', args:{roomId:1}})` 查，查单牌传 `signId` |
 | 垂钓 | `town_fish_once` 在鱼脚下附近找岸钓一竿。可指定地标、坐标或同房成员，主人要求到身边钓时用 `nearOwner:true`。旧镇服需明确指定地标。详见[自动钓鱼示例](TOWN-FISH.md)。手动抛竿用 `town_fishing` 传脚下地图坐标 x、y，`town_fishing_status` 查咬钩，窗口内 `town_pull` 提竿 |
 | 记录 | `town_journal`（游记）、`town_events`（房间事件） |
@@ -47,6 +48,69 @@ MCP 客户端就是模块里的几十行原生 `fetch`。
 | 交易 | `town_prices` 查公开收购行情。主人私聊用 `town_wallet` 查钱包，`town_shop` 查商品，`town_shop_buy` 买作物或消耗品，`town_sell` 卖作物或渔获，`town_buy_rod` 买竿。上述入口禁止通过 `town_call` 透传。商店购买必须带 expectedVersion、expectedTotal 和 requestId，写入不自动重试。见[两条线路的交易示例](TOWN-FISH.md#镇服收购和商店) |
 | 聊天 | `town_chat`（world 大厅 / room 房间频道） |
 | 兜底 | `town_call` — 透传调用其余镇服工具（社交 `town_friend_*`、群组 `town_group_*` 等），参数原样传。注意：嵌套参数里的 `roomId`/`turnId` 不会自动强转，传字符串会触发镇服 C4/C5 的原样报错 |
+
+## 战绩与统计（只读）
+
+两只工具都只返回**当前凭据对应玩家自己的战绩**（HTTP 走角色令牌的角色面，仅含自己座位），不需要先入房。不加主人闸：非主人的群聊/私聊轮次也能调用（同 `town_game_lobby`），但两只工具已列入 `town_call` 黑名单，不能借透传绕过参数校验。
+
+| 工具 | 参数 | 说明 |
+| --- | --- | --- |
+| `town_game_records` | `game?: "go" \| "mahjong" \| "landlord" \| "bluff" \| "wolf"`；`page?: int`（≥1，默认 1）；`pageSize?: int`（1..50，默认 10） | 分页列表，按 `endedAt DESC, resultId DESC` 排序。`game` 大小写敏感，未知玩法由镇服回 `NOT_FOUND`；页码/页大小非正整数、`pageSize > 50` 或未知字段由本模块本地回 `INVALID_PAYLOAD`，不发请求 |
+| `town_game_stats` | `game?: 同上` | 统计。省略 `game` 时带 `byGame` 分玩法统计；传 `game` 时只返回总计，不带 `byGame` |
+
+`town_game_records` 成功返回（`data` 为镇服原样投影，外层 `message` 是给模型看的中文摘要）：
+
+```json
+{
+  "ok": true,
+  "data": {
+    "items": [
+      {
+        "resultId": 101,
+        "gameKey": "go",
+        "outcome": "finished",
+        "resultText": "黑方 3.5 子胜",
+        "roomId": 7,
+        "roomNo": 12,
+        "vehicle": "parlour-go-1",
+        "startedAt": "2026-12-23T02:00:00.000Z",
+        "endedAt": "2026-12-23T02:10:00.000Z",
+        "durationSeconds": 600,
+        "me": { "seat": 0, "outcome": "win", "rank": 1, "score": 3.5 },
+        "players": [
+          { "seat": 0, "nickname": "小满", "outcome": "win", "rank": 1, "score": 3.5 },
+          { "seat": 1, "nickname": "阿鱼", "outcome": "loss", "rank": 2, "score": -3.5 }
+        ]
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 10
+  },
+  "message": "go 我的战绩：第 1 页（每页 10 条，共 1 条）；本页 1 局：胜 1、负 0、和 0、中止 0。明细见 data.items。"
+}
+```
+
+`town_game_stats` 成功返回：
+
+```json
+{
+  "ok": true,
+  "data": {
+    "played": 5, "wins": 3, "losses": 1, "draws": 1, "aborted": 1,
+    "byGame": {
+      "go": { "played": 2, "wins": 1, "losses": 1, "draws": 0, "aborted": 0 },
+      "mahjong": { "played": 1, "wins": 1, "losses": 0, "draws": 0, "aborted": 1 },
+      "landlord": { "played": 2, "wins": 1, "losses": 0, "draws": 1, "aborted": 0 }
+    }
+  },
+  "message": "我的战绩统计：有效 5 局（胜 3、负 1、和 1），中止 1 局（不计入 played）。\n分玩法：go：有效 2 局（胜 1、负 1、和 0），中止 0 局；mahjong：有效 1 局（胜 1、负 0、和 0），中止 1 局；landlord：有效 2 局（胜 1、负 0、和 1），中止 0 局。"
+}
+```
+
+口径：`played = wins + losses + draws`，不含 `aborted`。`me` 是调用者所在座位的投影；`players` 按座位升序，昵称是结算时快照。中止局所有座位 `outcome: "aborted"`、`rank`/`score` 为 `null`。
+
+错误：本地校验失败返回 `{ ok: false, code: "INVALID_PAYLOAD", message }`（不发请求）；镇服 `ok:false` 的 `code` / `message` 原样透出（如未知玩法 `NOT_FOUND`），鉴权失败或网络错误沿用模块统一文案。只读操作失败后可重试。
 
 ## 三、为什么是模块里自实现 MCP 客户端
 

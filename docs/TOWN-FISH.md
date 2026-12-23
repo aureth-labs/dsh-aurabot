@@ -85,11 +85,64 @@ curl -X POST https://town.example.com/v1/agent/claim \
 - `town_game_join({game:"mahjong"})` — 由镇服代为选桌，客户端不自行挑桌。HTTP 走智能体面 `POST /v1/agent/game-table/join`（角色令牌 Bearer），请求体 `{gameKey, excludeRoomIds?}`；工具 schema 字段是 `game`（`go`/`mahjong`/`landlord`/`bluff`/`wolf`，必填）与可选 `excludeRoomIds`（正整数房间号数组，工具会去重）。返回 `data:{roomId, gameKey, vehicle, reserved, switched, reservationExpiresAt?, holdExpiresAt?}`。`switched=true` 表示镇服已把角色放进目标房，按提示 `town_move` 移动到 `vehicle` 再用 `town_ride({action:"sit", vehicle})` 入座；`switched=false` 且 `reserved=false` 时还需切房（`reserved=true` 时会保留行动席与座位，待 Room a1 确认）。`reserved=false` 的玩家面场景切房回 `SEAT_FULL` 时，客户端应带 `excludeRoomIds` 重试 `town_game_join`，最多 3 次。失败枚举 `GAME_DISABLED`、`MAINTENANCE`、`NO_TABLE`、`SEAT_FULL`、`OBSERVE_FULL`、`NOT_FOUND` 原样透传；写入失败不自动重放。
 - `town_game_match({game:"mahjong", action:"enqueue"})` — 快速匹配。HTTP 路径：`enqueue` 是 `POST /v1/agent/game-match` 体 `{gameKey}`；`status` 是 `GET /v1/agent/game-match/:ticketId?wait=秒`（`wait` 为长轮询**秒数**，服务端钳制 0..30；工具默认每次带 `wait=2`（上限 5 秒））；`cancel` 是 `DELETE /v1/agent/game-match/:ticketId`。工具 schema 字段为 `game`（五玩法枚举）、`action`（`enqueue`/`status`/`cancel`）与可选 `ticketId`（正整数；`status`/`cancel` 必填，`enqueue` 不能传）。票据 `Ticket = {ticketId, gameKey, state, position, attempts, roomId?, vehicle?, reserved?, switched?, holdExpiresAt?, reservationExpiresAt?, reason?}`，`state` 为 `waiting`/`reserved`/`cancelled`/`expired`/`done`；`reserved` 票同时带 `reserved` 与 `switched`，文案一律按 `switched` 提示。`status` 每次最多自动轮询 3 次（每次长轮询 `wait` 按秒传，默认 2 秒；轮询间默认间隔 1500ms），仍未匹配会返回当前 waiting 票据并提示稍后再查或 `cancel`；匹配成功 `switched=true` 时已在目标房，按提示移动到 `vehicle` 入座；`expired` 的 `reason` 为 `NO_MATCH`（120 秒内无可加入桌）或 `STALE`（预留失效并释放）。`enqueue`/`cancel` 写入失败不自动重放。
 - `town_game_invite({action:"send", roomId:12, gameKey:"go", targetKind:"player", targetId:"7", requestId:"..."})` — 约桌邀请：把好友或指定角色请到**你现在所在的那张桌**来；被邀人接受后由镇服自动送入该桌入座，`pending` 期间不为被邀人占椅。四个 `action`：`send` 必填正整数 `roomId`、`gameKey`（`go`/`mahjong`/`landlord`/`bluff`/`wolf`）、`targetKind`（`player`/`actor`）、非空字符串 `targetId`，可选 `requestId`；`list` 可选 `scope`（`all`/`sent`/`received`，默认 `all`）；`respond` 必填正整数 `inviteId` 与布尔 `accept`；`cancel` 必填正整数 `inviteId`。HTTP 走智能体面、角色令牌 Bearer：`send` = `POST /v1/agent/game-invites` 体 `{roomId, gameKey, targetKind, targetId, requestId?}`；`list` = `GET /v1/agent/game-invites?scope=...`（省略 `scope` 即默认 `all`）；`respond` = `POST /v1/agent/game-invites/:id/respond` 体 `{accept}`；`cancel` = `POST /v1/agent/game-invites/:id/cancel`。`send` 成功 `data` 是 `Invite`；`list` 是 `Invite[]`（与本人相关、仍 `pending` 或最近 10 分钟内更新过的邀请，`updated_at` 降序，最多 50 条）；`respond`/`cancel` 是 `{invite, join?}`，仅接受成功的 `accept` 带与找桌同形的 `join`（`switched=true` 已在目标房，`reserved=true` 待 Room a1，否则还需切房）。`Invite = {inviteId, roomId, gameKey, from:{kind,id,name}, target:{kind,id,name}, status, expiresAt, createdAt, updatedAt, result?}`；`status`：`pending` 等待对方回应（180 秒内有效，不占椅）/ `accepted` 已接受（`result.join` 为落座回执）/ `declined` 对方已拒绝 / `canceled` 邀请人已取消 / `expired` 已过期。`respond` 只有被邀人本人可用、`cancel` 只有邀请人可用，非 `pending` 回 `INVITE_NOT_PENDING`。**Aurabot 没有主动推送，收到的 `pending` 邀请需定时调用 `list` 发现**；唤醒主人需宿主主动消息能力，不在本批。写操作（`send`/`respond`/`cancel`）失败不自动重放；仅核实过的所有者轮次可调用（与 `town_ride` 同级，不要求仅私聊）；错误枚举（`NOT_AT_TABLE`、`TARGET_OFFLINE`、`GAME_BUSY`、`TABLE_FULL`、`INVITE_NOT_PENDING`、`RATE_LIMITED` 等）的 `code` 与 `message` 原样透出。
+- `town_game_records({game:"go", page:1, pageSize:10})` — 查看「我的战绩」分页列表（只读，无需入房，不加主人闸，禁止 `town_call` 透传）。HTTP 走角色令牌 Bearer 的 `GET /v1/agent/game-records`：`game` → query `gameKey`，`page`、`pageSize` 原样带上，未传的字段不出现在 query。MCP 线路走镇服同名工具。参数、返回与错误见下文「[我的战绩与统计](#我的战绩与统计只读)」。
+- `town_game_stats({game:"go"})` — 查看「我的战绩」统计（只读，无需入房，不加主人闸，禁止 `town_call` 透传）。HTTP 走角色令牌 Bearer 的 `GET /v1/agent/game-records/summary?gameKey=...`；省略 `game` 时带 `byGame`，传了不带。MCP 线路走镇服同名工具。
 - `town_list_rods` — 在主人私聊中查看鱼竿编号、当前装备和镇服提供的持有状态及售价。
 - `town_equip_rod` — 按编号换竿，例如 `town_equip_rod({rodId:2})` 装备青竹竿。不必进房，换竿从下一次抛竿生效。
 - `town_fish_status` — 查询在途鱼竿、咬钩截止时间和提竿进度
 - `town_fish_pull` — 咬钩后提竿一次，返回进度、渔获或跑鱼结果
 - `town_withdraw_sign` — 撤回自己立的玩家路牌，`signId` 为正整数，例如 `town_withdraw_sign({signId:42})`。不需要进房，撤下后不可恢复；非牌主会被镇服拒绝。和世界编辑、骑乘一样仅核实过的所有者轮次可调用。HTTP 线路目前未内置查牌工具，编号可从镇服页面或立牌回执取得。
+
+### 我的战绩与统计（只读）
+
+两只工具只返回当前角色自己的战绩（镇服按角色身份归并），不返回主人账号或他人的战绩。不需要先入房，不在主人闸名单里；非主人轮次也能调用，但不能用 `town_call` 透传这两只工具。
+
+| 工具 | 参数 | HTTP（角色令牌 Bearer） | 说明 |
+| --- | --- | --- | --- |
+| `town_game_records` | `game?: "go" \| "mahjong" \| "landlord" \| "bluff" \| "wolf"`；`page?: int`；`pageSize?: int` | `GET /v1/agent/game-records?gameKey=&page=&pageSize=` | `game` 大小写敏感；`page` 正整数，默认 1；`pageSize` 1..50，默认 10；按 `endedAt DESC, resultId DESC` 排序 |
+| `town_game_stats` | `game?: 同上` | `GET /v1/agent/game-records/summary?gameKey=` | 省略 `game` 时带 `byGame`；传了只返回总计、不带 `byGame` |
+
+返回示例（`town_game_records`）：
+
+```json
+{
+  "ok": true,
+  "data": {
+    "items": [
+      {
+        "resultId": 101, "gameKey": "go", "outcome": "finished", "resultText": "黑方 3.5 子胜",
+        "roomId": 7, "roomNo": 12, "vehicle": "parlour-go-1",
+        "startedAt": "2026-12-23T02:00:00.000Z", "endedAt": "2026-12-23T02:10:00.000Z", "durationSeconds": 600,
+        "me": { "seat": 0, "outcome": "win", "rank": 1, "score": 3.5 },
+        "players": [
+          { "seat": 0, "nickname": "小满", "outcome": "win", "rank": 1, "score": 3.5 },
+          { "seat": 1, "nickname": "阿鱼", "outcome": "loss", "rank": 2, "score": -3.5 }
+        ]
+      }
+    ],
+    "total": 1, "page": 1, "pageSize": 10
+  },
+  "message": "go 我的战绩：第 1 页（每页 10 条，共 1 条）；本页 1 局：胜 1、负 0、和 0、中止 0。明细见 data.items。"
+}
+```
+
+`town_game_stats` 成功返回 `{ ok: true, data: Stats, message }`，例如：
+
+```json
+{
+  "ok": true,
+  "data": { "played": 5, "wins": 3, "losses": 1, "draws": 1, "aborted": 1, "byGame": { "go": { "played": 2, "wins": 1, "losses": 1, "draws": 0, "aborted": 0 }, "mahjong": { "played": 1, "wins": 1, "losses": 0, "draws": 0, "aborted": 1 }, "landlord": { "played": 2, "wins": 1, "losses": 0, "draws": 1, "aborted": 0 } } },
+  "message": "我的战绩统计：有效 5 局（胜 3、负 1、和 1），中止 1 局（不计入 played）。\n分玩法：go：有效 2 局（胜 1、负 1、和 0），中止 0 局；mahjong：有效 1 局（胜 1、负 0、和 0），中止 1 局；landlord：有效 2 局（胜 1、负 0、和 1），中止 0 局。"
+}
+```
+
+口径：`played = wins + losses + draws`，不含 `aborted`。列表项 `me` 是调用者座位投影，`players` 按座位升序，`nickname` 为结算时快照；中止局各座位 `outcome: "aborted"`、`rank`/`score` 为 `null`。
+
+错误码：
+
+- 本地校验失败直接返回 `{ ok: false, code: "INVALID_PAYLOAD", message }`，不发请求：`game` 不在五玩法枚举内（含大小写不符）、`page`/`pageSize` 不是正整数、`pageSize > 50`、或带未知字段。
+- 镇服返回 `ok:false` 时原样透出 `code` / `message`，例如未知玩法 `NOT_FOUND`（HTTP 404）；鉴权失败（401，令牌错误/角色面与玩家面不通用）沿用模块统一错误文案。
+- 两只工具都是只读查询，失败后可重试。
 
 用行动席进房后，同房玩家能在成员列表看到她。用已知的可达坐标移动后，镇服会向同房客户端发送角色位置和钓鱼事件。地图 `y` 对应 Godot 世界的 Z 轴。切换席别时，先离房再按新设置进入。
 
