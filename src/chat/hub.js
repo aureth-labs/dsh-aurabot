@@ -7048,13 +7048,27 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     })
   }
 
+  const countImageBlocks = (arr) => (Array.isArray(arr) ? arr.filter((c) => c?.type === 'image').length : 0)
+  const trimImageBlocks = (arr, max) => {
+    let n = 0
+    const out = []
+    for (const c of arr || []) {
+      if (c?.type === 'image') {
+        if (n >= max) continue
+        n++
+      }
+      out.push(c)
+    }
+    return out
+  }
+
   /** 没触发回复的群消息带的图：如果正有一段在等她回，把图也带上（最多 4 张）。 */
   async function addGroupImages(msg, entry = null) {
     const p = pending.get(msg.chatId)
     if (!p) return
     try {
       const route = await visionRoute(p.chat)
-      if (route.mode === 'none' || (route.mode === 'direct' && p.images.length >= MAX_MESSAGE_IMAGES)) return
+      if (route.mode === 'none' || (route.mode === 'direct' && countImageBlocks(p.images) >= MAX_MESSAGE_IMAGES)) return
       const imgs = await imagesOf(msg)
       if (!imgs.length) return
       if (route.mode === 'describe') {
@@ -7063,9 +7077,13 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         if (entry) entry.mediaPending = true // 这几张已经在描述里带过，groupPrompt 不用再带
         return
       }
-      for (let i = 0; i < imgs.length && p.images.length < MAX_MESSAGE_IMAGES; i++) p.images.push({ type: 'image', data: imgs[i].data, mediaType: imgs[i].mediaType, name: imgs[i].name || `qq-${msg.messageId}-${i + 1}` })
-      if (imgs.length && entry) entry.mediaPending = true // 这些图已经进 pending.images，groupPrompt 不用再带
-      if (animatedNote(imgs)) p.images.push({ type: 'text', text: animatedNote(imgs) })
+      const room = MAX_MESSAGE_IMAGES - countImageBlocks(p.images)
+      if (room <= 0) return
+      const picked = imgs.slice(0, room)
+      p.images.push({ type: 'text', text: `[附图：${msg.nickname || msg.userId || '群友'} 发出的图片]` })
+      for (let i = 0; i < picked.length; i++) p.images.push({ type: 'image', data: picked[i].data, mediaType: picked[i].mediaType, name: picked[i].name || `qq-${msg.messageId}-${i + 1}` })
+      if (picked.length && entry) entry.mediaPending = true // 这些图已经进 pending.images，groupPrompt 不用再带
+      if (animatedNote(picked)) p.images.push({ type: 'text', text: animatedNote(picked) })
     } catch (error) {}
   }
 
@@ -7073,10 +7091,10 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
   const GROUP_IMAGE_WINDOW_MS = 5 * 60_000
   const GROUP_IMAGE_MAX = 2
 
-  async function freshGroupImages(fresh, room, chatId) {
+  async function freshGroupImages(fresh, room, chatId, entryRefNo = null) {
     const take = Math.min(GROUP_IMAGE_MAX, room)
     if (take <= 0) return []
-    const out = []
+    const selectedGroups = []
     let got = 0
     const cutoff = Date.now() - GROUP_IMAGE_WINDOW_MS
     for (const x of fresh.slice().reverse()) {
@@ -7084,18 +7102,29 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
       if (x.mediaPending || !x.t || x.t < cutoff || (!x.images?.length && !x.stickers?.length)) continue
       try {
         const imgs = await imagesOf({ ...x, chatId })
+        const picked = []
         for (const img of imgs) {
           if (got >= take) break
           got++
-          out.push({ type: 'image', data: img.data, mediaType: img.mediaType, name: img.name || `qq-${x.mid || 'group'}-${got}` })
+          picked.push({ img, idx: got })
         }
-        const note = animatedNote(imgs)
-        if (note) out.push({ type: 'text', text: note })
+        if (!picked.length) continue
+        const who = x.nick || x.uid || '群友'
+        const label = entryRefNo?.has(x)
+          ? `[附图：消息 [${entryRefNo.get(x)}] ${who} 发出的图片]`
+          : `[附图：${who} 发出的图片]`
+        const blocks = [
+          { type: 'text', text: label },
+          ...picked.map(({ img, idx }) => ({ type: 'image', data: img.data, mediaType: img.mediaType, name: img.name || `qq-${x.mid || 'group'}-${idx}` })),
+        ]
+        const note = animatedNote(picked.map(({ img }) => img))
+        if (note) blocks.push({ type: 'text', text: note })
+        selectedGroups.push(blocks)
       } catch (error) {
         log.debug('群聊图片读取失败：', error.message)
       }
     }
-    return out
+    return selectedGroups.reverse().flat()
   }
 
   /** 群聊这一段的提示词：之前的几句当背景，上次交给她之后群里新说的话全部列出来，让她看完整段再回。 */
@@ -7135,11 +7164,13 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     }
     // 新消息带编号，她想专门回某一条时可以引用；编号 → QQ 消息 ID 记下来，发的时候换成引用
     const refs = {}
+    const entryRefNo = new Map()
     let refNo = 0
     const numbered = fresh.map((x) => {
       // 本号自己刚发的话只用来对齐时间线（#733），不是这一轮的请求：不编号、不记 refs，标成背景
       if (x.self) return line({ ...x, backgroundOnly: true })
       refNo += 1
+      entryRefNo.set(x, refNo + refOffset)
       if (x.mid && x.mid !== '0') refs[refNo + refOffset] = { mid: x.mid, uid: x.uid, direct: Boolean(x.direct) }
       return `[${refNo + refOffset}] ${line(x)}`
     })
@@ -7174,10 +7205,17 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         if (!x.quote?.ok || (!x.quote.images.length && !x.quote.stickers.length)) continue
         const qid = x.replyId != null && x.replyId !== '' ? String(x.replyId) : ''
         if (qid && seenQuotes.has(qid)) continue
-        const take = Math.min(2, imageRoom - quotedImages.length)
+        const take = Math.min(2, imageRoom - countImageBlocks(quotedImages))
         if (take <= 0) break
         if (qid) seenQuotes.add(qid)
-        quotedImages.push(...await quoteImages(x.quote, take, route))
+        const qBlocks = await quoteImages(x.quote, take, route)
+        if (qBlocks.some((b) => b?.type === 'image')) {
+          const qLabel = entryRefNo.has(x)
+            ? `[附图：消息 [${entryRefNo.get(x)}] 引用的 ${quoteWho(x.quote)} 的图片]`
+            : `[附图：引用的 ${quoteWho(x.quote)} 的图片]`
+          quotedImages.push({ type: 'text', text: qLabel })
+        }
+        quotedImages.push(...qBlocks)
       }
     }
     // 这一段里群友发的图也给她看；看不了图就明说有几张，别让她照着占位编（#181）
@@ -7196,7 +7234,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
           ? '\n（这一段里对方发的 ' + mediaCount + ' 张图/表情，识图模型看到的：' + seen + '）'
           : '\n（这一段里对方一共发了 ' + mediaCount + ' 张图/表情，识图模型这回没看成，只能知道有这回事）'
       } else {
-        extraImages = await freshGroupImages(fresh, Math.max(0, imageRoom - quotedImages.length), chat.chatId)
+        extraImages = await freshGroupImages(fresh, Math.max(0, imageRoom - countImageBlocks(quotedImages)), chat.chatId, entryRefNo)
       }
     }
     const archiveMessages = fresh.filter(x => x.text).map(x => ({ role: x.self ? 'assistant' : 'user', text: x.text,
@@ -7319,7 +7357,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     if ((RANK[mode] || 3) > (RANK[p.mode] || 3)) p.mode = mode
     for (const c of content) {
       if (c.type === 'text') p.texts.push(c.text)
-      else if (c.type === 'image' && p.images.length < MAX_MESSAGE_IMAGES) p.images.push(c)
+      else if (c.type === 'image' && countImageBlocks(p.images) < MAX_MESSAGE_IMAGES) p.images.push(c)
     }
     // 群聊的正文在 groupPrompt 里拼，图片相关的描述 / 提示要留到 flush 时贴在正文后面
     if (extra.notes?.length) (p.notes || (p.notes = [])).push(...extra.notes)
@@ -7359,7 +7397,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     if (next) {
       clearTimeout(next.timer)
       p.texts.push(...next.texts)
-      p.images = [...p.images, ...next.images].slice(0, MAX_MESSAGE_IMAGES)
+      p.images = trimImageBlocks([...p.images, ...next.images], MAX_MESSAGE_IMAGES)
       for (const sender of next.senders) p.senders.add(sender)
       p.count += next.count
       p.wantVoice ||= next.wantVoice
@@ -7392,7 +7430,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     }
     const prevRefs = preserveRefs ? (groupRefs.get(groupKey) || {}) : {}
     const refOffset = Math.max(0, ...Object.keys(prevRefs).map(Number), ...Object.keys(p.retryRefs || {}).map(Number))
-    const gp = await groupPrompt(p.chat, p.mode, Math.max(0, 4 - p.images.length), refOffset)
+    const gp = await groupPrompt(p.chat, p.mode, Math.max(0, 4 - countImageBlocks(p.images)), refOffset)
     if (disposed) return null
     if (gp.speakers.length) lastSpeaker.set(chatId, [...p.senders].pop() || gp.speakers.at(-1))
     const freshContent = [{ type: 'text', text: gp.text + notes + hint }, ...p.images, ...(gp.images || [])]
