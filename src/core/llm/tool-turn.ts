@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { stripAuraToolPrefix, withAuraToolPrefix } from '../../tools/index.ts'
 import type { LlmParams } from './index.ts'
-import { deferredChatTools } from '../module/kernel/chat-tools.ts'
+import { boundChatTool, deferredChatTools } from '../module/kernel/chat-tools.ts'
 
 export interface TurnTool {
   name: string
@@ -28,7 +28,12 @@ export interface ToolTurn {
 }
 
 function callableTool(offered: TurnTool[], turn: ToolTurn, name: string) {
-  if (resolveTurnTool(offered, name)) return resolveTurnTool(turn.available(), name)
+  const original = resolveTurnTool(offered, name)
+  if (original) {
+    const current = resolveTurnTool(turn.available(), name)
+    if (!current) return
+    return boundChatTool(original) ? original : current
+  }
   const direct = deferredChatTools(offered).find(tool => tool.name === name)
   if (!direct) return
   const current = turn.available()

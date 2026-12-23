@@ -1,4 +1,4 @@
-import { bindProfile } from '../../../../src/core/service/profile-scope.ts'
+import { captureTarget } from '../../../../src/core/bot/target-scope.ts'
 import { MissingVoiceRenderer, voiceUrl } from '../../../../src/core/message/element/voice-element.ts'
 import { isOwnerRoom } from '../../../../src/core/config/owners.ts'
 export const externalMedia = (s: unknown) =>
@@ -19,11 +19,10 @@ import { expandMentions, hasMention } from '../format/mentions.ts'
 import { activeCapture, failStore, workspaceDirOf } from '../context/context.ts'
 import type { OutputScope } from '../context/context.ts'
 import { dataDir } from '../../../../src/core/store/index.ts'
-import { configForBot } from '../../../../src/core/config/bot-overrides.ts'
 import { assertPublicUrl, fetchImage } from '../../../../src/core/net/index.ts'
 import { isLanFile } from '../../../../src/core/net/lan-file.ts'
 import { sharedRoomId, isSharedRoom, roomOf } from '../../../../src/core/bot/room.ts'
-import { acknowledged, captureSentContent } from '../../../../src/core/bot/send-events.ts'
+import { acknowledged, captureSentContent, withSendTarget } from '../../../../src/core/bot/send-events.ts'
 import { reallySent } from '../../../../src/core/message/receipt.ts'
 import { isDefiniteFailure } from '../../../../src/core/bot/delivery.ts'
 
@@ -91,9 +90,11 @@ export function createOutbound(deps: OutboundDeps) {
         : turnSignal || deps.signal
     signal?.throwIfAborted()
     const options = { timeoutMs, sourceUserId, ...(replyTo && { replyTo }), signal }
-    return tgt.kind === 'private'
+    const target = { platform: bot.platform, botId: bot.id, type: tgt.kind, id: tgt.id }
+    const send = () => withSendTarget(bot, target, () => tgt.kind === 'private'
       ? bot.sendPrivateMessage(tgt.id, message, options)
-      : bot.sendMessage(tgt.id, message, options)
+      : bot.sendMessage(tgt.id, message, options))
+    return hooks?.transmit ? hooks.transmit(send) : send()
   }
 
   function recordDeliveryTypes(chatId, message, queued = false) {
@@ -393,7 +394,7 @@ export function createOutbound(deps: OutboundDeps) {
   }
 
   function sendVoice(chatId, body, replyId, opts: SendVoiceOptions = {}) {
-    return bindProfile(getConfig(), chatId)(() => synthesize(chatId, body, replyId, opts))
+    return captureTarget(chatId).run(() => synthesize(chatId, body, replyId, opts))
   }
 
   async function synthesize(chatId, body, replyId, opts: SendVoiceOptions) {
@@ -402,7 +403,8 @@ export function createOutbound(deps: OutboundDeps) {
     const fallback = () =>
       sendText(chatId, body, replyId, undefined, undefined, { literal: opts.modelReply })
     if (botOf()?.supports('voice', roomOf(chatId)?.kind) === false) return Boolean(await fallback())
-    if (!activeCapture() && typeof hooks?.beforeVoice === 'function') {
+    const renderOnSend = !activeCapture() && tts?.renderInTransport?.()
+    if (!renderOnSend && !activeCapture() && typeof hooks?.beforeVoice === 'function') {
       try {
         const reviewed = await hooks.beforeVoice(chatId, body)
         if (reviewed?.cancelled) return false
@@ -418,15 +420,19 @@ export function createOutbound(deps: OutboundDeps) {
       }
     }
     const botRef = roomOf(chatId) ?? botOf()
-    const voiceCfg = configForBot(getConfig(), 'voice', botRef)
-    let b64, engine, extras
+    const voiceCfg = getConfig().voice
+    let part, engine, extras
     try {
       const split = splitSpeakable(body)
       extras = split.extras
       if (!split.spoken) throw new Error('这条语音里只有表情/符号，没有能念的字')
-      const voice = await tts.speak(split.spoken, { bot: botRef })
-      engine = voice.engine
-      b64 = readFileSync(voice.file).toString('base64')
+      if (renderOnSend) {
+        part = { type: 'voice', attrs: {}, children: [{ type: 'text', attrs: { content: split.spoken } }] }
+      } else {
+        const voice = await tts.speak(split.spoken, { bot: botRef })
+        engine = voice.engine
+        part = voicePart(readFileSync(voice.file).toString('base64'))
+      }
     } catch (error) {
       if (error instanceof MissingVoiceRenderer) return false
       log.warn('语音没合成出来，改发文字：', error.message)
@@ -437,8 +443,8 @@ export function createOutbound(deps: OutboundDeps) {
     try {
       const r = await sendSegments(
         chatId,
-        [voicePart(b64)],
-        `[语音·${engine}] ${body.slice(0, 40)}`,
+        [part],
+        renderOnSend ? '[语音]' : `[语音·${engine}] ${body.slice(0, 40)}`,
         { throwOnError: true, spoken: body },
       )
       if (r || !getConfig().enabled) {

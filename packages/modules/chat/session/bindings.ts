@@ -1,4 +1,4 @@
-import { bindProfile } from '../../../../src/core/service/profile-scope.ts'
+import { captureTarget } from '../../../../src/core/bot/target-scope.ts'
 import { createPromptSnapshot } from '../../../../src/core/module/kernel/prompts.ts'
 import { readFileSync } from 'node:fs'
 import { defineTool } from '../../../../src/tools/index.ts'
@@ -185,7 +185,7 @@ export function createSessionBindings({
     const sid = sessionKey(agent.session?.id ?? agent.id)
     // A session can outlive its route. Use this turn's capture for callbacks from the host.
     const scope = <T>(run: () => T): T =>
-      (turnState.get(sid)?.runProfile ?? bindProfile(getConfig(), chat.roomTarget ?? chat.chatId))(run)
+      (turnState.get(sid)?.runTarget ?? captureTarget(chat.roomTarget ?? chat.chatId).run)(run)
     const tools =
       level !== 'chat' && typeof buildTools === 'function'
         ? buildTools({ chat, level, sessionId: sid })

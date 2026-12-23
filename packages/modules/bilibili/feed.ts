@@ -1,7 +1,8 @@
 import type { PluginContext } from '../../../src/types/plugin/ctx.ts'
 import type { BilibiliFeedUpdate } from '../../sdk/types/bilibili.js'
 
-type Host = Pick<PluginContext, 'signal' | 'setTimeout' | 'parallel' | 'logger' | 'root' | 'profileId'>
+type FeedItem = Omit<BilibiliFeedUpdate, 'sourceInstance'>
+type Host = Pick<PluginContext, 'signal' | 'setTimeout' | 'parallel' | 'logger' | 'root' | 'instanceId' | 'instanceUuid'>
 type FeedRow = {
   id_str?: string
   type?: string
@@ -38,7 +39,7 @@ function imageUrl(value: unknown) {
   } catch {}
 }
 
-export function feedItem(accountUid: string, row: FeedRow): BilibiliFeedUpdate | undefined {
+export function feedItem(accountUid: string, row: FeedRow): FeedItem | undefined {
   const author = row?.modules?.module_author
   const content = row?.modules?.module_dynamic
   const authorUid = String(author?.mid ?? '')
@@ -103,9 +104,9 @@ async function poll(
   uid: string,
   state: ReturnType<typeof cursor>,
   read: Read,
-  emit: (item: BilibiliFeedUpdate) => Promise<void>,
+  emit: (item: FeedItem) => Promise<void>,
 ) {
-  const rows = new Map<string, BilibiliFeedUpdate>()
+  const rows = new Map<string, FeedItem>()
   let baseline = state.baseline
   let offset = ''
   for (let i = 0; i < 5; i++) {
@@ -148,8 +149,7 @@ export function createFeedMonitor(ctx: Host, read: Read) {
   function watch(uid: string) {
     if (!/^\d{1,32}$/.test(uid)) throw Error('无效的哔哩哔哩 UID')
     ctx.signal.throwIfAborted()
-    const profile = ctx.profileId || ''
-    const key = JSON.stringify([uid, profile])
+    const key = uid
     const entry = entries.get(key) ?? { uid, count: 0, state: cursor(), failures: 0, cancel: undefined }
     const live = () => !ctx.signal.aborted && entries.get(key) === entry
     async function tick() {
@@ -172,7 +172,7 @@ export function createFeedMonitor(ctx: Host, read: Read) {
                 ctx.root.config.enabled &&
                 !ctx.root.config.debug
               )
-                await ctx.parallel('bilibili/feed-update', profile ? { ...item, sourceProfile: profile } : item)
+                await ctx.parallel('bilibili/feed-update', { ...item, sourceInstance: ctx.instanceUuid ?? ctx.instanceId })
             },
           )
           entry.failures = 0

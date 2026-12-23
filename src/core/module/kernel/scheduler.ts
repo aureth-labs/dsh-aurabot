@@ -1,3 +1,4 @@
+import timers from 'node:timers'
 import type {
   Scheduler,
   ScheduledWork,
@@ -124,13 +125,13 @@ export function createScheduler(limit = 8) {
         rows.delete(row.id)
         calendar.delete(row.id)
         waiting.delete(start)
-        clearTimeout(timer)
-        clearTimeout(deadline)
+        timers.clearTimeout(timer)
+        timers.clearTimeout(deadline)
         controller?.abort()
       })
       function arm() {
         if (!rows.has(row.id)) return
-        timer = setTimeout(
+        timer = timers.setTimeout(
           () => {
             if (row.next > Date.now()) return arm()
             if (independent) return start()
@@ -150,7 +151,7 @@ export function createScheduler(limit = 8) {
         row.runs++
         const current = (controller = new AbortController())
         if (timeout) {
-          deadline = setTimeout(() => {
+          deadline = timers.setTimeout(() => {
             row.state = '超时，等待退出'
             current.abort(new Error('任务超时'))
           }, timeout)
@@ -172,7 +173,7 @@ export function createScheduler(limit = 8) {
             row.failures++
           })
           .finally(() => {
-            clearTimeout(deadline)
+            timers.clearTimeout(deadline)
             controller = undefined
             if (!independent) running--
             if (kind === 'once') off()
@@ -188,7 +189,7 @@ export function createScheduler(limit = 8) {
         calendar.set(row.id, () => {
           if (row.state !== '等待') return
           row.next = next(Date.now())
-          clearTimeout(timer)
+          timers.clearTimeout(timer)
           arm()
         })
       }

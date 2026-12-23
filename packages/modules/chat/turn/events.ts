@@ -1,4 +1,5 @@
-import { bindProfile } from '../../../../src/core/service/profile-scope.ts'
+import { chatPolicy } from '../../../../src/core/module/context/chat-policy.ts'
+import { captureTarget } from '../../../../src/core/bot/target-scope.ts'
 import { acceptInput } from './principals.ts'
 import { taskStep } from '../subagent/round.ts'
 import { inputRejected } from '../session/rejection.ts'
@@ -53,6 +54,7 @@ function replySnapshot(token, state) {
       return (
         token.superseded ||
         token.blocked ||
+        token.backgroundValid?.() === false ||
         token.version !== version ||
         Boolean(!token.sent && token.expires && Date.now() >= token.expires)
       )
@@ -116,10 +118,12 @@ export function createTurnEvents({
     const chatId = sessionToChat.get(key) || found?.chatId
     if (!chatId || !event) return
     recordSessionUsage(key, chatId, event)
-    const run = turnState.get(key)?.runProfile ?? bindProfile(getConfig(), chatId)
-    return run(() => personaScope.run(sessionPersona.get(key) || pnow(), () =>
+    const run = turnState.get(key)?.runTarget ?? captureTarget(chatId).run
+    const dispatch = () => run(() => personaScope.run(sessionPersona.get(key) || pnow(), () =>
       withChatSettings(chatId, () => onPersonaSessionEvent(key, chatId, event)),
     ))
+    const policy = turnState.get(key)?.chatPolicy
+    return policy ? chatPolicy.run(policy, dispatch) : dispatch()
   }
 
   function onPersonaSessionEvent(key, chatId, event) {
@@ -335,6 +339,7 @@ export function createTurnEvents({
       slowNoticeSent.delete(key)
       clearSlowNotices(key)
       const turnToken = st.turnToken
+      if (turnToken?.backgroundValid?.() === false) turnToken.blocked = true
       const finish = () => release(chatId, turnToken ?? key)
       // Capture before pending turns overwrite the archive fields and delivery is queued.
       const impression = {
@@ -502,6 +507,11 @@ export function createTurnEvents({
       const batch = st.inputBatch
       st.inputBatch = st.pendingInputBatch
       st.pendingInputBatch = undefined
+      if (st.pendingRunTarget) {
+        st.chatPolicy = st.pendingChatPolicy
+        st.runTarget = st.pendingRunTarget
+        st.pendingChatPolicy = st.pendingRunTarget = undefined
+      }
       st.turnToken = st.pendingTurnToken || null
       st.toolRound = st.senders.size ? Symbol() : undefined
       st.pendingTurnToken = null
@@ -512,6 +522,10 @@ export function createTurnEvents({
       if (sys) {
         if (completed) sys.resolve(text)
         else sys.reject(new Error('这一轮没正常结束：' + (d.reason?.kind || '?')))
+        return
+      }
+      if (turnToken?.backgroundValid && turnToken.blocked) {
+        try { onTurnEnd?.({ ok: false, error: '后台发起方或会话已失效' }) } finally { finish() }
         return
       }
       if (completed && batch) store.accepted?.(chatId, key)

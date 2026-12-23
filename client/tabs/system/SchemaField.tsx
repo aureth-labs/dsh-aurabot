@@ -1,3 +1,5 @@
+import { TargetPicker } from './TargetPicker.tsx'
+import { FilterRule } from './FilterRule.tsx'
 import { LinkInput } from '../../core/ui/LinkInput.tsx'
 import { PasswordInput } from '../../core/ui/PasswordInput.tsx'
 import { SchemaPath, PickerScope } from './SchemaPath.tsx'
@@ -53,7 +55,6 @@ interface Props {
   onChange: (value: unknown) => void
   moduleId?: string
   instanceId?: string
-  botScope?: string
   stepKey?: string | number | null
   saved?: boolean
   savedValue?: unknown
@@ -64,6 +65,7 @@ interface Props {
 
 function initial(field: Field): unknown {
   if (field.default !== undefined) return structuredClone(field.default)
+  if (field.dynamic?.source === 'aurabot.bot' || field.dynamic?.source === 'aurabot.channel' || field.role === 'filter-rule') return undefined
   if (field.type === 'dict') return {}
   if (field.type === 'bitset') return 0
   if (field.type === 'constant') return field.literal
@@ -91,7 +93,6 @@ export function SchemaField({
   accounts = [],
   moduleId,
   instanceId,
-  botScope,
   stepKey,
   siblings,
   modifiedOverride = undefined,
@@ -104,7 +105,7 @@ export function SchemaField({
   const secretSource =
     field.type === 'password' || field.key === 'video.custom.headers'
       ? scope
-        ? { module: scope.id, instance: scope.instance, key: field.key, botScope }
+        ? { module: scope.id, instance: scope.instance, key: field.key }
         : { path: field.key }
       : undefined
   const reset = () => (onReset ? onReset() : onChange(saved ? null : initial(field)))
@@ -168,12 +169,15 @@ function DynamicSelect({
   const [loading, setLoading] = React.useState(false)
   const [message, setMessage] = React.useState('')
   const request = React.useRef(0)
+  const scope = React.useContext(PickerScope)
   const { source, refresh, allowCustom } = field.dynamic || field.item.dynamic
   async function load() {
     const version = ++request.current
     setLoading(true)
     setMessage('')
-    const result = await post('/modules/schema-options', { source, draft })
+    const result = await post('/modules/schema-options', {
+      source, draft, moduleId: scope?.id, instance: scope?.instance,
+    })
     if (request.current !== version) return
     const choices = result.ok && Array.isArray(result.options) ? result.options : []
     setOptions(choices)
@@ -187,7 +191,7 @@ function DynamicSelect({
     return () => {
       request.current++
     }
-  }, [])
+  }, [scope?.id, scope?.instance])
   if (field.item?.dynamic) {
     const selected = Array.isArray(value) ? value : []
     return (
@@ -379,6 +383,9 @@ function FieldInput({
   const scope = React.useContext(PickerScope)
   const label = field.label || field.key
   let input
+  if (field.role === 'filter-rule') return <FilterRule value={value} onChange={onChange} />
+  if (field.dynamic?.source === 'aurabot.bot' || field.dynamic?.source === 'aurabot.channel')
+    return <TargetPicker kind={field.dynamic.source === 'aurabot.bot' ? 'bot' : 'channel'} value={value} onChange={onChange} />
   if (field.item?.dynamic && field.role === 'checkbox')
     return <DynamicSelect field={field} draft={{}} value={value} onChange={onChange} />
   if (field.dynamic) {

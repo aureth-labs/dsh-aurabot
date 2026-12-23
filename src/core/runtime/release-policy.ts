@@ -15,3 +15,37 @@ export function isStableV2Tag(tag: string) {
   const kind = v2ReleaseKind(tag)
   return kind === 'stable' || kind === 'candy'
 }
+
+export function isCanvas(version: string) {
+  return v2ReleaseKind('v' + version) === 'canvas'
+}
+
+export function sameFrameworkChannel(current: string, target: string) {
+  return isCanvas(current) ? isCanvas(target) : !/-canvas(?:\.|$)/i.test(target)
+}
+
+export function compareVersions(a: string, b: string) {
+  const parts = (v: string) =>
+    String(v ?? '')
+      .split('+', 1)[0]
+      .match(/^(\d+)\.(\d+)\.(\d+)(?:-(.*))?$/)
+  const left = parts(a),
+    right = parts(b)
+  if (!left || !right) return 0
+  for (let i = 1; i <= 3; i++) {
+    const diff = Number(left[i]) - Number(right[i])
+    if (diff) return diff
+  }
+  if (!left[4] || !right[4]) return Number(!left[4]) - Number(!right[4])
+  const x = left[4].split('.'),
+    y = right[4].split('.')
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    if (x[i] === y[i]) continue
+    const xn = /^\d+$/.test(x[i]),
+      yn = /^\d+$/.test(y[i])
+    if (xn && yn) return Number(x[i]) - Number(y[i])
+    if (xn !== yn) return xn ? -1 : 1
+    return x[i] < y[i] ? -1 : 1
+  }
+  return x.length - y.length
+}

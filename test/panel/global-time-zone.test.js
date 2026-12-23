@@ -9,8 +9,11 @@ test('时区设置同时显示浏览器和服务器时区，区分是否一致',
   for (const serverZone of [zone, other]) {
     const { tree } = ui.render('TimeZoneSettings', { draft: { timeZone: '' }, serverZone })
     const content = text(tree)
-    assert.ok(content.includes(serverZone === zone ? '时区一致' : '时区不同'))
-    assert.ok(content.includes('浏览器 · ' + zone) && content.includes('服务器 · ' + serverZone))
+    const label = serverZone === zone ? '时区已同步' : '同步浏览器时区'
+    assert.equal(Boolean(find(tree, node => node.type === 'button' && text(node) === label).props.disabled), serverZone === zone)
+    assert.ok(content.includes('浏览器时间') && content.includes('服务器时间'))
+    assert.ok(content.includes(' · ' + zone) && content.includes(' · ' + serverZone))
+    assert.match(content, /\d+:\d+:\d+/)
   }
 })
 

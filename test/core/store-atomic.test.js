@@ -12,7 +12,7 @@ import { tempV2Dir } from '../helpers/v2-data.js'
 function fixture(t) {
   const root = tempV2Dir(join(tmpdir(), 'aurabot-session-atomic-'))
   const previous = process.env.AURABOT_DATA_DIR
-  process.env.AURABOT_DATA_DIR = dirname(root)
+  process.env.AURABOT_DATA_DIR = root
   t.after(() => {
     if (previous === undefined) delete process.env.AURABOT_DATA_DIR
     else process.env.AURABOT_DATA_DIR = previous

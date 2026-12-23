@@ -19,7 +19,7 @@ import { registerV2Install } from '../../packages/app/panel/system/v2-install.ts
 import { runningInstallation } from '../../packages/app/panel/system/v1-rollback.ts'
 import { installError } from '../../packages/app/panel/system/install-error.ts'
 
-function setup(t) {
+function setup(t, version = '2.0.0-beta.36', currentVersion = version) {
   mkdirSync(join(ROOT, '.build'), { recursive: true })
   const dir = mkdtempSync(join(ROOT, '.build', 'aurabot-v2-install-'))
   for (const [key, value] of Object.entries({ DSH_HOME: dir, AURABOT_DEV: '0' })) {
@@ -31,7 +31,6 @@ function setup(t) {
     })
   }
   t.after(() => cleanupDir(dir))
-  const version = '2.0.0-beta.36'
   const commit = 'a'.repeat(40)
   const payload = 'abcdefgh'
   const sha256 = createHash('sha256').update(payload).digest('hex')
@@ -97,6 +96,7 @@ function setup(t) {
       : fetcher.download(init.signal),
   )
   const busy = registerV2Install({
+    currentVersion,
     http: {
       route: (url, fn) => {
         handlers[url] = fn
@@ -428,4 +428,24 @@ test('概览忽略当前提交，刷新后仍隐藏，手动检查或新提交�
   await button(hidden, '检查更新').props.onClick()
   assert.ok(button(again.draw(), '忽略此版本'))
   assert.ok(button((await renderUpdate('bbb', key)).draw(), '忽略此版本'))
+})
+
+for (const current of ['2.0.0-canvas.1', '2.0.0-canvas.2']) {
+  test('Canvas 只允许同通道重装或回退，当前 ' + current, async t => {
+    const { start, finish, manager, commit, version } = setup(t, '2.0.0-canvas.1', current)
+    await assert.rejects(start({ version: '2.0.0-beta.67' }), /通道/)
+    await assert.rejects(start({ commit }), /通道/)
+    assert.equal(manager.installBundle.mock.callCount(), 0)
+    await start()
+    const task = await finish()
+    assert.equal(task.phase, 'done', task.message)
+    assert.equal(task.version, version)
+    assert.equal(manager.installBundle.mock.callCount(), 1)
+  })
+}
+
+test('Beta 禁止直接提交 Canvas 版本', async t => {
+  const { start, manager } = setup(t)
+  await assert.rejects(start({ version: '2.0.0-canvas.1' }), /通道/)
+  assert.equal(manager.installBundle.mock.callCount(), 0)
 })

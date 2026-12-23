@@ -1,10 +1,17 @@
+import { inspectName, inspectSettings } from './tool-instance.ts'
+import { isSchema } from '../../config/shape/schema.ts'
 import { defineTool, stripAuraToolPrefix, withAuraToolPrefix, type ToolDefinition } from '../../../tools/index.ts'
 import { estimateDefinition, estimateText } from '../../llm/usage/context.ts'
 import type { ModuleRecord } from '../loader.ts'
-import { matchesPluginFilter, supportsPluginFilter } from '../filter.ts'
 import { permits, permitsTool, toolFeature } from '../../config/permissions.ts'
 
 export const loaderName = withAuraToolPrefix('load_tools')
+// 同名工具可能已换代。模型返回后必须保留投递给它的实例和权限检查闭包。
+const bound = new WeakSet<object>()
+export function boundChatTool(tool: object) {
+  return bound.has(tool)
+}
+
 const deferredByLoader = new WeakMap<object, ToolDefinition[]>()
 
 export function deferredChatTools(tools: readonly { name: string }[]): readonly ToolDefinition[] {
@@ -34,7 +41,7 @@ const maxRooms = 512
 const idle = 5 * 60_000
 const retain = 3
 
-type Entry = { rec: ModuleRecord; tool: any }
+type Entry = { rec: ModuleRecord; tool: any; base: string; uuid?: string; active: () => boolean }
 type Choice = { rec: ModuleRecord; names: Set<string>; last: number; at: number }
 interface Room {
   turn: symbol
@@ -59,28 +66,6 @@ export interface ToolCounts {
 
 function line(value: unknown) {
   return typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim().slice(0, 200) : ''
-}
-
-function pluginPermitted(rec: ModuleRecord, cfg, where, native = false) {
-  if (rec.stopped) return false
-  const filter = cfg.pluginFilters?.[rec.moduleId]
-  if (!filter || !supportsPluginFilter(rec.source === 'builtin', rec.def.filter)) return true
-  const t = where.target
-  if (native) return matchesPluginFilter(filter, where.session)
-  const senders = where.actors?.() || []
-  const users = senders.length ? senders : [where.session?.userId]
-  return users.every((userId) =>
-    matchesPluginFilter(filter, {
-      platform: t?.platform,
-      bot: { id: t?.botId, selfId: where.selfId },
-      type: t?.type,
-      channelId: t?.id,
-      isPrivate: t?.type === 'private',
-      guildId: where.chat?.groupId,
-      userId,
-      authority: where.session?.authority,
-    }),
-  )
 }
 
 function identity(where) {
@@ -120,7 +105,6 @@ export function createChatTools(getConfig, collect, note) {
     if (map.size > maxRooms) map.delete(map.keys().next().value!)
   }
   function chatTools(where, native = false, options?: Options) {
-    const permitted = (rec: ModuleRecord) => pluginPermitted(rec, getConfig(), where, native)
     const read = (only?: ModuleRecord): Entry[] => {
       const cfg = getConfig()
       const participants = where.session?.participantRanks
@@ -128,11 +112,11 @@ export function createChatTools(getConfig, collect, note) {
       const collected: Entry[] = collect(
         where,
         native,
-        (rec) => (!only || rec === only) && permitted(rec),
+        (rec) => !rec.stopped && (!only || rec === only),
       )
       // Filter before building both the visible list and the deferred catalog.
       const allow = options?.allowTool
-      const entries = allow ? collected.filter(({ tool }) => allow(tool.name)) : collected
+      const entries = allow ? collected.filter(({ base }) => allow(base)) : collected
       if (
         where.chat?.kind === 'system' ||
         ranks[0] == null ||
@@ -140,8 +124,8 @@ export function createChatTools(getConfig, collect, note) {
       )
         return entries
       // Independently edited levels are not necessarily cumulative.
-      return entries.filter(({ tool }) => {
-        const name = stripAuraToolPrefix(tool.name)
+      return entries.filter(({ base }) => {
+        const name = stripAuraToolPrefix(base)
         const feature = toolFeature(name)
         if (feature === 'drawing') {
           const requester = where.session?.drawingAuthority
@@ -151,7 +135,11 @@ export function createChatTools(getConfig, collect, note) {
       })
     }
     const entries = read()
-    if (where.chat?.kind === 'system') return entries.map(e => e.tool)
+    if (where.chat?.kind === 'system') return entries.map(({ tool, active }) =>
+      typeof tool.execute !== 'function' ? tool : {
+        ...tool,
+        execute: (args, exec) => active() ? tool.execute(args, exec) : { ok: false, message: '工具已不可用。' },
+      })
     const sid = where.sessionId
     const roomId = JSON.stringify([native, sid, where.chat?.chatId, where.target?.platform,
       where.target?.botId, where.target?.type, where.target?.id])
@@ -169,12 +157,12 @@ export function createChatTools(getConfig, collect, note) {
     const visible: any[] = []
     const deferred = ({ rec, tool }: Entry) =>
       !tool.always && Boolean(tool.summary || rec.toolSummary || rec.def.toolSummary)
-    function guarded({ rec, tool }: Entry, mode: 'resident' | 'loaded' | 'direct') {
+    function guarded({ rec, tool, active }: Entry, mode: 'resident' | 'loaded' | 'direct') {
       if (typeof tool.execute !== 'function') return tool
       return {
         ...tool,
         async execute(args, exec) {
-          if (!current() || (mode === 'loaded' && !room.selected.get(rec.key)?.names.has(tool.name)))
+          if (!current() || !active() || (mode === 'loaded' && !room.selected.get(rec.key)?.names.has(tool.name)))
             return { ok: false, message: '当前回合已改变，请重新加载工具。' }
           const live = read(rec).find(e => e.tool.name === tool.name)
           if (!live || deferred(live) !== (mode !== 'resident')) return { ok: false, message: '工具已不可用。' }
@@ -197,6 +185,34 @@ export function createChatTools(getConfig, collect, note) {
         lazy.get(key)!.push(entry)
       }
     }
+    const mayInspect = () => where.level === 'full' && where.target?.type === 'private' && where.session?.platformTurn &&
+      where.session.privateOwner === true && where.session.authority === 5 &&
+      where.session.participantRanks?.length === 1 && (getConfig().ownerLevel ?? 'full') === 'full' &&
+      permits(getConfig(), 5, 'management') && options?.allowTool?.(inspectName) !== false
+    if (mayInspect()) {
+      const candidates = new Map(entries.filter(({ rec, uuid }) =>
+        uuid && rec.moduleId !== 'filter' && isSchema(rec.def.config)).map(entry => [entry.tool.name, entry]))
+      if (candidates.size) visible.push(defineTool({
+        name: inspectName,
+        description: '只读查看本轮工具所属实例的配置。遇到同名设备时先核对目标，无法确定时询问主人。',
+        properties: { tool: { type: 'string', description: '本轮工具的完整名称，保留实例后缀' } },
+        required: ['tool'],
+        execute: ({ tool }) => {
+          const refused = { ok: false, message: '当前无法查看此工具的配置。' }
+          const entry = typeof tool === 'string' && candidates.get(withAuraToolPrefix(tool))
+          if (!entry || !entry.uuid || !current() || !mayInspect() || !entry.active()) return refused
+          const matches = read(entry.rec).some(e => e.tool.name === entry.tool.name && e.uuid === entry.uuid)
+          if (!matches || !entry.active()) return refused
+          try {
+            const config = inspectSettings(entry.rec, getConfig(), entry.uuid)
+            if (config !== undefined) return { ok: true, tool: entry.tool.name, instance: entry.uuid, config }
+          } catch {
+            // 配置校验异常可能包含原值，禁止转发给模型。
+          }
+          return refused
+        },
+      }))
+    }
     const resident = visible.length
     let hiddenCost = 0
     const catalog: string[] = []
@@ -213,10 +229,11 @@ export function createChatTools(getConfig, collect, note) {
         if (selected?.has(entry.tool.name)) visible.push(guarded(entry, 'loaded'))
       if (!folded.length) continue
       const tools = folded.map(e => stripAuraToolPrefix(e.tool.name))
+      const shortNames = folded.map(e => stripAuraToolPrefix(e.base))
       const summary = rec.toolSummary ?? rec.def.toolSummary
       let brief = ''
       try {
-        brief = line(typeof summary === 'function' ? summary({ ...where, tools }) : summary)
+        brief = line(typeof summary === 'function' ? summary({ ...where, tools: shortNames }) : summary)
       } catch (error) {
         note(id, '生成工具概览', error)
       }
@@ -225,7 +242,7 @@ export function createChatTools(getConfig, collect, note) {
         const effect = line(tool.summary) || line(tool.description).split(/[。；\n]/u)[0] || brief || tools[i]
         return tools[i] + '（' + Array.from(effect).slice(0, 32).join('') + '）'
       })
-      const intro = brief && !actions.join('').includes(brief) && brief !== tools.join('、') ? brief + ' ' : ''
+      const intro = brief && !actions.join('').includes(brief) && brief !== shortNames.join('、') ? brief + ' ' : ''
       catalog.push(id + '：' + intro + actions.join('、'))
       waiting.set(id, folded)
       for (const entry of folded) {
@@ -271,7 +288,7 @@ export function createChatTools(getConfig, collect, note) {
           let count = 0
           for (const [rec, names] of chosen) {
             const available = new Set(read(rec).filter(deferred).map(e => e.tool.name))
-            for (const name of names) if (!available.has(name)) return refused
+            for (const name of names) if (!available.has(name) || !byName.get(name)?.active()) return refused
             count += names.size
           }
           if (!current()) return refused
@@ -288,6 +305,7 @@ export function createChatTools(getConfig, collect, note) {
       eligible: entries.length, resident, deferred: entries.length - resident,
       loaded, summaryTokens: estimateText(overview), savedTokens: hiddenCost - overhead,
     })
+    for (const tool of visible) bound.add(tool)
     return visible
   }
   return { chatTools, toolCounts: (sid: string) => samples.get(sid) }

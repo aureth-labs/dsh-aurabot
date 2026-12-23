@@ -1,0 +1,142 @@
+import { renderTarget, replyActors } from '../context/execution.ts'
+import { targetOfRoom } from '../../bot/room.ts'
+import { targetText as text, conversation } from '../../config/shape/targets.ts'
+import { compileCondition, type Subject, type Test } from '../../config/shape/condition.ts'
+import type { groupState } from './groups.ts'
+
+export { compileCondition } from '../../config/shape/condition.ts'
+
+type State = ReturnType<typeof groupState>
+type Source = {
+  state: () => State
+  config: () => any
+  isAdapter?: (id: string) => boolean
+  instanceOf: (platform: string, id: string) => string | undefined
+  bot: (platform: string, id: string) => { selfId?: string } | undefined
+}
+
+function subjectOf(input: any, source: Source) {
+  const data = input?.session ?? input
+  const event = data?.payload ?? data
+  const chat = input?.chat
+  const target = input?.target ?? data?.target ?? event?.target ?? targetOfRoom(input?.chatId ?? chat?.chatId)
+  const bot = data?.bot ?? input?.bot ?? (data?.platform && data?.selfId && data?.id ? data : undefined)
+  const platform = target?.platform ?? data?.platform ?? bot?.platform
+  const botId = target?.botId ?? data?.botId ?? bot?.id
+  const key = platform && botId ? source.instanceOf(platform, botId) : undefined
+  const current = platform && botId ? source.bot(platform, botId) : undefined
+  const type = target?.type ?? event?.type ?? chat?.kind
+  const id = target?.id ?? event?.channelId ?? chat?.channelId
+  const origin = renderTarget()
+  const from = origin?.target as typeof target
+  const same = target && from && from.platform === platform && from.botId === botId &&
+    from.type === type && from.id === id
+  const user = event?.userId ?? data?.userId ?? chat?.userId ?? (same ? origin.userId : undefined) ?? (type === 'private' ? id : undefined)
+  const selfId = current?.selfId ?? bot?.selfId ?? data?.selfId ?? input?.selfId
+  const authority = data?.authority ?? (same ? origin.authority : undefined)
+  const subject: Subject = {
+    adapterId: key ? source.state().placement.get(key)?.uuid : undefined,
+    platform: text(platform) ? platform : undefined,
+    selfId: text(selfId) ? selfId : undefined,
+    type: conversation(type) ? type : undefined,
+    channelId: text(id) ? id : undefined,
+    guildId: event?.guildId ?? chat?.guildId ?? replyActors(target)?.guildId ??
+      (same && text(origin.guildId) ? origin.guildId : undefined),
+    userId: text(user) ? user : undefined,
+    authority: Number.isInteger(authority) ? authority : undefined,
+  }
+  return { subject, key, target }
+}
+
+export function createGroupAccess(source: Source) {
+  let cached: { state: State; config: unknown; rules: Map<string, Test[]>; errors: Map<string, string> }
+  const adapters = (state: State) => source.isAdapter
+    ? new Set([...state.placement.values()].filter(row => source.isAdapter!(row.id)).map(row => row.uuid))
+    : state.identities
+
+  function policies() {
+    const state = source.state()
+    const config = source.config()
+    if (cached?.state === state && cached?.config === config) return cached
+    const rules = new Map<string, Test[]>()
+    const errors = new Map<string, string>()
+    const master = config.modules?.filter
+    if (master?.enabled && !master.removed) {
+      const known = adapters(state)
+      const settings = config.ext?.filter
+      const rows = new Map<string, any>()
+      if (Array.isArray(settings?.instances)) {
+        for (const row of settings.instances) {
+          const id = String(row?.id ?? row?.name ?? '').trim()
+          if (!id || rows.has(id)) {
+            errors.set('filter', '过滤器实例标识缺失或重复，请检查实例映射。')
+            rules.set('', [() => false])
+          } else rows.set(id, row)
+        }
+      }
+      // 配置事务提交到树索引刷新的间隙，不允许未定位的过滤器被当作放行。
+      const expected = [...rows].filter(([, row]) => row.enabled !== false).map(([id]) => 'filter@' + id)
+      if (!master.baseDisabled && master.baseEnabled !== false) expected.push('filter')
+      for (const key of expected) {
+        if (state.filters.has(key)) continue
+        errors.set(key, '找不到过滤器所属分组，请检查实例映射。')
+        rules.set('', [() => false])
+      }
+      for (const [key, location] of state.filters) {
+        if (state.blocked.has(key)) continue
+        const row = key === 'filter' ? undefined : rows.get(key.slice('filter@'.length))
+        if (key === 'filter' ? master.baseDisabled || master.baseEnabled === false : row?.enabled === false) continue
+        const group = location.ancestors.at(-1) ?? ''
+        let list = rules.get(group)
+        if (!list) rules.set(group, list = [])
+        try {
+          const rule = key === 'filter' ? settings?.rule : row?.config?.rule
+          list.push(compileCondition(rule, known))
+        } catch (error) {
+          errors.set(key, String((error as Error).message))
+          list.push(() => false)
+        }
+      }
+    }
+    return cached = { state, config, rules, errors }
+  }
+
+  function allows(owner: string | undefined, input: any) {
+    const { state, rules } = policies()
+    if (owner && state.blocked.has(owner)) return false
+    if (!rules.size && !state.blocked.size) return true
+    const { subject, key, target } = subjectOf(input, source)
+    if (key && state.blocked.has(key)) return false
+    const path = new Set(['', ...(key ? state.placement.get(key)?.ancestors ?? [] : []),
+      ...(owner ? state.placement.get(owner)?.ancestors ?? [] : [])])
+    if (![...path].some(group => rules.has(group))) return true
+    const actors = typeof input?.actors === 'function' ? input.actors() : undefined
+    // 合并发言时每位发起者都要通过，不能把最低权限值套到其他人身上。
+    const ranks = actors?.length > 1 ? input.session?.participantRanks : undefined
+    const reply = actors?.length ? undefined : replyActors(target)
+    const subjects: Subject[] = actors?.length ? actors.map((userId: string, index: number) => ({
+      ...subject, userId, authority: actors.length === 1 ? subject.authority : ranks?.[index],
+    })) : reply?.users.length ? reply.users.map(userId => ({
+      ...subject, userId, authority: reply.rank(userId),
+    })) : [subject]
+    for (const group of path) {
+      for (const rule of rules.get(group) ?? []) {
+        if (!subjects.every(s => rule(s) === true)) return false
+      }
+    }
+    return true
+  }
+  return {
+    allows,
+    validate: (rule: unknown) => { compileCondition(rule, adapters(source.state())) },
+    filtered: (group: string) => policies().rules.has(group),
+    error: (key: string) => policies().errors.get(key),
+  }
+}
+
+// 选择真实会话或附带路由信息的参数，忽略文本和 XML 节点。
+export function eventTarget(caller: unknown, args: unknown[]) {
+  return [caller, ...args].find((value: any) =>
+    value && typeof value === 'object' && (value.target?.platform || value.bot?.platform ||
+      value.platform || value.channelId || value.userId || value.session?.platform || value.chatId || value.chat?.chatId))
+}

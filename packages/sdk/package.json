@@ -10,11 +10,13 @@
   "exports": {
     ".": {
       "types": "./aurabot.d.ts",
+      "browser": "./browser.mjs",
       "import": "./index.mjs"
     }
   },
   "files": [
     "index.mjs",
+    "browser.mjs",
     "aurabot.d.ts",
     "types",
     "API.md",

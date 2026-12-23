@@ -1,3 +1,4 @@
+import { filterGroup } from '../helpers/canvas-filter.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -10,7 +11,7 @@ import { chatNotice } from '../../packages/adapters/qq/onebot-v11/src/notices.ts
 import { inboundOf } from '../../packages/adapters/qq/onebot-v11/src/inbound.ts'
 import { apply } from '../../packages/modules/subscriptions/index.ts'
 
-function fixture(t) {
+function fixture(t, access = () => true) {
   const root = mkdtempSync(join(tmpdir(), 'subscription-board-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const delivered = []
@@ -42,6 +43,7 @@ function fixture(t) {
   }
   const origin = { type: 'group', id: '1', botId: bots[0].id, platform: 'qq', selfId: '100' }
   const ctx = {
+    subscriptionAccess: access,
     root: { config: { enabled: true, inboundAccess: gate } },
     signal: new AbortController().signal,
     bots: { list: () => bots, get: (id) => bots.find((b) => b.id === id) },
@@ -140,6 +142,58 @@ test('通配白名单中未进入通讯录的群也能显示实际绑定的群�
   assert.equal(target.name, 'room42')
   assert.deepEqual(board.sources[0].features[0].targets, [target.key])
 })
+test('来源实例的分组限制同时约束投递、引用、历史查询和退订，同名其他实例仍然可用', async t => {
+  const { allows, set } = filterGroup('owner/plugin@1')
+  const { ctx, bots, origin, send, plugin, delivered } = fixture(t, allows)
+  const source = { name: '动态', features: [{ id: 'feed', name: '动态', origins: [{ ...origin, binding: 'a' }] }] }
+  ctx.api.register('owner/plugin@2', source)
+  const publish = () => send('notice', { source: origin })
+  const rule = { field: 'userId', op: 'eq', value: 'alice' }
+  set(rule)
+  assert.equal((await publish()).ok, false)
+  assert.equal((await ctx.api.publish('owner/plugin@2', { feature: 'feed', key: 'ok', content: '文本', source: origin })).ok, true)
+  assert.equal(delivered.length, 1)
+  set()
+  bots[0].sendMessage = async () => ['receipt']
+  assert.equal((await publish()).ok, true)
+  const event = { target: origin, selfId: '100', messageId: 'receipt' }
+  const quote = ctx.events['chat/quote-source']
+  assert.match(quote(event).text, /owner\/plugin@1/)
+  const turn = { target: origin, selfId: '100', session: { bot: bots[0], platformTurn: true, authority: 4 },
+    sourceMessage: () => ({ userId: 'bob', authority: 4, text: '退订', replyId: 'receipt' }) }
+  const history = () => ctx.tools(turn).find(x => x.name === 'subscription_records')
+    .execute({ messageId: 'request', mode: 'recent' })
+  assert.equal((await history()).quoted.plugin, plugin)
+  set(rule)
+  assert.equal(quote(event), undefined)
+  const result = await history()
+  assert.equal(result.quoted, null)
+  assert.deepEqual(result.rows.map(r => r.plugin), ['owner/plugin@2'])
+  assert.equal((await ctx.tools(turn).find(x => x.name === 'subscription_cancel').execute({ messageId: 'request' })).ok, false)
+})
+
+test('异步读取订阅目标期间撤销来源的分组权限，旧请求不得发送或消耗投递记录', async t => {
+  const { allows, set } = filterGroup('owner/plugin@1')
+  const { ctx, plugin, off, origin, delivered, send } = fixture(t, allows)
+  off()
+  const started = Promise.withResolvers()
+  const pending = Promise.withResolvers()
+  ctx.api.register(plugin, {
+    name: '新闻', features: [{ id: 'feed', name: '新闻动态' }],
+    origins: async () => { started.resolve(); await pending.promise; return [origin] },
+  })
+  const publish = () => send('delayed', { source: origin })
+  const first = publish()
+  await started.promise
+  set({ field: 'platform', op: 'eq', value: 'telegram' })
+  pending.resolve()
+  assert.equal((await first).ok, false)
+  assert.equal(delivered.length, 0)
+  set()
+  assert.equal((await publish()).ok, true)
+  assert.deepEqual(delivered, [['qq', '1']])
+})
+
 test('失败重试保留账号和目标，过期、停用、取消与调试状态阻断投递', async (t) => {
   const { ctx, origin, send, bots, start, delivered } = fixture(t)
   const sendMessage = bots[0].sendMessage

@@ -2,6 +2,12 @@ import { isSchema, Schema, schemaToField } from '../../config/shape/schema.ts'
 import type { DynamicSchemaProvider as Provider, RuntimeServices } from '../../../types/plugin/runtime-api.ts'
 
 export class DynamicSchemas {
+  private readonly parent?: DynamicSchemas
+
+  constructor(parent?: DynamicSchemas) {
+    this.parent = parent
+  }
+
   private entries = new Map<string, { owner: object; provider: Provider }>()
 
   forPlugin(
@@ -15,6 +21,7 @@ export class DynamicSchemas {
       Schema,
       {
         set: (name: string, provider: Provider) => {
+          if (['aurabot.bot', 'aurabot.channel', 'aurabot.onlineBots'].includes(name)) throw Error('动态配置名称由框架保留：' + name)
           const previous = this.entries.get(name)
           if (previous && previous.owner !== owner) throw Error('动态配置名称已被占用：' + name)
           if (previous) {
@@ -33,7 +40,9 @@ export class DynamicSchemas {
   }
 
   async options(name: string, draft: Record<string, unknown>) {
-    const entry = this.entries.get(name)
+    let scope: DynamicSchemas | undefined = this
+    while (scope && !scope.entries.has(name)) scope = scope.parent
+    const entry = scope?.entries.get(name)
     if (!entry) throw Error('候选项来源未启用：' + name)
     const provider = entry.provider
     const schema = isSchema(provider) ? provider : await provider(draft)

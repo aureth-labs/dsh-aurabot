@@ -769,7 +769,7 @@ function Backup({ toast, st }) {
       <Card title="不会带过去的" desc="这些要在新电脑上重新弄一下。">
         <div className="ab-small ab-muted">
           DSH 自己的设置和模型密钥、各平台协议端的登录、聊天工作区以外的 DSH
-          会话；模块里的浏览器登录要重新扫码；日志和缓存不备份；翻唱环境
+          会话；模块里的浏览器登录要重新扫码。ZIP 中的本地插件源码仅保存在 .backup/zips/imported-时间戳/modules，核对后请手动接入。日志和缓存不备份，翻唱环境
           要重新安装；数据目录以外的路径（比如 ffmpeg、本地图片文件夹）在新电脑上要重新填。
         </div>
       </Card>

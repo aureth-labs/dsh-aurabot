@@ -1,6 +1,5 @@
 import { recentGlimpses } from './chat-impression.ts'
 import { canReadGroup } from '../../../../src/chat/memory-sharing.ts'
-import { boundPersona } from '../../../../src/persona/bindings.ts'
 import { targetOfRoom } from '../../../../src/core/bot/room.ts'
 import { monthDay, showBirthday } from './birthday.ts'
 import { isChatId } from '../../../../src/core/bot/id.ts'
@@ -432,7 +431,7 @@ export function createPanelViews(deps: PanelViewDeps) {
     const cfg = getConfig()
     const all = chats().filter(row => row.chatId === chat.chatId || (ownerPrivate && target &&
       canReadGroup(cfg, chat.chatId, row.chatId, deps.accountSelfId?.(target.botId, target.platform),
-        boundPersona(cfg, target) || 'dafeiyu')))
+        cfg.persona?.current || 'dafeiyu')))
     const want = String(group || '').trim()
     if (ownerPrivate && !want)
       return {

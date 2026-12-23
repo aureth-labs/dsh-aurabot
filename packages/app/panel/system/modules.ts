@@ -1,9 +1,13 @@
+import { DEFAULTS } from '../../../../src/core/config/shape/defaults.ts'
+import { sectionsByPlugin } from '../../../../src/core/config/plugin-sections.ts'
+import { targetOptions } from './targets.ts'
+import { registerGroupRoutes } from './groups.ts'
 import { readLocalFile } from '../local-file.ts'
 import type { ToolDefinition } from '../../../../src/tools/index.ts'
 import { resolveTurnTool } from '../../../../src/core/llm/tool-turn.ts'
 import { registerSchemaFiles } from './schema-files.ts'
 import { randomUUID } from 'node:crypto'
-import { instanceSettings } from '../../../../src/core/config/plugin-settings.ts'
+import { canvasCatalog } from '../../../../src/core/config/state/files.ts'
 import { moduleDefaults, resetPreview } from './module-defaults.ts'
 import { withSessionOwner } from '../../../../src/core/llm/session-turn.ts'
 import { ownerId, ownerRoom } from '../../../../src/core/config/owners.ts'
@@ -11,14 +15,8 @@ import { roomKey, roomOf, targetOfRoom } from '../../../../src/core/bot/room.ts'
 import { API_VERSION, PKG } from '../../../../src/core/module/index.ts'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { instanceKey } from '../../../../src/core/module/loader.ts'
 import { configRevision, publicConfig, mergeFromPanel } from '../../../../src/core/config/index.ts'
 import { toolInputError } from '../../../../src/tools/input-check.ts'
-import {
-  matchesPluginFilter,
-  supportsPluginFilter,
-  validateFilterExpression,
-} from '../../../../src/core/module/filter.ts'
 import {
   REGISTRY_URL,
   PAGES_URL,
@@ -36,6 +34,8 @@ export function registerModuleRoutes({
   openFolder,
   hub,
   pipeline,
+  directory,
+  waitPlugins,
   bots,
 }) {
   const { route, query, readBody, send } = http
@@ -47,16 +47,29 @@ export function registerModuleRoutes({
       !/^application\/json(?:\s*;|$)/i.test(req.headers?.['content-type'] || '')
     )
       return { ok: false, message: '请使用 POST JSON 请求' }
-    const { source, draft = {} } = await readBody(req)
+    const { source, draft = {}, moduleId, instance } = await readBody(req)
     if (typeof source !== 'string' || !draft || typeof draft !== 'object' || Array.isArray(draft))
       return { ok: false, message: '无效的候选项请求' }
     try {
-      return { ok: true, options: await mods.schemaOptions(source, draft) }
+      if (source === 'aurabot.onlineBots') {
+        const options = bots.list().filter(bot => bot.status === 'online' && bot.platform && bot.id)
+          .map(bot => ({ value: JSON.stringify([bot.platform, bot.id]),
+            label: [bot.user?.nick || bot.user?.name, bot.selfId, bot.platform + '/' + bot.id].filter(Boolean).join(' · ') }))
+        return { ok: true, options }
+      }
+      if (source === 'aurabot.bot' || source === 'aurabot.channel') return await targetOptions({
+        bots, adapterUuid: mods.adapterUuid,
+        conversations: (platform, id) => directory.conversationTargets(platform, id, false).values(),
+      }, source, draft)
+      const id = typeof moduleId === 'string' ? moduleId : ''
+      const key = id && typeof instance === 'string' && instance ? id + '@' + instance : id
+      return { ok: true, options: await mods.schemaOptions(source, draft, key) }
     } catch (error) {
       return { ok: false, message: error.message }
     }
   })
 
+  registerGroupRoutes(http, mods)
   route('/modules/tool-catalog', () => ({
     ok: true,
     tools: mods.toolCatalog(),
@@ -108,48 +121,56 @@ export function registerModuleRoutes({
     const result = await mods.testService(id, account)
     return { ...result, modules: mods.status() }
   })
-  route('/modules/instance/copy', async (req) => {
-    if (req.method !== 'POST') return { ok: false, message: '请使用 POST' }
-    const { id, instance } = await readBody(req)
-    const mod = mods.status().find((m) => m.id === id)
-    if (!mod?.reusable) return { ok: false, message: '该插件不支持复制配置。' }
-    const cfg = getConfig()
-    const old = cfg.ext[id] || {}
-    const rows = old.instances || []
-    if (instance && !rows.some((row) => row.id === instance))
-      return { ok: false, message: '原实例已移除' }
-    const sourceId = instance ? instanceKey(id, instance) : id
-    const range = mod.kind === 'adapter' && cfg.adapterRanges?.[sourceId]
-    const key = mod.kind === 'adapter' ? randomUUID() : 'copy-' + randomUUID().slice(0, 8)
-    const config = structuredClone({
-      ...mod.defaults,
-      ...instanceSettings(old, mod.settings, instance),
+  for (const action of ['copy', 'remove']) {
+    route('/modules/instance/' + action, async (req) => {
+      if (req.method !== 'POST' || !/^application\/json(?:\s*;|$)/i.test(req.headers?.['content-type'] || ''))
+        return { ok: false, message: '请使用 POST JSON 请求' }
+      try {
+        const { id, instance = '', uuid, revision } = await readBody(req)
+        const tree = canvasCatalog()
+        const source = tree.instances.find(row => row.moduleId === id && row.instance === instance)
+        if (!source || uuid !== source.id || revision !== tree.revision)
+          throw Error('分组或配置已更新，请刷新后再操作')
+        const mod = mods.status().find(m => m.id === id)
+        if (!mod) throw Error('找不到插件')
+        if (action === 'copy') {
+          if (!mod.reusable) throw Error('该插件不支持复制配置。')
+          const { created } = mods.cloneGroup({ id: uuid, revision, single: true })
+          return { ok: true, instance: created }
+        }
+        if (mod.locked || (mod.kind === 'adapter' && id !== 'adapter-sandbox'))
+          throw Error('此实例不能在这里删除')
+        const cfg = getConfig()
+        const master = cfg.modules[id]
+        const old = cfg.ext[id] ?? {}
+        const rows = (old.instances ?? []).filter(row => (row.id ?? row.name) !== instance)
+        if (!master || (instance ? rows.length === old.instances?.length || !old.instances : master.baseDisabled))
+          throw Error('实例已移除')
+        const next = { ...cfg, modules: { ...cfg.modules }, ext: { ...cfg.ext } }
+        if (!instance || master.baseDisabled) {
+          // 副实例有各自的 UUID 和开关。最后一份移除后释放包的配置记录。
+          if (rows.length) {
+            next.modules[id] = { ...master, enabled: rows.some(row => row.enabled !== false),
+              baseDisabled: true, baseEnabled: false, copiesOnly: true }
+            next.ext[id] = { instances: rows }
+          } else {
+            delete next.modules[id]
+            delete next.ext[id]
+          }
+          for (const key of sectionsByPlugin[id] ?? []) next[key] = structuredClone(DEFAULTS[key])
+        } else {
+          next.ext[id] = { ...old, instances: rows }
+          next.modules[id] = { ...master, enabled: master.enabled !== false &&
+            (master.baseEnabled !== false || rows.some(row => row.enabled !== false)) }
+        }
+        setConfig(next)
+        await waitPlugins()
+        return { ok: true }
+      } catch (error) {
+        return { ok: false, message: error.message }
+      }
     })
-    const modules = { ...cfg.modules }
-    if (mod.kind === 'adapter') {
-      const currentMod = cfg.modules?.[id] || {}
-      const botIds = new Set<string>(
-        Array.isArray(currentMod.instanceBotIds) ? currentMod.instanceBotIds : [],
-      )
-      botIds.add(instanceKey(id, key))
-      modules[id] = { ...currentMod, instanceBotIds: [...botIds] }
-    }
-    setConfig({
-      ...cfg,
-      modules,
-      ...(range && {
-        adapterRanges: { ...cfg.adapterRanges, [instanceKey(id, key)]: structuredClone(range) },
-      }),
-      ext: {
-        ...cfg.ext,
-        [id]: {
-          ...old,
-          instances: [...rows, { id: key, enabled: false, config }],
-        },
-      },
-    })
-    return { ok: true, instance: key }
-  })
+  }
   route('/modules/community', async (req) => {
     try {
       return {
@@ -502,10 +523,7 @@ export function registerModuleRoutes({
           images: [],
         },
         false,
-        (rec) =>
-          (!input.instance || rec.key === input.instance) &&
-          (!supportsPluginFilter(rec.source === 'builtin', rec.def.filter) ||
-            matchesPluginFilter(getConfig().pluginFilters?.[rec.moduleId], session)),
+        rec => !input.instance || rec.key === input.instance,
       ),
     )
     return {
@@ -565,52 +583,5 @@ export function registerModuleRoutes({
     const src = mods.panelSource(String(query(req).id || ''))
     if (src === null) return send(res, 404, '')
     send(res, 200, src, 'text/javascript; charset=utf-8')
-  })
-  route('/panel/plugin-filter/generate', async (req) => {
-    if (req.method !== 'POST') return { ok: false, message: '请使用 POST 请求' }
-    const body = await readBody(req)
-    const prompt = String(body?.prompt ?? '').trim()
-    if (!prompt) return { ok: false, message: '请先输入过滤需求描述' }
-    const llm = mods.services.get('llm') as
-      | {
-          generate?: (opts: { system?: string; text: string }) => Promise<string>
-        }
-      | undefined
-    if (!llm || typeof llm.generate !== 'function') {
-      return {
-        ok: false,
-        message: '当前尚未就绪可用的对话模型，请先在「模型」中配置模型',
-      }
-    }
-    const system = [
-      '你是 AuraBot 插件过滤规则生成器。根据用户的自然语言需求，仅输出一条合法的 JavaScript 布尔表达式（不要输出 if 关键字、不要输出代码块、不要输出任何解释或多余文字）。',
-      '可用变量（均为 session 字段）：',
-      '- session.isDirect：布尔值，true 表示私聊，false 表示群聊/频道',
-      '- session.guildId：字符串，当前群组 ID（私聊时为空字符串）',
-      '- session.channelId：字符串，当前频道/会话 ID（群聊时通常等于群组 ID）',
-      '- session.userId：字符串，发送者用户 ID',
-      '- session.selfId：字符串，当前机器人自身 ID',
-      '- session.platform：字符串，平台名（如 onebot、qq、telegram、sandbox）',
-      '- session.authority：数字 0~5（0 封禁，1 普通用户，2 熟人，3 信任成员，4 管理员，5 主人）。全局分级权限还会限制可用工具与指令。',
-      '允许的语法：&&、||、!、===、!==、>=、<=、>、<、小括号、字符串/数字/布尔字面量、字面量数组 .includes(...)，以及字符串 .includes(...) / .startsWith(...) / .endsWith(...)。',
-      '逻辑约定：表达式返回 true 表示放行并触发插件，返回 false 表示拦截不触发。',
-      '示例 1：仅主人可用 -> session.authority >= 5',
-      "示例 2：在群 123 能触发，群 234 不能触发，群 456 里的用户 A 不能触发，其他人都可以触发 -> session.guildId !== '234' && !(session.guildId === '456' && session.userId === 'A')",
-      "示例 3：只在群 1001 和群 1002 触发 -> ['1001', '1002'].includes(session.guildId)",
-    ].join('\n')
-    try {
-      const raw = await llm.generate({ system, text: prompt })
-      const checked = validateFilterExpression(raw)
-      if (checked.ok === false) {
-        return {
-          ok: false,
-          message: `生成的规则未能通过校验（${checked.error}），请换种更具体的描述重试`,
-        }
-      }
-      return { ok: true, prompt, expression: checked.expression }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      return { ok: false, message: `生成过滤规则失败：${message}` }
-    }
   })
 }

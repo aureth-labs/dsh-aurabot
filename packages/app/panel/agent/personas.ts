@@ -28,13 +28,13 @@ import {
   normalizeReferenceImages,
   personaHeader,
 } from '../../../../src/persona/frontmatter.ts'
-import { bindingKey, type PersonaTarget } from '../../../../src/persona/bindings.ts'
 import { fileDigest } from '../../../../src/core/module/market/fingerprint.ts'
 import { existsSync, lstatSync, readFileSync, renameSync, linkSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 export function registerPersonaRoutes({
+  usesPersona = (_id: string) => false,
   http,
   ctx,
   generate,
@@ -336,33 +336,6 @@ export function registerPersonaRoutes({
       message: `人格已保存${extraMsg}，下一轮起生效`,
     }
   })
-  route('/persona/bind', async (req, res) => {
-    if (!personaPost(req, res)) return
-    const { platform, botId, type, id, persona } = await readBody(req)
-    if (
-      typeof platform !== 'string' ||
-      !platform.trim() ||
-      platform.length > 128 ||
-      typeof botId !== 'string' || !botId.trim() || botId.length > 256 || type !== undefined || id !== undefined
-    )
-      return { ok: false, message: '请绑定机器人实例，不能单独绑定用户或频道' }
-    if (
-      persona !== null &&
-      (typeof persona !== 'string' || safeId(persona) !== persona || !readPersona(persona))
-    )
-      return { ok: false, message: '角色卡不存在' }
-    const scope: PersonaTarget = {
-      platform: platform.trim(),
-      botId,
-    }
-    const cfg = getConfig()
-    const bindings = (cfg.persona.bindings || []).filter(
-      (row) => bindingKey(row) !== bindingKey(scope),
-    )
-    if (persona) bindings.push({ ...scope, persona })
-    setConfig({ ...cfg, persona: { ...cfg.persona, bindings } })
-    return { ok: true }
-  })
   route('/persona/delete', async (req, res) => {
     if (!personaPost(req, res)) return
     const { id, successor } = await readBody(req)
@@ -370,11 +343,15 @@ export function registerPersonaRoutes({
       return { ok: false, message: '没有这个人格' }
     const others = listPersonas().filter(p => p.id !== id)
     if (!others.length) return { ok: false, message: '至少保留一个人格' }
-    if (getConfig().persona.bindings?.some((row) => row.persona === id) ||
-        getConfig().runtimeProfiles?.some((row) => row.persona === id))
-      return { ok: false, message: '请先在人格或人格分配中解除这张卡的绑定' }
-
     const cfg = getConfig()
+    const settings = cfg.ext?.persona
+    const references = (value: unknown) => typeof value === 'string' && value.trim() === id
+    // 冻结的分组和已关闭的实例也要能在重新启用时找到原来的人格卡。
+    if (references(settings?.personaId) || (Array.isArray(settings?.instances) &&
+        settings.instances.some(row => references(row?.config?.personaId))))
+      return { ok: false, message: '这张卡仍被人格插件使用，请先在对应分组更换人格卡' }
+    if (usesPersona(id)) return { ok: false, message: '运行中的分组策略正在使用这张卡，请先更换人格卡' }
+
     if (id === safeId(cfg.persona.current)) {
       if (!others.some(p => p.id === successor)) return { ok: false, message: '请先选择其他默认人格' }
       if (hub.busy()) return { ok: false, message: '请等当前回复结束再切换人格' }

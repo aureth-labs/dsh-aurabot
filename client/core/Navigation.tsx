@@ -1,3 +1,6 @@
+import { groupView } from './canvas.ts'
+import { GroupPicker, InstanceList } from './GroupPicker.tsx'
+import { groupOrder } from './group-order.ts'
 import { sandboxAdapterId } from '../../src/core/bot/sandbox.ts'
 import { Component, type ReactNode } from 'react'
 import { icon as overviewIcon } from '../../packages/app/client.ts'
@@ -90,7 +93,6 @@ const TABS: TabDef[] = [
   { id: 'mood', label: '心情', flag: 'mood.enabled' },
   { id: 'memory', label: '记忆', flag: 'memory.enabled' },
   { id: 'song', label: '翻唱', flag: 'song.enabled' },
-  { id: 'local', label: '自定义服务' },
   { id: 'browser', label: '浏览器' },
   { id: 'security', label: '安全防护' },
   { id: 'market', label: '模块市场' },
@@ -137,8 +139,11 @@ const BUILTIN_PAGES = {
   autotelic: 'autotelic',
 }
 export const pluginTab = (id) => BUILTIN_PAGES[id] || 'ext:' + id
+export function instanceTab({ moduleId, instance }) {
+  return instance ? 'ext:' + moduleId + '@' + instance : pluginTab(moduleId)
+}
 export function pluginSettingsTab(id, kind, state) {
-  if (id === sandboxAdapterId) return 'page:/sandbox'
+  if (id === sandboxAdapterId) return pluginTab(id)
   if (kind !== 'adapter' || state.connections?.some((account) => account.instanceId === id))
     return pluginTab(id)
   const first = state.config?.ext?.[id]?.instances?.[0]
@@ -182,19 +187,13 @@ const NAV_GROUPS = [
     id: 'services',
     label: '服务插件',
     icon: 'M7 18.5a5 5 0 0 1-.5-10 6.5 6.5 0 0 1 12.4 1.6 4.3 4.3 0 0 1-1.2 8.4z',
-    tabs: ['browser', 'ext:ffmpeg', 'voice', 'imagegen', 'video', 'song', 'ext:asr', 'ext:subscriptions', 'local'],
+    tabs: ['browser', 'ext:ffmpeg', 'voice', 'imagegen', 'video', 'song', 'ext:asr', 'ext:subscriptions'],
   },
   {
     id: 'platform',
     label: '浏览',
     icon: 'M3.5 6.5h17v11h-17zM10.5 9.8v4.4l3.8-2.2z',
     tabs: [],
-  },
-  {
-    id: 'adapters',
-    label: '平台',
-    icon: 'M12 16H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 4h13a1.5 1.5 0 0 1 1.5 1.5V7 M8.5 16v4 M5.5 20h6 M16 10h4a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 21h-4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 16 10z',
-    tabs: ['bots'],
   },
   {
     id: 'builtin',
@@ -217,21 +216,27 @@ const NAV_GROUPS = [
   },
   {
     id: 'market',
-    label: '模块',
+    label: '插件管理',
     icon: 'M4 9.5 5.5 4h13L20 9.5M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0M5.5 12.5V20h13v-7.5M10 20v-4.5h4V20',
     tabs: ['market', 'modules'],
   },
   {
     id: 'plugins',
-    label: '普通插件',
+    label: '社区插件',
     icon: 'M4 7h5V5a2.5 2.5 0 0 1 5 0v2h4v5h1.5a2.5 2.5 0 0 1 0 5H18v4H4v-5h1.5a2.5 2.5 0 0 0 0-5H4z',
+    tabs: [],
+  },
+  {
+    id: 'local-plugins',
+    label: '本地插件',
+    icon: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 10l-3 3 3 3m6-6 3 3-3 3',
     tabs: [],
   },
 ]
 
 const navGroupById = (id) => NAV_GROUPS.find((group) => group.id === id)
 
-export const internalFeatures = new Set(['chat-tools', 'image-recovery', sandboxAdapterId])
+export const internalFeatures = new Set(['chat-tools', 'image-recovery'])
 const footer = ['appearance', 'about']
 const PINNED = ['global', 'archive', ...footer]
 const navGroupOf = (t) =>
@@ -247,9 +252,9 @@ export function settingsGroupOfTab(tab: TabDef) {
     {
       builtin: '内置插件',
       services: '服务',
-      adapters: '平台',
-      plugins: '插件',
-      market: '插件',
+      plugins: '社区插件',
+      'local-plugins': '本地插件',
+      market: '插件管理',
     }[id] || '控制台'
   )
 }
@@ -299,8 +304,9 @@ const NAV_ALIAS = {
 
 const groupKeys = {
   内置插件: 'builtin',
-  插件: 'plugins',
-  平台: 'adapters',
+  插件管理: 'market',
+  社区插件: 'plugins',
+  本地插件: 'local-plugins',
   控制台: 'self',
   服务: 'services',
 }
@@ -356,6 +362,7 @@ function NavBar({
   runtimeStatus = null,
   onlineLabel,
   mods = [],
+  canvas,
   rename,
   add,
   remove,
@@ -459,8 +466,16 @@ function NavBar({
       }
     )
   }
-  const menu = useNavMenu({ select, rename, add, remove, toast })
+  const menu = useNavMenu({ select, rename, add, remove, toast, canvas, archive: id => archiveEntry(id) })
   const byId = new Map<string, any>(tabs.map((t) => [t.id, t] as const))
+  const tree = canvas?.tree
+  const index = React.useMemo(() => {
+    if (!tree) return
+    const categories = new Map(tabs.map(t => [t.id, settingsGroupOfTab(t)] as const))
+    return groupOrder(tree, new Map<string, string>(tree.instances.map(row =>
+      [row.id, categories.get(instanceTab(row)) || row.id])))
+  }, [tree, tabs])
+  const mapped = new Map<string, any>(tree?.instances.map(row => [instanceTab(row), row]) || [])
   const groups = [...SETTINGS_GROUP_NAMES]
   const pages = tabs.filter((t) => t.page && t.id !== 'page:/sandbox').map((t) => t.id)
   const primaryWorkbench = ['overview', 'global', 'archive']
@@ -470,9 +485,9 @@ function NavBar({
   groups.forEach((g) => (defaults[g] = []))
   let archivedTotal = 0
   for (const t of tabs) {
-    if (defaults.workbench.includes(t.id) || footer.includes(t.id)) continue
+    if (t.id === 'bots' || defaults.workbench.includes(t.id) || footer.includes(t.id)) continue
     const group = settingsGroupOfTab(t)
-    defaults[group].push(t.id)
+    if (!mapped.has(t.id) || mapped.get(t.id).groupId === index.rootId) defaults[group].push(t.id)
     if (archivedSet.has(t.id)) archivedTotal++
   }
   const services = defaults['服务']
@@ -480,20 +495,30 @@ function NavBar({
     services.splice(services.indexOf('ext:asr'), 1)
     services.splice(services.indexOf('song') + 1, 0, 'ext:asr')
   }
-  const sorting = useNavOrdering(root, defaults)
+  const sorting = useNavOrdering(root, defaults, canvas, index, openGroup)
   const archiveEntry = (id: string) => {
     writeArchived([...archived, id])
   }
   const arrange = (scope) => ordered(sorting.order, scope, defaults[scope])
 
+  const displayOrder = (group: string) => {
+    const ids = arrange(group)
+    if (!tree) return ids
+    // 非插件入口保留用户自己的位置，插件之间只采用运行时顺序。
+    const instances = ids.filter(id => mapped.has(id)).sort((a, b) => mapped.get(a).order - mapped.get(b).order)
+    let i = 0
+    return ids.map(id => mapped.has(id) ? instances[i++] : id)
+  }
   const visibleGroups = arrange('groups')
-    .map((group) => ({ group, ids: arrange(group).filter((id) => !archivedSet.has(id)) }))
+    .map((group) => ({ group, ids: displayOrder(group).filter((id) => !archivedSet.has(id)) }))
     .filter(({ ids }) => ids.length > 0)
   const activeGroup = visibleGroups.find(({ ids }) => ids.includes(cur.id))?.group
   const activeKey = activeGroup && groupKeys[activeGroup]
   React.useLayoutEffect(() => {
     if (activeKey) openGroup(activeKey)
-  }, [cur.id, activeKey])
+    const id = canvas?.selected || mapped.get(cur.id)?.id
+    if (id && index) for (const parent of index.ancestors(id)) openGroup(parent)
+  }, [cur.id, activeKey, tree?.revision])
   const openPalette = () => {
     setQuery('')
     palette.current?.showModal()
@@ -584,7 +609,7 @@ function NavBar({
   )
   const archiveBoxIcon =
     'M3.5 4h17a.5.5 0 0 1 .5.5v3H3v-3a.5.5 0 0 1 .5-.5zM4.5 7.5h15l-1 11.5a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19L4.5 7.5zM9.5 12h5'
-  const item = (id, scope?) => {
+  const item = (id, scope?, nested = false) => {
     const t = byId.get(id) as any
     if (!t) return null
     const m = plugin(t),
@@ -593,12 +618,19 @@ function NavBar({
     const path = t.page?.icon?.startsWith('M')
       ? t.page.icon
       : m?.sidebarIcon || workbenchIcons[id] || (!icons[id] && overviewIcon)
-    const archivable = Boolean(scope && groups.includes(scope))
+    const row = mapped.get(id)
+    const archivable = nested || Boolean(scope && groups.includes(scope))
+    const binding = id === 'global' && tree ? {} : row ? row.moduleId === 'hook' ? {} : sorting.bindings('canvas', row.id)
+      : scope ? sorting.bindings(scope, id) : {}
     return (
       <div
         key={id}
         className={cx('v2-item', archivable && 'v2-has-archive')}
-        {...(scope ? sorting.bindings(scope, id) : {})}
+        {...binding}
+        data-canvas-list={row ? scope : undefined}
+        data-canvas-id={id === 'global' ? tree?.rootId : row?.id}
+        data-insert={id === 'global' && sorting.drag?.valid && sorting.drag.over === tree?.rootId
+          ? 'inside' : binding['data-insert']}
       >
         <button
           type="button"
@@ -606,7 +638,8 @@ function NavBar({
           title={t.pageTitle || label}
           aria-label={label}
           aria-current={cur.id === id ? 'page' : undefined}
-          onContextMenu={menu.events(t, m, Boolean(t.page)).onContextMenu}
+          onContextMenu={menu.events(id === 'global' && tree ? { ...t, folder: tree.groups.find(g => g.id === tree.rootId) } :
+            { ...t, archivable }, m, Boolean(t.page)).onContextMenu}
           onClick={() => select(t)}
         >
           {(!scope || scope === 'workbench') && (
@@ -650,10 +683,55 @@ function NavBar({
             {navIcon(archiveBoxIcon)}
           </button>
         ) : (
-          scope && grip
+          scope && !(tree && id === 'global') && grip
         )}
         {archivable && !isEntry(id) && mark(t)}
       </div>
+    )
+  }
+  const folder = (group, depth: number, paused: boolean) => {
+    const key = group.id
+    const open = !folded.includes(key) && !collapsed
+    const suspended = paused || !group.enabled
+    const children = index.children.get(key)
+    const binding = sorting.bindings('canvas', key)
+    const after = binding['data-insert'] === 'after'
+    return (
+      <section key={key} className="v2-group v2-folder" data-folder={key}
+        data-insert={after ? 'after' : undefined} data-deep={depth >= 2 || undefined}
+        data-paused={suspended || undefined} style={{ paddingLeft: depth && depth < 3 ? 9 : 0 }}>
+        <div className="v2-group-head" {...binding} data-canvas-list={group.parentId}
+          data-insert={after ? undefined : binding['data-insert']}>
+          <button type="button" className="v2-folder-toggle" data-nosort aria-expanded={open}
+            aria-label={(open ? '折叠 ' : '展开 ') + group.label}
+            onClick={() => collapsed ? (dock(true), openGroup(key)) : toggle(key)}>
+            {navIcon('M9 5l7 7-7 7')}
+          </button>
+          <button type="button" className="v2-folder-link" title={group.label} data-tab={'folder:' + key}
+            aria-current={cur.id === 'folder:' + key ? 'page' : undefined}
+            onContextMenu={menu.events({ id: 'folder:' + key, folder: group }, null).onContextMenu}
+            onClick={() => select({ id: 'folder:' + key })}>
+            <span className="v2-symbol" aria-hidden>{navIcon('M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z')}</span>
+            <b className="v2-label">{group.label}</b>
+            {suspended && <i className="ab-dot v2-status" data-status="off"
+              aria-label={group.enabled ? '上级分组已停用' : '分组已停用'} role="img" />}
+          </button>
+        </div>
+        {open && <div className="v2-folder-body">
+          {children.map(row => {
+            if ('parentId' in row) return folder(row, depth + 1, suspended)
+            const tab = instanceTab(row)
+            if (archivedSet.has(tab)) return null
+            if (byId.has(tab)) return item(tab, key, true)
+            const mod = mods.find(m => m.id === row.moduleId)
+            return <div key={row.id} className="v2-item" {...sorting.bindings('canvas', row.id)} data-canvas-list={key}>
+              <button type="button" onClick={() => canvas.show(key)}><span className="v2-label">
+                {row.label || mod?.name || row.moduleId}
+              </span></button>
+            </div>
+          })}
+        </div>}
+      </section>
     )
   }
   const orderedApps = arrange('workbench')
@@ -749,7 +827,7 @@ function NavBar({
           )}
           {item('logs')}
         </section>
-        <section data-region="settings" hidden={!visibleGroups.length}>
+        <section data-region="settings" hidden={!visibleGroups.length && !(tree?.groups.length > 1)}>
           {indicator('settings')}
           <h3>设置</h3>
           {visibleGroups.map(({ group: g, ids }) => {
@@ -798,6 +876,8 @@ function NavBar({
               </section>
             )
           })}
+          {tree && index.children.get(tree.rootId).map(row =>
+            'parentId' in row ? folder(row, 0, false) : null)}
         </section>
       </div>
       <footer>
@@ -811,7 +891,9 @@ function NavBar({
     </nav>
   )
   const needle = query.trim().toLowerCase(),
-    results = tabs.filter((t) =>
+    results = [...tabs, ...(tree?.groups || []).filter(row => row.parentId).map(row => ({
+      id: 'folder:' + row.id, label: row.label, navLabel: row.label,
+    }))].filter((t) =>
       [
         t.id === 'about' ? '关于 AuraBot' : t.label,
         t.navLabel,
@@ -825,6 +907,16 @@ function NavBar({
     )
   return (
     <React.Fragment>
+      {tree && canvas.instanceList && <InstanceList canvas={canvas} select={select} tabOf={instanceTab} />}
+      {tree && canvas.picker && <GroupPicker canvas={canvas} mods={mods}
+        onAdded={async (group, row) => {
+          openGroup(group)
+          if (!row) return
+          drawer.current?.close()
+          if (!await go(instanceTab(row))) return
+          if (row.moduleId !== sandboxAdapterId && mods.find(m => m.id === row.moduleId)?.kind === 'adapter' &&
+              !groupView(tree, group).frozen) canvas.connect?.(row)
+        }} />}
       {narrow ? (
         <React.Fragment>
           <div className="v2-mobilebar">

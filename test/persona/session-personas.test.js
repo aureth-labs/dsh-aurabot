@@ -10,7 +10,7 @@ import { currentPersona, personaNow, personaDataDir, savePersona } from '../../s
 import { createMemoryStore } from '../helpers/memory-engine.js'
 import { removeSeededOwnerFacts } from '../../packages/modules/memory/owner-facts.ts'
 
-test('同一位主人并发发来私聊和群聊，统一使用实例角色卡', async (t) => {
+test('并发入站进入聊天分组之前只使用全局默认人格，忽略旧的机器人绑定', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'aurabot-persona-bind-'))
   const previous = process.env.AURABOT_DATA_DIR
   process.env.AURABOT_DATA_DIR = dir
@@ -27,9 +27,9 @@ test('同一位主人并发发来私聊和群聊，统一使用实例角色卡',
     owners: [{ platform: bot.platform, botId: bot.id, userId: 'owner' }],
     persona: {
       dataOwner: 'dafeiyu',
-      current: 'dafeiyu',
+      current: 'xiaohui',
       bindings: [
-        { platform: bot.platform, botId: bot.id, persona: 'xiaohui' },
+        { platform: bot.platform, botId: bot.id, persona: 'dafeiyu' },
         { platform: bot.platform, botId: bot.id, type: 'user', id: 'owner', persona: 'xiaohui' },
         { platform: bot.platform, type: 'group', id: 'lobby', persona: 'dafeiyu' },
       ],

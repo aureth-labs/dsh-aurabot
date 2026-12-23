@@ -1,7 +1,7 @@
 import { isLocalSandboxPage, pluginPageUrl } from './ui/page-url.ts'
 import React, { useEffect, useRef, useState } from './ui/react.ts'
 
-export function useNavMenu({ select, rename, add, remove, toast }) {
+export function useNavMenu({ select, rename, add, remove, toast, canvas, archive }) {
   const [menu, setMenu] = useState(null)
   const [editing, setEditing] = useState(false)
   const [label, setLabel] = useState('')
@@ -62,10 +62,6 @@ export function useNavMenu({ select, rename, add, remove, toast }) {
     return {
       onContextMenu: (e) => {
         clear()
-        if (menu && !skipClick.current) {
-          close()
-          return
-        }
         e.preventDefault()
         const rect = e.currentTarget.getBoundingClientRect()
         show(e.currentTarget, e.clientX || rect.left, e.clientY || rect.bottom)
@@ -100,10 +96,11 @@ export function useNavMenu({ select, rename, add, remove, toast }) {
       },
     }
   }
-  function action(text, run) {
+  function action(text, run, disabled = false) {
     return (
       <button
         key={text}
+        disabled={disabled}
         type="button"
         role="menuitem"
         onClick={() => {
@@ -133,6 +130,22 @@ export function useNavMenu({ select, rename, add, remove, toast }) {
       重命名插件
     </button>
   )
+  const folder = menu?.tab.folder
+  const controls = menu?.plugin && canvas?.pluginActions(menu.plugin)
+  const id = folder?.id
+  const busy = !!canvas?.busy
+  const groupMenu = folder && [
+    ...(folder.parentId ? [
+      action(folder.enabled ? '停用分组' : '启用分组',
+        () => canvas.apply({ type: 'update', id, enabled: !folder.enabled }), busy),
+      action('重载分组', () => canvas.apply({ type: 'reload', id }), busy || !!menu.anchor.closest('[data-paused]')),
+      action('重命名分组', () => canvas.renameGroup(folder), busy),
+      action('复制分组', () => canvas.apply({ type: 'copy', id }), busy),
+    ] : []),
+    action('添加插件', () => canvas.pick(id), busy),
+    action('新建子分组', () => canvas.add(id), busy),
+    folder.parentId && action('删除分组', () => canvas.removeGroup(folder), busy || !canvas.empty(id)),
+  ]
   const content =
     menu &&
     (editing ? (
@@ -183,7 +196,7 @@ export function useNavMenu({ select, rename, add, remove, toast }) {
         aria-label="页面操作"
         onContextMenu={() => close()}
       >
-        {menu.rail
+        {folder ? groupMenu : menu.rail
           ? [
               renameButton,
               action('在新标签页中打开', () => {
@@ -201,13 +214,16 @@ export function useNavMenu({ select, rename, add, remove, toast }) {
                 : !menu.tab.page && action('打开全局设置', () => select({ id: 'global' })),
             ]
           : [
+              controls?.row && (!menu.plugin.locked || menu.plugin.instance) &&
+                action(controls.on ? '停用插件' : '启用插件', controls.toggle, busy),
+              controls?.row && !menu.plugin.locked && action('重载配置', controls.reload, busy || !controls.running),
               renameButton,
+              menu.tab.archivable && action('移入收纳箱', () => archive(menu.tab.id)),
+              controls?.row && menu.plugin.reusable && action('管理多份配置', controls.manage),
               menu.plugin?.kind === 'adapter' && action('删除此适配器', () => remove(menu.plugin)),
-              menu.plugin?.reusable &&
-                action('复制配置', () => {
-                  select({ id: menu.plugin.tab })
-                  add(menu.plugin)
-                }),
+              menu.plugin && menu.plugin.kind !== 'adapter' && !menu.plugin.locked &&
+                action('删除此配置', () => remove(menu.plugin)),
+              menu.plugin?.reusable && action('复制配置', () => add(menu.plugin)),
             ]}
       </div>
     ))

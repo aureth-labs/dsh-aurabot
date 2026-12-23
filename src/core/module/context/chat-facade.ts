@@ -38,17 +38,31 @@ const HUB_METHODS = [
   'leaveTopic',
 ] as const
 
-export function createChatFacade(core: Record<string, any>): ChatFacade {
+const WITH_CALLER = new Set(['runTurnInChat', 'runSystemTurn', 'modelFor', 'backgroundScope', 'matchingPersonas', 'chatLogOf', 'chatLogDays'])
+
+export function createChatFacade(
+  core: Record<string, any>,
+  runHere = <T>(fn: () => T) => fn(),
+  providePolicy: ChatFacade['providePolicy'] = () => { throw Error('当前上下文不支持注册聊天策略') },
+): ChatFacade {
   const hub = () => core.hub ?? {}
   const mutes = () => core.mutes?.()
   const call =
     (name: string) =>
     (...args: unknown[]) => {
       const fn = hub()[name]
-      return typeof fn === 'function' ? fn(...args) : undefined
+      if (typeof fn !== 'function') return undefined
+      return WITH_CALLER.has(name) ? runHere(() => fn(...args)) : fn(...args)
     }
   const facade = {
+    providePolicy,
     ...Object.fromEntries(HUB_METHODS.map((name) => [name, call(name)])),
+    get matchingPersonas() {
+      return typeof hub().matchingPersonas === 'function' ? call('matchingPersonas') : undefined
+    },
+    get backgroundScope() {
+      return typeof hub().backgroundScope === 'function' ? call('backgroundScope') : undefined
+    },
     speakersOf: (sessionId: string) => hub().speakersOf?.(sessionId) ?? [],
     turnSenders: (sessionId: string) => hub().turnSenders?.(sessionId) ?? [],
     get available() {

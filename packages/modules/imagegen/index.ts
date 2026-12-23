@@ -36,7 +36,6 @@ function reason(error) {
   return '生图请求失败'
 }
 
-export const filter = true
 export const name = '生图'
 export const usage =
   '绘图需要二级及以上权限。关闭「只给主人画」后，管理员可通过聊天给用户授权。生成结果会发回发起请求的会话。'

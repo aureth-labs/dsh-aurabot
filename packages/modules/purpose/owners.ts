@@ -4,6 +4,7 @@ import { isSandboxBot } from '../../../src/core/config/owners.ts'
 import { inRange } from '../../../src/core/bot/adapter-range.ts'
 import { accountSettings } from '../../../src/chat/proactive-settings.ts'
 import { roomKey } from '../../../src/core/bot/room.ts'
+import { currentPersona, composePersonaBody, renderPersonaText } from '../../../src/persona/personas.ts'
 import { boundPersona } from '../../../src/persona/bindings.ts'
 import { onlineOwnerTargets } from '../../../src/core/bot/owner-targets.ts'
 import { createHash } from 'node:crypto'
@@ -77,7 +78,7 @@ export function scheduledTargets(ctx: PluginContext): Target[] {
       rows.set(targetKey(friend), friend)
     }
   }
-  return [...rows.values()]
+  return [...rows.values()].filter(target => !ctx.chat.backgroundScope || ctx.chat.backgroundScope(target))
 }
 
 export function openOwnerChannel(
@@ -87,20 +88,28 @@ export function openOwnerChannel(
   active: () => boolean,
 ): OwnerChannel {
   const friend = !ownerTargets(ctx).some((row) => targetKey(row) === targetKey(target))
-  const binding = boundPersona(ctx.root.config, target)
+  const scope = ctx.chat.backgroundScope?.(target)
+  const binding = scope?.persona ?? boundPersona(ctx.root.config, target)
   const self = bot.selfId
   const key = targetKey(target)
-  const namespace = createHash('sha256').update(key).digest('hex')
-  const legacyNamespace = createHash('sha256')
+  const namespace = createHash('sha256').update(scope?.identity ?? key).digest('hex')
+  const legacyNamespace = scope ? undefined : createHash('sha256')
     .update(JSON.stringify([self, key]))
     .digest('hex')
-  const persona = () =>
-    ctx.get<PersonaService>('persona')?.current(target) ?? { id: '', name: 'AuraBot', body: '' }
+  const persona = () => {
+    if (scope) {
+      const card = currentPersona(binding)
+      if (!card) throw Error('主动私聊的人格已不存在')
+      return { id: card.id, name: card.name, body: renderPersonaText(composePersonaBody(card, target)) }
+    }
+    return ctx.get<PersonaService>('persona')?.current(target) ?? { id: '', name: 'AuraBot', body: '' }
+  }
   const timeline = () => ctx.require<RoomTimeline>('room-timeline')
   const snapshot = () => timeline().read(target, self, persona().id)
   const available = () =>
     active() &&
-    boundPersona(ctx.root.config, target) === binding &&
+    (scope ? ctx.chat.backgroundScope(target)?.identity === scope.identity :
+      !ctx.chat.backgroundScope && boundPersona(ctx.root.config, target) === binding) &&
     ctx.root.config.enabled &&
     inRange(ctx.root.config.adapterRanges?.[bot.id], target.type, target.id) &&
     !ctx.root.config.debug &&

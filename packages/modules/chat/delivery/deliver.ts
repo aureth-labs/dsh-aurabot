@@ -1,7 +1,7 @@
 import { stripGlimpses } from '../../../../src/chat/reply/format/glimpse.ts'
-import { activeProfile, bindProfile } from '../../../../src/core/service/profile-scope.ts'
-import { matchesPluginFilter } from '../../../../src/core/module/filter.ts'
-import { isSharedRoom, roomOf } from '../../../../src/core/bot/room.ts'
+import { captureTarget } from '../../../../src/core/bot/target-scope.ts'
+import { withReplyActors } from '../../../../src/core/module/context/execution.ts'
+import { isSharedRoom, roomOf, targetOfRoom } from '../../../../src/core/bot/room.ts'
 import { isOwnerRoom } from '../../../../src/core/config/owners.ts'
 import { permits } from '../../../../src/core/config/permissions.ts'
 import { externalMedia } from './outbound.ts'
@@ -21,7 +21,6 @@ import {
 import { preserveReplyStickers } from '../../../../src/chat/policy/rules/sticker.ts'
 import { guardOutgoing } from '../../../../src/chat/inbound/hooks/guard.ts'
 import { replyMessageFrames } from '../../../../src/chat/reply/format/messages.ts'
-import { configForBot } from '../../../../src/core/config/bot-overrides.ts'
 import { failStore } from '../context/context.ts'
 function requestedFollowup(raw: string, participants: Set<string>) {
   const end = raw.toLowerCase().lastIndexOf('</message>')
@@ -286,28 +285,10 @@ export function createDeliver(deps: DeliverDeps) {
     }
 
     const hasCodeBlock = /```|~~~/.test(text)
-    const voiceCfg = configForBot<typeof cfg.voice>(cfg, 'voice', chatId)
+    const voiceCfg = cfg.voice
     const allowVoice = () => {
-      const provider = activeProfile()?.services.voice
-      if (!voiceCfg.enabled && (!provider || provider === 'voice')) return false
-      const filter = getConfig().pluginFilters?.voice
-      if (!filter) return true
-      const room = roomOf(chatId)
-      if (!room) return false
-      const { platform, botId, kind: type, id: channelId } = room
-      const users = opts.sourceUserIds?.length
-        ? opts.sourceUserIds
-        : [type === 'private' ? channelId : opts.sourceUserId || '']
-      return users.every((userId) =>
-        matchesPluginFilter(filter, {
-          platform,
-          type,
-          channelId,
-          userId,
-          bot: deps.botOf?.(),
-          authority: deps.authorityOf?.({ platform, botId }, { type, channelId, userId }),
-        }),
-      )
+      if (!deps.canRenderVoice) return voiceCfg.enabled
+      return deps.canRenderVoice({ target: targetOfRoom(chatId), bot: deps.botOf?.() })
     }
 
     const hasExplicitQuote = items.some((item) => item.replyTo)
@@ -637,7 +618,15 @@ export function createDeliver(deps: DeliverDeps) {
   }
 
   function deliver(chatId, text, opts: DeliverOptions = {}) {
-    return bindProfile(getConfig(), chatId)(() => deliverScoped(chatId, text, opts))
+    const run = () => captureTarget(chatId).run(() => deliverScoped(chatId, text, opts))
+    const target = targetOfRoom(chatId)
+    if (!target) return run()
+    const { platform, botId, type, id: channelId } = target
+    const users = opts.sourceUserIds?.length ? opts.sourceUserIds
+      : [opts.sourceUserId || (type === 'private' ? channelId : '')].filter(Boolean)
+    return withReplyActors(target, users, userId => deps.authorityOf?.(
+      { platform, botId }, { type, channelId, userId },
+    ), run, opts.replyToken?.guildId)
   }
 
   function deliverScoped(chatId, text, opts: DeliverOptions) {

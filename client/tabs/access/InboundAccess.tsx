@@ -312,7 +312,7 @@ export function InboundAccessPage({ st, draft, setDraft, blacklist }) {
               )
             })
           ) : (
-            <p className="ab-muted">这个范围内还没有机器人。可在「平台 → 机器人」中添加。</p>
+            <p className="ab-muted">这个范围内还没有机器人。点击分组右侧的「＋」添加适配器。</p>
           )}
         </Card>
       )}

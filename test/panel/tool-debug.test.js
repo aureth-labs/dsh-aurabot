@@ -1,3 +1,5 @@
+import { filterGroup } from '../helpers/canvas-filter.js'
+import { createContributions } from '../../src/core/module/kernel/contributions.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { loadPanel, find, findAll, text } from '../helpers/panel-render.js'
@@ -167,33 +169,29 @@ test('调试会话重新核实过滤器、插件实例和绑定身份，拦截�
   const cfg = {
     owners: [{ platform: 'qq', botId: 'one', userId: '555' }],
     allow: { groups: [] },
-    pluginFilters: {
-      weather: { expression: 'session.channelId === "777" && session.authority >= 4' },
-    },
   }
   let calls = 0,
     rank = 5
   const bot = { platform: 'qq', id: 'one', selfId: '111', status: 'online' }
+  const { adapterId, set, allows } = filterGroup(tool.instance, bot)
+  set({ all: [
+    { field: 'channel', op: 'eq', value: { adapterId, platform: 'qq', type: 'group', selfId: '111', channelId: '777' } },
+    { field: 'authority', op: 'gte', value: 4 },
+  ] })
+  const rec = { key: tool.instance, moduleId: tool.moduleId, source: 'user', def: {},
+    tools: [where => [{ ...tool, parameters: input, execute: async args => {
+      calls++
+      return { ok: true, args, actor: where.session.userId }
+    } }]],
+  }
+  const registry = createContributions(new Map([[rec.key, rec]]), () => cfg, assert.fail, assert.fail, allows)
   registerModuleRoutes({
     bots: { get: () => bot },
     http: { route: (path, fn) => routes.set(path, fn), readBody: (r) => r.body, query: (r) => r },
     getConfig: () => cfg,
     mods: {
       services: { get: () => ({ read: () => rank }) },
-      buildTools: (where, _, allow) => {
-        const rec = { key: 'weather@copy', moduleId: 'weather', source: 'user', def: {} }
-        if (!allow(rec)) return []
-        return [
-          {
-            ...tool,
-            parameters: input,
-            execute: async (args) => {
-              calls++
-              return { ok: true, args, actor: where.session.userId }
-            },
-          },
-        ]
-      },
+      buildTools: registry.buildTools,
     },
     hub: { capture: async (run) => ({ result: await run(), sent: [] }) },
   })

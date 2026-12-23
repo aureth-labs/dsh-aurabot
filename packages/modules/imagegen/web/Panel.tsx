@@ -140,10 +140,6 @@ function ImageGen({ st, draft, setDraft, toast, reload, go, triggerFieldSpotligh
             value={tab}
             siblings={c}
             onChange={(provider) => {
-              if (provider === 'custom') {
-                go?.('local')
-                return
-              }
               const patch: any = { provider }
               if (provider === 'ark' && c.baseUrl === SPONSOR_BASE)
                 Object.assign(patch, {
@@ -162,12 +158,7 @@ function ImageGen({ st, draft, setDraft, toast, reload, go, triggerFieldSpotligh
             使用所选插件的连接和模型配置。服务不可用时停止生成，不转交其他接口。
           </p>
         ) : isCustom ? (
-          <div className="ab-note ab-flex" style={{ gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-            <span>自定义生图接口统一通过「自定义服务」接入，无需在这里手工填写请求参数。</span>
-            <Btn small kind="primary" onClick={() => go?.('local')}>
-              前往自定义服务 →
-            </Btn>
-          </div>
+          <p className="ab-note">旧版接口继续按已保存的配置运行。新增供应商请在所在分组添加生图插件。</p>
         ) : !supported ? (
           <p className="ab-note">
             当前保存的服务类型已停止提供配置，请选择接口格式并核对地址与密钥。

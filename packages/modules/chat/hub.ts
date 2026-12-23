@@ -1,3 +1,5 @@
+import { originalToolName } from '../../../src/tools/instance.ts'
+import { chatPolicy, inChatHistory } from '../../../src/core/module/context/chat-policy.ts'
 import { createModelAlerts } from './turn/model-alerts.ts'
 import { selfName } from '../../../src/persona/personas.ts'
 import { createGroupScenes } from '../../../src/chat/policy/rules/group-scene.ts'
@@ -66,6 +68,10 @@ import { captureStore, sessionKey, simulationStore } from './context/context.ts'
 
 export function createHub({
   scope,
+  instance = '',
+  instanceUuid = '',
+  taskContext,
+  acceptHistory,
   dsh,
   getConfig: sharedConfig,
   log,
@@ -103,7 +109,7 @@ export function createHub({
       delay: 1,
       chatty: 1,
     }
-  const store = createSessionStore({ getConfig, scope })
+  const store = createSessionStore({ getConfig, scope, instance, instanceUuid, acceptHistory })
   const { pnow, map, sessionPersona, memoryResetAt, filterHistory } = store
 
   const sessionToChat = new Map()
@@ -126,7 +132,8 @@ export function createHub({
   const ENGAGE_MS = 3 * 60_000
   const { refreshFriends, isFriend, membersOf, userName } = createDirectory(botOf, log)
 
-  const scopeDir = ['bots', `${scope.platform}-${scope.botId}`.replace(/[^\w.-]/g, '_')]
+  const prefix = instance ? ['modules-data', 'chat', 'instances', instance] : []
+  const scopeDir = [...prefix, 'bots', `${scope.platform}-${scope.botId}`.replace(/[^\w.-]/g, '_')]
   const localMedia = createMediaScope(
     () => (botOf()?.status === 'online' ? String(botOf().selfId || '') || null : null),
     log,
@@ -236,7 +243,9 @@ export function createHub({
     createTimeline({
       database: () => services?.('database'),
       scope,
+      primaryChat: !instance,
       logIdentity: (includeName = false) => ({
+        ...(instanceUuid && { chatUuid: instanceUuid }),
         selfId: botOf()?.selfId,
         personaId: pnow(),
         ...(includeName && { personaName: selfName(getConfig()) }),
@@ -333,6 +342,7 @@ export function createHub({
 
   const turnContext = (where) => {
     const chat = where?.chat
+    const policy = chatPolicy.getStore() ?? turnState.get(sessionKey(where.sessionId))?.chatPolicy
     const account = botOf()
     const target = targetForAccount(chat?.chatId, account)
     function sourceMessage(id: string) {
@@ -357,6 +367,12 @@ export function createHub({
     }
     return {
       ...where,
+      personaInstance: policy?.personaInstance,
+      personaGeneration: policy?.personaGeneration,
+      modelInstance: policy?.modelInstance,
+      modelGeneration: policy?.modelGeneration,
+      personaId: policy?.personaId,
+      chatInstance: instance ? 'chat@' + instance : 'chat',
       target,
       selfId: target ? account?.selfId : undefined,
       actors: () => actors(turnState.get(sessionKey(where.sessionId))),
@@ -434,6 +450,7 @@ export function createHub({
     if (!currentInput(state)) return '本轮没有可核验的请求者，只能回复。'
     if (!mainTool(name, session, directHost(cfg, room, session)))
       return '本轮未开放此工具，请核对请求者、会话权限和当前工具列表。'
+    name = originalToolName(name)
     const tool = name.startsWith('aura-tool-') ? name.slice('aura-tool-'.length) : name
     const ranks = session.participantRanks
     if (state.directOwner) ranks.push(5)
@@ -490,7 +507,7 @@ export function createHub({
           if (token.review) {
             const task = tasks.review(token.review)
             if (task?.sid === sid && task.room === room)
-              return { room, sid, parent, user: task.user, rank: task.rank, review: token.review }
+              return { room, sid, parent, user: task.user, rank: task.rank, review: token.review, route: task.route }
             return
           }
           const user = context.session.userId
@@ -500,7 +517,7 @@ export function createHub({
           if (!source || source.userId !== user) return unavailable('本轮缺少可核验的文字指令，请发起人用文字单独说明任务。')
           const rank = Math.min(context.session.authority, source.authority)
           if (rank < 1) return unavailable('无法核实发起人的权限等级。')
-          return { room, sid, parent, user, rank, token }
+          return { room, sid, parent, user, rank, token, route: forTask ? taskContext?.(room, user)?.route : undefined }
         }
         if (turnState.get(sid)?.turnToken?.review)
           return [tasks.tool(() => resolveActor(true))]
@@ -548,6 +565,7 @@ export function createHub({
   let resolvingSessions = 0
   const manager = createSessionManager({
     scope,
+    instanceUuid,
     resolveBot: (id, platform) => {
       if (id && platform && resolveBot) return resolveBot(id, platform)
       const account = botOf?.()
@@ -582,6 +600,7 @@ export function createHub({
 
   const deliverMod = createDeliver({
     botOf,
+    canRenderVoice: tts?.canRender,
     authorityOf: (scope,message) => services?.('session-authority')?.read(scope,message),
     getConfig,
     log,
@@ -877,6 +896,7 @@ export function createHub({
   const {
     resetChat,
     resetPersonChat,
+    personBusy,
     resetSessions: archiveSessions,
   } = createSessionReset({
     forgetTasks: (sid) => tasks.forget(sid),
@@ -936,7 +956,8 @@ export function createHub({
       const rows = chatLogDays()
         .slice(-2)
         .flatMap((day) => chatLogOf(day))
-        .filter((row) => row.chatId === id && row.selfId === botOf()?.selfId && row.personaId === pnow() && !row.forgottenAt && row.text)
+        .filter((row) => inChatHistory(row, instanceUuid, !instance) && row.chatId === id &&
+          row.selfId === botOf()?.selfId && row.personaId === pnow() && !row.forgottenAt && row.text)
       if (revisit) return revisitHistory(rows, revisit, botOf()?.selfId, pnow())
       return rows
         .slice(-10)
@@ -968,10 +989,22 @@ export function createHub({
     { type: target.type, channelId: target.id, userId },
   ) ?? 0
   const tasks = createTasks({
-    scope, getConfig, botOf, dsh, log, sendFile, buildTools,
+    scope, instance, getConfig, botOf, dsh, log, sendFile, buildTools,
     collaboration: { sendText, askModel, muted: isMuted, checkSendableFile },
-    current: (room, sid) => !resettingSessions && turnGuard.isCurrentSession(room, sid),
-    wake: directTurns.runTaskReview,
+    current: (room, sid, task) => {
+      if (resettingSessions || !turnGuard.isCurrentSession(room, sid)) return false
+      if (!taskContext) return true
+      const context = taskContext(room, task.user)
+      return !!context && context.route === task.route && context.persona === map().chats[room]?.personaId
+    },
+    wake: (room, prompt, review) => {
+      const run = () => directTurns.runTaskReview(room, prompt, review)
+      if (!taskContext) return run()
+      const task = tasks.review(review.id)
+      const context = task && taskContext(room, task.user)
+      if (!context || context.route !== task.route || !review.current()) return { ok: false, reason: 'disabled' }
+      return context.run(run)
+    },
     rankOf,
   })
   const { onSessionEvent } = createTurnEvents({
@@ -1184,6 +1217,7 @@ export function createHub({
     turnSenders,
     resetChat,
     resetPersonChat,
+    personBusy,
     memoryResetAt,
     filterHistory,
     recallQuote(chatId: string, messageId: string) {

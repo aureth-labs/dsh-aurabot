@@ -163,3 +163,28 @@ test('a damaged plan file is preserved and refuses management', (t) => {
   assert.equal(readFileSync(file, 'utf8'), 'not-json{', 'the damaged file must be left untouched')
   assert.ok(warns.length, 'damage should be logged')
 })
+
+test('旧分组释放后，迟到的计划回执不能消费计划或覆盖新实例写入的记录', async t => {
+  const gate = Promise.withResolvers()
+  const done = Promise.withResolvers()
+  const e = env(t, {
+    seed: [oneShot(Date.now() - 50)],
+    wake: async (room, text, opts) => {
+      e.wakes.push({ room, text, opts })
+      await gate.promise
+      done.resolve()
+      return { ok: false, reason: 'disabled' }
+    },
+  })
+  assert.ok(await until(() => e.wakes.length === 1))
+  e.schedules.dispose()
+  const fresh = [{ ...oneShot(Date.now() + 60000), id: 'plan-new' }]
+  writeFileSync(e.file, JSON.stringify(fresh))
+  const { opts } = e.wakes[0]
+  assert.equal(opts.current(), false)
+  assert.throws(() => opts.claim(), /失效/)
+  gate.resolve()
+  await done.promise
+  await delay(0)
+  assert.deepEqual(read(e.file), fresh)
+})

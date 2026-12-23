@@ -1,3 +1,6 @@
+import { policyContributor } from './chat-policy.ts'
+import { originalToolName } from '../../../tools/instance.ts'
+import { inspectName, instanceToolName, toolConfigPath } from './tool-instance.ts'
 import { roomKey } from '../../bot/room.ts'
 import { createChatTools, loaderName } from './chat-tools.ts'
 import { RegistrationConflict } from '../conflict.ts'
@@ -11,8 +14,18 @@ export function createContributions(
   getConfig: () => AurabotConfig,
   onConflict: (rec: ModuleRecord, error: RegistrationConflict) => void,
   note: (key: string, label: string, error: unknown) => void,
+  allows: (owner: string, input: unknown) => boolean = () => true,
+  uuidOf: (key: string) => string | undefined = () => undefined,
 ) {
   const claims = new WeakMap<ModuleRecord, Map<unknown, Set<string>>>()
+  const collisions = new WeakMap<ModuleRecord, Set<string>>()
+  function mark(rec: ModuleRecord, name: string) {
+    if (!collisions.has(rec)) collisions.set(rec, new Set())
+    collisions.get(rec)!.add(name)
+  }
+  function publishedName(rec: ModuleRecord, name: string) {
+    return collisions.get(rec)?.has(name) ? instanceToolName(name, rec, uuidOf(rec.key)) : name
+  }
   interface ToolInfo {
     name: string
     description?: string
@@ -149,17 +162,23 @@ export function createContributions(
           moduleId: rec.moduleId,
           instance: rec.key,
           plugin: rec.def.name || rec.moduleId,
-          ...(information.get(builder)?.get(name) || { name }),
+          ...information.get(builder)?.get(name),
+          name: publishedName(rec, name),
         }))
       }),
     )
   }
 
   function claim(rec: ModuleRecord, builder: unknown, name: string) {
-    if (name === loaderName) throw new RegistrationConflict('AI 工具', name, 'aurabot', rec.key)
+    if (name === loaderName || name === inspectName || originalToolName(name) !== name)
+      throw new RegistrationConflict('AI 工具', name, 'aurabot', rec.key)
     let entries = claims.get(rec)
     if (!entries) claims.set(rec, (entries = new Map()))
+    if (entries.get(builder)?.has(name)) return
     for (const other of live.values()) {
+      // 内置会话工具只装进自己负责的会话，同一会话不会装入两套。
+      if (other !== rec && other.source === 'builtin' && rec.source === 'builtin' &&
+          other.moduleId === rec.moduleId && (rec.moduleId === 'chat' || rec.moduleId === 'persona')) continue
       for (const [factory, names] of claims.get(other) ?? []) {
         if (
           (other === rec && factory === builder) ||
@@ -167,7 +186,10 @@ export function createContributions(
           !names.has(name)
         )
           continue
-        throw new RegistrationConflict('AI 工具', name, other.key, rec.key)
+        if (other === rec) throw new RegistrationConflict('AI 工具', name, other.key, rec.key)
+        // 只在当前代次内保留别名，避免另一实例退出时旧调用突然指向幸存者。
+        mark(other, name)
+        mark(rec, name)
       }
     }
     if (!entries.has(builder)) entries.set(builder, new Set())
@@ -181,11 +203,11 @@ export function createContributions(
     const full = withAuraToolPrefix(name)
     for (const rec of live.values()) {
       if (
-        rec.tools.some((builder) => registeredToolNames(rec, builder)?.has(full)) ||
+        rec.tools.some((builder) => [...registeredToolNames(rec, builder) ?? []].some(name => publishedName(rec, name) === full)) ||
         rec.dshTools?.some((tool) => withAuraToolPrefix(tool.name) === full) ||
         (rec.tools.length &&
           Array.isArray(rec.def.toolNames) &&
-          rec.def.toolNames.some((tool) => withAuraToolPrefix(tool) === full))
+          rec.def.toolNames.some((tool) => publishedName(rec, withAuraToolPrefix(tool)) === full))
       )
         return rec.moduleId
     }
@@ -195,7 +217,7 @@ export function createContributions(
     const names = new Set<string>()
     for (const rec of live.values()) {
       if (rec.tools.length && Array.isArray(rec.def.toolNames))
-        for (const name of rec.def.toolNames) names.add(withAuraToolPrefix(name))
+        for (const name of rec.def.toolNames) names.add(publishedName(rec, withAuraToolPrefix(name)))
       for (const builder of rec.tools) {
         const declared = builder.declaredNames
         let active: Iterable<string> | undefined = registeredToolNames(rec, builder)
@@ -206,7 +228,7 @@ export function createContributions(
 
           }
         }
-        for (const name of active || []) names.add(withAuraToolPrefix(name))
+        for (const name of active || []) names.add(publishedName(rec, withAuraToolPrefix(name)))
       }
       for (const tool of rec.dshTools || []) names.add(withAuraToolPrefix(tool.name))
     }
@@ -261,9 +283,9 @@ export function createContributions(
   }
   function collect(where, sessionNative = false, allow?: (rec: ModuleRecord) => boolean) {
     const out = []
-    const owners = new Map<string, ModuleRecord>()
     records: for (const rec of live.values()) {
-      if (allow && !allow(rec)) continue
+      if (!policyContributor(rec, where)) continue
+      if (!allows(rec.key, where) || allow && !allow(rec)) continue
       const platform = where.target?.platform
       const platforms = Array.isArray(rec.def.platforms)
         ? rec.def.platforms
@@ -271,6 +293,7 @@ export function createContributions(
           ? ['*']
           : []
       if (platform && !platforms.includes('*') && !platforms.includes(platform)) continue
+      const seen = new Set<string>()
       for (const b of rec.tools) {
         let r
         try {
@@ -283,23 +306,14 @@ export function createContributions(
           if (!t || !t.name) continue
           const name = withAuraToolPrefix(t.name)
           try {
-            const existing = owners.get(name)
-            if (existing && live.has(existing.key))
-              throw new RegistrationConflict('AI 工具', name, existing.key, rec.key)
+            if (seen.has(name)) throw new RegistrationConflict('AI 工具', name, rec.key, rec.key)
+            seen.add(name)
             claim(rec, b, name)
           } catch (error) {
             if (!(error instanceof RegistrationConflict)) throw error
-            const order = [...live.keys()]
-            const other = live.get(error.owner)
-            if (other && order.indexOf(other.key) > order.indexOf(rec.key)) {
-              onConflict(other, new RegistrationConflict('AI 工具', name, rec.key, other.key))
-              claim(rec, b, name)
-            } else {
-              onConflict(rec, error)
-              continue records
-            }
+            onConflict(rec, error)
+            continue records
           }
-          owners.set(name, rec)
           const tool =
             t.output || typeof t.execute !== 'function'
               ? t.name === name
@@ -316,24 +330,33 @@ export function createContributions(
         }
       }
     }
-    return out.filter((entry) => live.get(entry.rec.key) === entry.rec)
+    // 真实会话中才声明的工具也要先收集完毕，随后统一分配名称。
+    return out.filter(({ rec }) => live.get(rec.key) === rec).map(({ rec, tool }) => {
+      const base = tool.name
+      const name = publishedName(rec, base)
+      const uuid = uuidOf(rec.key)
+      const path = uuid && toolConfigPath(uuid)
+      const active = () => live.get(rec.key) === rec && !rec.stopped && !rec.lifetime?.signal.aborted &&
+        uuidOf(rec.key) === uuid && (!uuid || toolConfigPath(uuid) === path) &&
+        publishedName(rec, base) === name && allows(rec.key, where)
+      return { rec, base, uuid, active, tool: name === base ? tool : { ...tool, name } }
+    })
   }
   function buildTools(where, sessionNative = false, allow?: (rec: ModuleRecord) => boolean) {
-    const tools = collect(where, sessionNative, allow).map((entry) => entry.tool)
-    if (where.session?.authority == null || where.chat?.kind === 'system') return tools
-    const available = (tool) =>
-      permits(getConfig(), where.session.authority, toolFeature(stripAuraToolPrefix(tool.name)))
-    return tools.filter(available).map((tool) =>
-      typeof tool.execute !== 'function'
-        ? tool
-        : {
-            ...tool,
-            execute: (args, exec) =>
-              available(tool)
-                ? tool.execute(args, exec)
-                : { ok: false, message: '当前等级已无此工具权限。' },
-          },
-    )
+    const tools = collect(where, sessionNative, allow)
+    const available = ({ base }) => where.session?.authority == null || where.chat?.kind === 'system' ||
+      permits(getConfig(), where.session.authority, toolFeature(stripAuraToolPrefix(base)))
+    return tools.filter(available).map(entry => {
+      const { rec, tool } = entry
+      if (typeof tool.execute !== 'function') return tool
+      return {
+        ...tool,
+        execute: (args, exec) =>
+          entry.active() && (!allow || allow(rec)) && available(entry)
+            ? tool.execute(args, exec)
+            : { ok: false, message: '工具已不可用或当前等级已无此工具权限。' },
+      }
+    })
   }
   const ordered = () => [...live.values()].sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
   function promptBlocks(kind: import('../../../types/plugin/ctx.ts').PromptKind) {
@@ -343,7 +366,8 @@ export function createContributions(
       .map((block) => ({
         name: block.name,
         read(args) {
-          if (args?.task) return ''
+          if (!policyContributor(rec, args)) return ''
+          if (args?.task || !allows(rec.key, args)) return ''
           if (live.get(rec.key) !== rec || !rec.contexts.includes(block)) return ''
           try {
             return block.read(args)
@@ -384,6 +408,7 @@ export function createContributions(
     toolOwner,
     registeredNames,
     registeredToolNames,
+    publishedName,
     validateTools,
     buildTools,
     promptBlocks,

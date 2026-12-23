@@ -6,7 +6,7 @@ import { writeJson } from '../../../../src/core/store/index.ts'
 import { access } from './policy.ts'
 import type { Task } from './tasks.ts'
 
-type Plan = Pick<Task, 'id' | 'sid' | 'room' | 'login' | 'rank' | 'scope' | 'user' | 'instruction'> & {
+type Plan = Pick<Task, 'id' | 'sid' | 'room' | 'login' | 'rank' | 'scope' | 'user' | 'instruction' | 'route'> & {
   next: number
   cron?: string
   zone?: string
@@ -55,7 +55,7 @@ export function createTaskSchedules({ file, botOf, getConfig, eligible, wake, lo
     }
     if (p.next > now) return
     const advance = () => {
-      if (plans.get(p.id) !== p) return
+      if (stopped || damaged || plans.get(p.id) !== p) return
       if (p.cron) p.next = cronNext(p.cron)(Date.now())
       else plans.delete(p.id)
       save()
@@ -76,8 +76,12 @@ export function createTaskSchedules({ file, botOf, getConfig, eligible, wake, lo
         id: p.id,
         current: () => pending.get(p.id) === p && authorized(p),
         // Persist admission before the parent call. A crash must not replay an admitted action.
-        claim: advance,
+        claim: () => {
+          if (pending.get(p.id) !== p || !authorized(p)) throw Error('原计划已失效')
+          advance()
+        },
       })
+      if (stopped || pending.get(p.id) !== p) return
       if (!result?.ok && result?.reason !== 'busy') {
         log.warn('定时任务未能进入主会话', p.id, result?.reason)
         if (p.next <= now) advance()
@@ -118,11 +122,11 @@ export function createTaskSchedules({ file, botOf, getConfig, eligible, wake, lo
       launched.add(id)
       return p
     },
-    manage({ room, user, sid, rank }, { action, id, goal, cron, at }) {
+    manage({ room, user, sid, rank, route }, { action, id, goal, cron, at }) {
       const cfg = getConfig()
       const scope = access(cfg, room, user, rank)
       if (!scope || damaged || stopped || botOf()?.status !== 'online') throw Error('没有可用的定时任务权限')
-      const own = [...plans.values()].filter(p => p.room === room && p.user === user && p.sid === sid && p.login === botOf().selfId)
+      const own = [...plans.values()].filter(p => p.room === room && p.user === user && p.sid === sid && p.route === route && p.login === botOf().selfId)
       if (action === 'schedules') return { ok: true, message: own.map(p =>
         [p.id, p.cron, new Date(p.next).toISOString(), p.instruction.slice(0, 100)].filter(Boolean).join(' · ')).join('\n') || '没有定时操作' }
       if (action === 'unschedule') {
@@ -140,7 +144,7 @@ export function createTaskSchedules({ file, botOf, getConfig, eligible, wake, lo
       const next = cron ? cronNext(cron)(now) : Date.parse(at)
       if (!Number.isFinite(next) || next <= now || (!cron && !/(?:Z|[+-]\d\d:\d\d)$/i.test(at)))
         throw Error('请提供含时区的未来时间')
-      const p: Plan = { room, user, sid, rank, scope, id: 'plan-' + randomUUID().slice(0, 12),
+      const p: Plan = { room, user, sid, rank, route, scope, id: 'plan-' + randomUUID().slice(0, 12),
         login: botOf().selfId, instruction: goal, next, cron, zone: zone() }
       if (!authorized(p)) throw Error('当前没有定时操作权限')
       if (own.some(row => row.instruction === goal && (cron ? row.cron === cron : row.next === next)))

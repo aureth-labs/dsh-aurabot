@@ -101,7 +101,7 @@ test('#98 内置 VoxCPM 零配置默认大肥鱼音色与字幕，且可走自�
   assert.equal(calls.length, 4)
 })
 
-test('#99 & #100 翻唱停用不卡加载中、生图选择自定义接口直接跳自定义服务', async () => {
+test('#99 & #100 翻唱停用不卡加载中、生图不再展示已移除的自定义服务入口', async () => {
   const p = load(['Song', 'ImageGen'])
   p.setReply({ ok: false, message: '未启动' })
   const songProps = {
@@ -119,7 +119,7 @@ test('#99 & #100 翻唱停用不卡加载中、生图选择自定义接口直接
   const { tree: songTree } = p.render('Song', songProps)
   assert.ok(!text(songTree).includes('加载中…'), '翻唱停用时不得卡在加载中')
   assert.match(text(songTree), /翻唱/)
-  assert.match(text(songTree), /自定义服务/)
+  assert.doesNotMatch(text(songTree), /自定义服务/)
 
   const navigated = []
   const { raw: imgRaw } = p.render('ImageGen', {
@@ -136,10 +136,10 @@ test('#99 & #100 翻唱停用不卡加载中、生图选择自定义接口直接
   )
   assert.ok(seg, '生图页存在接口格式切换控件')
   const { options } = schemaToField(createImageProviders().options(), 'provider')
-  const custom = options.find((o) => o.value === 'custom')
-  assert.ok(custom, '生图服务动态选项包含自定义接口')
-  seg.props.onChange(custom.value)
-  assert.deepEqual(navigated, ['local'], '点击自定义接口直接跳转到自定义服务')
+  assert.equal(options.some(o => o.value === 'custom'), false)
+  assert.ok(options.length > 0)
+  seg.props.onChange(options[0].value)
+  assert.deepEqual(navigated, [])
 })
 
 test('#101 侧栏收纳箱：移出后将条目置底，不影响其他分组', () => {

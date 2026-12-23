@@ -9,11 +9,10 @@ export const config = Schema.intersect([
     [provider]: Schema.union([
       option('local', '本地脚本'),
       option('minimax', 'MiniMax H3'),
-      option('custom', '自定义接口'),
     ])
       .title('生成接口')
       .description(
-        '可使用本地 video.mjs、MiniMax 云端，或点击「自定义接口」前往「自定义服务」编写脚本接入。',
+        '可使用已配置的本地脚本或 MiniMax 云端。其他服务请在分组中添加视频插件。',
       ),
   }).description('接口选择'),
   Schema.union([
@@ -22,7 +21,7 @@ export const config = Schema.intersect([
       'local.video': Schema.boolean()
         .disabled()
         .title('本地脚本状态')
-        .description('在「自定义服务」中配置并启用 video.mjs。'),
+        .description('显示旧版 video.mjs 脚本的启用状态。'),
     }).description('接口选择'),
     Schema.object({
       [provider]: Schema.const('minimax'),
@@ -58,9 +57,6 @@ export const config = Schema.intersect([
         '国内使用 api.minimax.cn，海外账号使用 api.minimax.io。',
       ),
     }).description('MiniMax'),
-    Schema.object({
-      [provider]: Schema.const('custom'),
-    }).description('自定义接口'),
   ]),
   Schema.object({
     'video.confirm': Schema.boolean()
@@ -76,6 +72,6 @@ export const config = Schema.intersect([
       .min(1)
       .max(120)
       .title('最长等多久（分钟）')
-      .description('三种接口共用此上限。'),
+      .description('不同接口共用此上限。'),
   }).description('生成设置'),
 ])

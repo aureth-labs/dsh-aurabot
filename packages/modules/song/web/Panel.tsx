@@ -728,14 +728,7 @@ function VoiceImport({ s, toast, onChange, go }) {
   return (
     <Card
       title="音色模型"
-      desc="插件不自带音色。把你有权使用的 RVC 模型导进来：.pth（可以带 .index），或者装着它们的 zip。只存在本机。需要接其他换声模型或自定义接口时，可直接在「自定义服务」接入。"
-      right={
-        go ? (
-          <Btn small kind="ghost" onClick={() => go('local')}>
-            自定义服务 →
-          </Btn>
-        ) : null
-      }
+      desc="插件不自带音色。把你有权使用的 RVC 模型导进来：.pth（可以带 .index），或者装着它们的 zip。只存在本机。接入其他换声接口时，请在所在分组添加相应插件。"
     >
       <div
         className={'ab-drop' + (over ? ' over' : '')}

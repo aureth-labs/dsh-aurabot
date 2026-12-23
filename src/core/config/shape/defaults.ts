@@ -10,12 +10,9 @@ import { DEFAULT_TIER_DAYS } from '../../../persona/memory-tiers.ts'
 import { defaultEmotions } from '../../../persona/emotions.ts'
 import { DELEGATED_COMMANDS } from '../../../chat/policy/rules/delegation.ts'
 import { defaultInboundAccess } from '../../../chat/inbound/filter/global-access.ts'
-import type { PersonaBinding } from '../../../persona/bindings.ts'
 import { consoleNetworkDefaults } from '../listen.ts'
 import { GLOBAL_CONFIG_DEFAULTS } from '../global.ts'
-import type { BotOverrideTable } from '../bot-overrides.ts'
 import type { CommandOverrideConfig } from '../../../types/plugin/pipeline.ts'
-import type { PluginFilterConfig } from '../../module/filter.ts'
 
 export interface BaseUrlOption {
   name: string
@@ -43,6 +40,7 @@ export interface ModuleSwitch {
   enabled?: boolean
   baseEnabled?: boolean
   baseDisabled?: boolean
+  copiesOnly?: boolean
   baseCreationId?: string
   instanceBotIds?: string[]
   legacyOneBotInstances?: string[]
@@ -90,9 +88,7 @@ export const DEFAULTS = {
     DELEGATED_COMMANDS.map((name) => [name, [] as string[]]),
   ) as Record<string, string[]>,
   commands: {} as Record<string, CommandOverrideConfig>,
-  runtimeProfiles: [] as import('../runtime-profiles.ts').RuntimeProfile[],
   adapterRanges: {} as Record<string, import('../../bot/adapter-range.ts').AdapterRange>,
-  pluginFilters: {} as Record<string, PluginFilterConfig>,
   delegatedTaskMinutes: 180,
 
   timeZone: '',
@@ -118,16 +114,8 @@ export const DEFAULTS = {
   chatEfforts: {},
   chatModels: {
     vision: { provider: '', model: '', reasoningEffort: '' },
-    pendingBots: {} as Record<
-      string,
-      { provider: string; model: string; reasoningEffort?: string }
-    >,
-    bots: {} as Record<string, { provider: string; model: string; reasoningEffort?: string }>,
     privateDefault: { provider: '', model: '', reasoningEffort: '' },
     groupDefault: { provider: '', model: '', reasoningEffort: '' },
-    rooms: {} as Record<string, { provider: string; model: string; reasoningEffort?: string }>,
-    privates: {},
-    groups: {},
   },
   imageGen: {
     enabled: false,
@@ -197,7 +185,7 @@ export const DEFAULTS = {
       pollMs: 5000,
     },
   },
-  persona: { current: 'dafeiyu', bindings: [] as PersonaBinding[] },
+  persona: { current: 'dafeiyu' },
   personaLook: { visionModel: { provider: '', model: '' } },
 
   group: {
@@ -523,6 +511,7 @@ export const DEFAULTS = {
   },
   tabs: {} as TabPrefs,
 
+  canvasInitialized: false,
   modules: {
     autotelic: { enabled: true },
     'server-satori': { enabled: false },
@@ -532,7 +521,6 @@ export const DEFAULTS = {
   } as ModuleSwitchTable,
   safeMode: false,
   ext: {} as ModuleSettings,
-  botOverrides: {} as BotOverrideTable,
 
   bridge: {
     dshTools: false,

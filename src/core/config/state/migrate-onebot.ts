@@ -54,12 +54,5 @@ export function migrateOneBot(config: RawConfig) {
   delete ext[legacyOneBot]
   config.modules = modules
   config.ext = ext
-  const pending = isObj(config.chatModels) ? config.chatModels.pendingBots : undefined
-  if (isObj(pending))
-    for (const key of Object.keys(pending)) {
-      if (rename(key) === key) continue
-      pending[rename(key)] ??= pending[key]
-      delete pending[key]
-    }
   return true
 }

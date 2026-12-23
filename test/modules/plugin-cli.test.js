@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { pathToFileURL, fileURLToPath } from 'node:url'
 import { tempV2Dir } from '../helpers/v2-data.js'
 import {
   buildDevelopmentPanel,
@@ -136,4 +136,23 @@ test('平级社区仓库的开发面板使用共享 React 入口，无需构建 
   const Panel = new Function('React', buildDevelopmentPanel(entry, dir))({ version: 'host' })
   assert.equal(Panel(), 'host')
   assert.equal(existsSync(join(dir, 'dist')), false)
+})
+
+test('开发面板从 SDK 浏览器入口读取 Schema 和默认值，不依赖 Node 模块或构建脚本常量', () => {
+  const dir = tempV2Dir(join(tmpdir(), 'aurabot-schema-panel-'))
+  const entry = join(dir, 'client.ts')
+  const sdk = join(dir, 'node_modules/aurabot')
+  mkdirSync(sdk, { recursive: true })
+  const source = new URL('../../packages/sdk/', import.meta.url)
+  const manifest = JSON.parse(readFileSync(new URL('package.json', source), 'utf8'))
+  writeFileSync(join(sdk, 'package.json'), JSON.stringify(manifest))
+  const browser = manifest.exports['.'].browser
+  const file = new URL(browser, source)
+  writeFileSync(join(sdk, browser), 'export * from ' + JSON.stringify(fileURLToPath(file)))
+  writeFileSync(entry, [
+    "import { Schema, schemaDefaults, schemaToSettings } from 'aurabot'",
+    "const fields = Schema.object({ speak: Schema.boolean().default(true).description('发言') })",
+    "export default () => [schemaDefaults(fields).speak, schemaToSettings(fields)[0].label]",
+  ].join('\n'))
+  assert.deepEqual(new Function(buildDevelopmentPanel(entry, dir))()(), [true, '发言'])
 })

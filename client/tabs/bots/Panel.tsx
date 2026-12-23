@@ -92,13 +92,13 @@ const stepLabels: Record<string, string> = {
   '1': '选择协议',
   '2': '连接方式与参数',
   notrainmeow: '内置 OneBot V11 协议实现接入',
-  '3': '绑定人格',
   '4': '验证主人账号',
 }
 
 export function ConnectGuide({
   adapters,
   st,
+  reserved = undefined,
   initialId = '',
   initialPlatform = '',
   initialSettings = {},
@@ -120,11 +120,6 @@ export function ConnectGuide({
   const [ownerBound, setOwnerBound] = useState(false)
   const [settings, setSettings] = useState(
     first ? { ...defaults(first.fields), ...initialSettings } : {},
-  )
-  const cards = st.personas || []
-  const [search, setSearch] = useState('')
-  const [persona, setPersona] = useState(
-    cards.find((card) => card.id === st.config.persona.current)?.id || cards[0]?.id || '',
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -162,18 +157,17 @@ export function ConnectGuide({
   const onebotAuto = onebotQQ && onebotMethod === 'auto'
   const onebotManual = onebotQQ && onebotMethod === 'manual'
   const visibleSteps = [
-    '0',
-    '1',
+    ...(reserved && firstPlatform ? [] : ['0']),
+    ...(reserved ? [] : ['1']),
     '2',
     ...(onebotAuto ? ['notrainmeow'] : []),
-    ...(cards.length === 1 ? [] : ['3']),
     '4',
   ]
   const progress = Math.max(1, visibleSteps.indexOf(step) + 1)
   const bilibili = adapter?.id === 'adapter-bilibili'
   const scanning = bilibili || (officialQQ && method === 'qr')
   const scanPath = bilibili ? '/panel/bilibili/scan' : '/panel/qq-official/scan'
-  const scan = useQQScan(scanning && step === '2', requestId, scanPath)
+  const scan = useQQScan(scanning && step === '2', requestId, scanPath, { reserved })
   const stepValid: Record<string, boolean> = {
     '0': platformIds.includes(platform),
     '1': Boolean(adapter),
@@ -188,7 +182,6 @@ export function ConnectGuide({
         : (adapterId !== 'adapter-satori' || Boolean(settings.loginPlatform && settings.selfId)) &&
           fields.every((f) => !f.required || String(settings[f.key] ?? '').trim()),
     notrainmeow: Boolean(created),
-    '3': cards.some((card) => card.id === persona),
     '4': true,
   }
   const changeAdapter = (id: string) => {
@@ -204,7 +197,7 @@ export function ConnectGuide({
     setError('')
     if (step === '0') {
       if (!adapter) changeAdapter(available[0]?.id || '')
-      setStep('1')
+      setStep(reserved ? '2' : '1')
       return
     }
     if (step === '1') {
@@ -219,7 +212,7 @@ export function ConnectGuide({
     setBusy(true)
     onBusy(true)
     try {
-      const request = { adapterId, platform, requestId, newAccount: true }
+      const request = { adapterId, platform, requestId, reserved, newAccount: true }
       let instance = created
       if (step === '2') {
         if (scanning) instance = scan.state.instance
@@ -237,34 +230,9 @@ export function ConnectGuide({
           instance = connected.instance
         }
         setCreated(instance)
-        if (cards.length !== 1) {
-          setStep('3')
-          return
-        }
       }
-      if (step === 'notrainmeow') {
-        if (cards.length !== 1) {
-          setStep('3')
-          return
-        }
-      }
-      const personaAdapterId =
-        (instance && instance.split('@')[0]) ||
-        adapterId
-      const r = await post('/panel/connect', {
-        ...request,
-        adapterId: personaAdapterId,
-        phase: 'persona',
-        instanceKey: instance,
-        persona,
-      })
-      if (!r.ok) {
-        setError(r.message || '无法添加机器人')
-        return
-      }
-      setCreated(r.instance)
       setStep('4')
-      toast('已保存机器人的人格', 'ok')
+      toast('已保存连接设置', 'ok')
     } finally {
       pending.current = false
       setBusy(false)
@@ -424,6 +392,7 @@ export function ConnectGuide({
           <div className="ab-guide-fields">
             <NotRainMeowSetup
               requestId={requestId}
+              reserved={reserved}
               connectedInstance={created}
               onConnected={({ instance, uin }) => {
                 setCreated(instance)
@@ -442,29 +411,6 @@ export function ConnectGuide({
             {created && <ConnectionProgress instance={created} enabled={st.config.enabled} />}
           </div>
         )}
-        {step === '3' && (
-          <div className="ab-guide-fields">
-            <ConnectionProgress instance={created} enabled={st.config.enabled} />
-            {cards.length > 6 && (
-              <input
-                className="ab-input"
-                type="search"
-                placeholder="搜索人格名称或 ID"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                data-empty={(search ?? '') === '' || undefined}
-              />
-            )}
-            <div style={{ maxHeight: 'min(42vh,24rem)', overflowY: 'auto' }}>
-              {cards
-                .filter((card) =>
-                  (card.name + ' ' + card.id).toLowerCase().includes(search.trim().toLowerCase()),
-                )
-                .map((card) => option(card.id, card.name, persona, setPersona))}
-            </div>
-            <small className="ab-muted">{platformLabel(platform) + ' · ' + adapter?.name}</small>
-          </div>
-        )}
       </div>
       {error && (
         <p role="alert" className="ab-note err">
@@ -475,7 +421,7 @@ export function ConnectGuide({
         <a href={docsUrl} target="_blank" rel="noreferrer">
           接入文档 ↗
         </a>
-        {step !== '0' && (
+        {progress > 1 && (
           <Btn
             small
             disabled={busy}
@@ -504,9 +450,7 @@ export function ConnectGuide({
               ? ownerBound
                 ? '完成'
                 : '完成（可稍后绑定）'
-              : step === '3'
-                ? '保存人格'
-                : step === '2' && !scanning && !onebotAuto
+              : step === '2' && !scanning && !onebotAuto
                   ? '连接并继续'
                   : '下一步'}
         </Btn>
@@ -767,12 +711,10 @@ export function AccountCards({ rows, go, right, toast, reload, onAdd }) {
               <button
                 type="button"
                 className="ab-account"
-                title={row.instanceId === sandboxAdapterId ? '打开聊天沙盒' : '查看机器人配置'}
+                title={'查看机器人配置'}
                 onClick={() =>
                   go(
-                    row.instanceId === sandboxAdapterId
-                      ? 'page:/sandbox'
-                      : row.instanceId
+                    row.instanceId
                         ? 'ext:' + row.instanceId
                         : 'bots',
                   )
@@ -798,7 +740,7 @@ export function AccountCards({ rows, go, right, toast, reload, onAdd }) {
           <span aria-hidden="true">＋</span>
           <span>
             <b>添加机器人</b>
-            <small>连接平台账号，绑定人格和主人</small>
+            <small>连接平台账号，验证主人身份</small>
           </span>
         </button>
       </div>
@@ -888,9 +830,10 @@ function BotList({ rows, owners, toast, reload, go }) {
   )
 }
 
-function AddBotDialog({ data, st, go, toast, reload, close, welcome = false, error = null }) {
+function AddBotDialog({ data, reserved = undefined, st, go, toast, reload, close, welcome = false, error = null }) {
   const dialog = useRef(null)
   const completed = useRef(false)
+  const target = reserved && data?.adapters.find(row => row.id === reserved.moduleId)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     dialog.current?.showModal()
@@ -919,16 +862,19 @@ function AddBotDialog({ data, st, go, toast, reload, close, welcome = false, err
     >
       <style>{styles}</style>
       <header>
-        <h2 id="ab-add-bot-title">{welcome ? '接入机器人' : '添加机器人'}</h2>
+        <h2 id="ab-add-bot-title">{reserved ? '接入当前分组的机器人' : welcome ? '接入机器人' : '添加机器人'}</h2>
         <Btn small kind="ghost" disabled={busy} onClick={() => dialog.current.close()}>
-          {welcome ? '跳过引导' : '关闭'}
+          {welcome && !reserved ? '跳过引导' : '关闭'}
         </Btn>
       </header>
       {!data ? (
         <p role={error ? 'alert' : 'status'}>{error || '正在读取适配器配置…'}</p>
       ) : (
         <ConnectGuide
-          adapters={data.adapters}
+          reserved={reserved}
+          initialId={target?.id}
+          initialPlatform={target?.platforms.length === 1 ? target.platforms[0] : ''}
+          adapters={reserved ? (target ? [target] : []) : data.adapters}
           st={st}
           toast={toast}
           onBusy={setBusy}
@@ -944,10 +890,11 @@ function AddBotDialog({ data, st, go, toast, reload, close, welcome = false, err
   )
 }
 
-export function WelcomeGuide({ st, go, toast, reloadAccounts, close }) {
+export function WelcomeGuide({ st, go, toast, reloadAccounts, close, reserved = undefined }) {
   const { data, error } = useAdapters()
   return (
     <AddBotDialog
+      reserved={reserved}
       data={data}
       error={error}
       st={st}
@@ -993,7 +940,7 @@ export function Bots({ toast, st, go, reloadAccounts }) {
         title="机器人账号"
         desc={
           <span>
-            {'按平台添加机器人，每个账号可独立设置主人与人格。 '}
+            {'按平台添加机器人，接入后在分组中配置人格。 '}
             <a href={docsUrl} target="_blank" rel="noreferrer">
               查看接入文档 ↗
             </a>

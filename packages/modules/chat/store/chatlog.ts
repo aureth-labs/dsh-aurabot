@@ -1,3 +1,4 @@
+import { inChatHistory } from '../../../../src/core/module/context/chat-policy.ts'
 import { isPrivateRoom, roomOf } from '../../../../src/core/bot/room.ts'
 
 import type { MessageLog } from '../../../../src/core/store/messages.ts'
@@ -39,7 +40,9 @@ export interface NoteProactiveOptions {
 }
 
 export interface ChatLogDeps {
+  primaryChat?: boolean
   logIdentity?: (includeName?: boolean) => {
+    chatUuid?: string
     selfId?: string
     personaId?: string
     personaName?: string
@@ -269,6 +272,7 @@ export function createChatLog(deps: ChatLogDeps) {
         (r) =>
           r &&
           r.chatId === chatId &&
+          inChatHistory(r, identity?.chatUuid, deps.primaryChat) &&
           (!identity || (r.selfId === identity.selfId && r.personaId === identity.personaId)) &&
           r.who === 'bot' &&
           r.proactive &&

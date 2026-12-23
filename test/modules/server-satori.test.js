@@ -146,7 +146,7 @@ test('内置 Satori 服务端与沙盒双向收发，遵守频道范围', { time
     modules: { 'server-satori': { enabled: true } },
     ext: { 'server-satori': { token, writable: true, outgoing: true } },
   }
-  assert.equal(app.getConfig().modules['server-satori'].enabled, false)
+  assert.equal(app.getConfig().modules['server-satori'], undefined)
   const denied = (await fake.call('/save', patch)).json()
   assert.equal(denied.ok, false)
   assert.match(denied.message, /主人/)

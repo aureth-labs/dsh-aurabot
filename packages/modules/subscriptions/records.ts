@@ -1,5 +1,4 @@
 import { subscriptionAudit } from '../../../src/core/module/subscription-target.ts'
-import { matchesPluginFilter } from '../../../src/core/module/filter.ts'
 import { createHash } from 'node:crypto'
 import type { PluginContext } from '../../../src/types/plugin/ctx.ts'
 import type { Target } from '../../../src/types/core/target.ts'
@@ -51,6 +50,7 @@ const reference = (room: string, plugin: string, feature: string, binding?: stri
 export function registerRecords(
   ctx: PluginContext,
   sources: Map<string, SubscriptionSource>,
+  accepts: (plugin: string, input: unknown) => boolean,
   store: { data: Record<string, Report[]>; save(): void },
   key: (t: Address) => string,
   listed: (ctx: PluginContext, t: Address) => boolean,
@@ -69,16 +69,17 @@ export function registerRecords(
     return n
   }
   if (trim(Date.now())) store.save()
-  function lookup(room: string, id: string) {
+  function lookup(room: string, id: string, input: unknown) {
     const matches = reports.filter(
       (r) => r.room === room && r.at > Date.now() - lifetime && r.ids.includes(id),
     )
-    return matches.length === 1 ? matches[0] : undefined
+    return matches.length === 1 && sources.has(matches[0].plugin) && accepts(matches[0].plugin, input)
+      ? matches[0] : undefined
   }
   ctx.on(
     'chat/quote-source',
     ({ target, selfId, messageId }) => {
-      const r = lookup(key({ ...target, selfId }), String(messageId))
+      const r = lookup(key({ ...target, selfId }), String(messageId), { target, selfId })
       if (r)
         return {
           at: r.at,
@@ -99,7 +100,7 @@ export function registerRecords(
     const text = s.content?.trim()
     if (!text) return
     if (
-      (id && lookup(key({ ...s.target, selfId: s.bot.selfId }), String(id))) ||
+      (id && lookup(key({ ...s.target, selfId: s.bot.selfId }), String(id), s)) ||
       (/订阅|播报|推送/.test(text) && /梳理|查重|去重|重复|清单|列出|有哪些|查看本群/.test(text))
     )
       ctx.requestTurn(s)
@@ -179,18 +180,9 @@ export function registerRecords(
     }
     const valid = () => current() && (owner || privileged())
     if (!valid()) return fail('仅本群群主或权限 4 及以上的用户可以管理播报。')
-    const permitted = (plugin: string) =>
-      matchesPluginFilter(ctx.root.config.pluginFilters?.[plugin.split('@')[0]], {
-        platform: t.platform,
-        bot: session.bot,
-        type: t.type,
-        channelId: t.id,
-        isPrivate: t.type === 'private',
-        guildId: t.type === 'group' ? t.id : undefined,
-        userId: msg.userId,
-        authority: read()?.authority,
-      })
-    const quoted = msg.replyId ? lookup(room, msg.replyId) : undefined
+    const input = { target, bot, userId: msg.userId, get authority() { return read()?.authority } }
+    const permitted = (plugin: string) => sources.has(plugin) && accepts(plugin, input)
+    const quoted = msg.replyId ? lookup(room, msg.replyId, input) : undefined
     const ref = String(args.ref ?? '')
     if (cancel && msg.replyId && (!quoted?.ref || (ref && ref !== quoted.ref)))
       return fail('无法唯一确认引用的订阅，未退订。请查看本会话订阅后重新指定。')
@@ -211,6 +203,7 @@ export function registerRecords(
       const start = groups.length
       try {
         for (const f of await features(source, cancel ? quoted?.feature : undefined)) {
+          if (!permitted(plugin) || sources.get(plugin) !== source) throw Error()
           if (cancel && quoted && f.id !== quoted.feature) continue
           const rows = (await receivers(plugin, source, f)).filter((row) => key(row) === room)
           if (rows.length)
@@ -226,10 +219,11 @@ export function registerRecords(
         if (!permitted(plugin) || sources.get(plugin) !== source) throw Error()
       } catch {
         groups.length = start
-        unavailable.push(plugin)
+        if (permitted(plugin)) unavailable.push(plugin)
       }
     }
-    if (!valid()) return fail('请求或权限已变更。')
+    if (!valid() || groups.some(g => !permitted(g.plugin) || sources.get(g.plugin) !== g.source))
+      return fail('请求或权限已变更。')
     const duplicates = groups.filter((g) => g.rows.length > 1)
     function reason(g: (typeof groups)[number]) {
       const { rows, source } = g

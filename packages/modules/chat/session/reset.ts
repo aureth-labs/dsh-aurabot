@@ -9,44 +9,11 @@ import {
 import { roomKey } from '../../../../src/core/bot/room.ts'
 import { sessionKey } from '../context/context.ts'
 import type { createSessionStore } from '../store/sessions.ts'
-export function createSessionReset({
-  scope,
-  dsh,
-  log,
-  store,
-  chatLog,
-  sessionToChat,
-  turnState,
-  bindings,
-  clearSeed,
-  stopTyping,
-  outputSources,
-  turnGuard,
-  sendChain,
-  isCreating,
-  noticesFor,
-  currentMedia,
-  scenes = undefined,
-  forgetTasks = (_sid: string) => {},
-  groupBuf,
-}) {
-  const { map, updateMap }: ReturnType<typeof createSessionStore> = store
-  const { mounted, unmount, clearSlowNotices } = bindings
-  const { busy, busyTurns, busySessions, pending, running, isBusy } = turnGuard
 
-  function resetChat(chatId, { memoryResetAt: cutoff = 0 }: { memoryResetAt?: number } = {}) {
-    scenes?.forgetRoom(chatId)
-    groupBuf?.delete(chatId)
-    const batch = pending.get(chatId)
-    if (batch) {
-      clearTimeout(batch.timer)
-      pending.delete(chatId)
-    }
-    const turn = busyTurns.get(chatId)
-    if (turn) {
-      turn.superseded = true
-      turn.delivery?.abort()
-    }
+// 未运行的聊天实例也保留了会话映射。清理时只处理存储，不为关闭的分组创建引擎。
+export function storedReset(store: ReturnType<typeof createSessionStore>, dsh, log) {
+  const { map, updateMap } = store
+  function resetChat(chatId: string, cutoff: number, release?: (key: string) => void) {
     const reg = dsh.workspaceRegistry || dsh.get('workspaceRegistry')
     let entry
     updateMap((m) => {
@@ -58,23 +25,10 @@ export function createSessionReset({
       return true
     })
     if (!entry && !cutoff) return false
-    if (cutoff) {
-      chatLog.bumpRevision()
-    }
     const sessions = mappedIds(entry)
     for (const sessionId of sessions) {
       const key = sessionKey(sessionId)
-      forgetTasks(key)
-      sessionToChat.delete(key)
-      turnState.delete(key)
-      if (cutoff) {
-        const rec = mounted.get(key)
-        if (rec) unmount(rec)
-        mounted.delete(key)
-        clearSeed(key)
-        clearSlowNotices(key)
-        stopTyping(key)
-      }
+      release?.(key)
       try {
         Promise.resolve(reg.archiveSession(sessionId))
           .then((result) => {
@@ -90,37 +44,14 @@ export function createSessionReset({
         log.debug('归档会话失败：', error.message)
       }
     }
-    outputSources.delete(chatId)
-    log.info(`${chatId} 重新开始`)
     return true
   }
 
-  function resetPersonChat(qq) {
-    const chatId = roomKey({ ...scope, type: 'private', id: String(qq) })
-    if (isBusy(chatId) || running.has(chatId) || sendChain.has(chatId) || isCreating(chatId)) {
-      return { ok: false, message: '该私聊正在回复，请等这轮结束后再清理' }
-    }
-    scenes?.forgetPerson(String(qq))
-    const cutoff = Date.now()
-    resetChat(chatId, { memoryResetAt: cutoff })
-    clearTimeout(pending.get(chatId)?.timer)
-    pending.delete(chatId)
-    busy.delete(chatId)
-    busyTurns.delete(chatId)
-    busySessions.delete(chatId)
-    noticesFor.delete(chatId)
-    chatLog.clearProactive(chatId)
-    currentMedia()?.clear(chatId)
-    for (const [groupId, entries] of groupBuf) {
-      groupBuf.set(
-        groupId,
-        entries.filter((entry) => entry.uid !== qq || entry.t > cutoff),
-      )
-    }
-    return { ok: true }
-  }
-
-  async function resetSessions(account: SessionAccount) {
+  async function resetSessions(account: SessionAccount, runtime?: {
+    busy: (room: string) => boolean
+    forget: (room: string) => void
+    release: (key: string) => void
+  }) {
     const reg = dsh.workspaceRegistry || dsh.get('workspaceRegistry')
     const targets = new Map<string, string>()
     const logins = new Set<string>()
@@ -131,13 +62,7 @@ export function createSessionReset({
       if (!sameProfile(binding, account)) continue
       if (binding.selfId) logins.add(binding.selfId)
       const chat = binding.chatId
-      if (
-        isBusy(chat) ||
-        running.has(chat) ||
-        sendChain.has(chat) ||
-        isCreating(chat) ||
-        pending.has(chat)
-      ) {
+      if (runtime?.busy(chat)) {
         return { ok: false, message: '该机器人正在处理消息，请等回复结束后再重试' }
       }
       targets.set(sessionKey(binding.sessionId), binding.sessionId)
@@ -176,9 +101,7 @@ export function createSessionReset({
             delete entry.sessionId
           }
         } else {
-          outputSources.delete(chat)
-          scenes?.forgetRoom(chat)
-          groupBuf?.delete(chat)
+          runtime?.forget(chat)
           delete state.chats[chat]
         }
         changed = true
@@ -190,19 +113,7 @@ export function createSessionReset({
       }
       return changed
     })
-    for (const key of archived) {
-      forgetTasks(key)
-      const rec = mounted.get(key)
-      if (rec) unmount(rec)
-      mounted.delete(key)
-      sessionToChat.delete(key)
-      store.sessionAccounts.delete(key)
-      store.sessionPersona.delete(key)
-      turnState.delete(key)
-      clearSeed(key)
-      clearSlowNotices(key)
-      stopTyping(key)
-    }
+    for (const key of archived) runtime?.release(key)
     const failed = targets.size - archived.size
     log.info(
       account.platform + '/' + account.botId + ' 已归档 ' + archived.size + ' 个 Harness 会话',
@@ -215,5 +126,119 @@ export function createSessionReset({
     }
   }
 
-  return { resetChat, resetPersonChat, resetSessions }
+  return { resetChat, resetSessions }
+}
+
+export function createSessionReset({
+  scope,
+  dsh,
+  log,
+  store,
+  chatLog,
+  sessionToChat,
+  turnState,
+  bindings,
+  clearSeed,
+  stopTyping,
+  outputSources,
+  turnGuard,
+  sendChain,
+  isCreating,
+  noticesFor,
+  currentMedia,
+  scenes = undefined,
+  forgetTasks = (_sid: string) => {},
+  groupBuf,
+}) {
+  const stored = storedReset(store, dsh, log)
+  const { mounted, unmount, clearSlowNotices } = bindings
+  const { busy, busyTurns, busySessions, pending, running, isBusy } = turnGuard
+
+  function resetChat(chatId, { memoryResetAt: cutoff = 0 }: { memoryResetAt?: number } = {}) {
+    scenes?.forgetRoom(chatId)
+    groupBuf?.delete(chatId)
+    const batch = pending.get(chatId)
+    if (batch) {
+      clearTimeout(batch.timer)
+      pending.delete(chatId)
+    }
+    const turn = busyTurns.get(chatId)
+    if (turn) {
+      turn.superseded = true
+      turn.delivery?.abort()
+    }
+    const changed = stored.resetChat(chatId, cutoff, key => {
+      forgetTasks(key)
+      sessionToChat.delete(key)
+      turnState.delete(key)
+      if (cutoff) {
+        const rec = mounted.get(key)
+        if (rec) unmount(rec)
+        mounted.delete(key)
+        clearSeed(key)
+        clearSlowNotices(key)
+        stopTyping(key)
+      }
+    })
+    if (!changed) return false
+    if (cutoff) chatLog.bumpRevision()
+    outputSources.delete(chatId)
+    log.info(`${chatId} 重新开始`)
+    return true
+  }
+
+  function personBusy(qq) {
+    const chatId = roomKey({ ...scope, type: 'private', id: String(qq) })
+    return isBusy(chatId) || running.has(chatId) || sendChain.has(chatId) || isCreating(chatId)
+  }
+
+  function resetPersonChat(qq, cutoff = Date.now()) {
+    const chatId = roomKey({ ...scope, type: 'private', id: String(qq) })
+    if (personBusy(qq)) {
+      return { ok: false, message: '该私聊正在回复，请等这轮结束后再清理' }
+    }
+    scenes?.forgetPerson(String(qq))
+    resetChat(chatId, { memoryResetAt: cutoff })
+    clearTimeout(pending.get(chatId)?.timer)
+    pending.delete(chatId)
+    busy.delete(chatId)
+    busyTurns.delete(chatId)
+    busySessions.delete(chatId)
+    noticesFor.delete(chatId)
+    chatLog.clearProactive(chatId)
+    currentMedia()?.clear(chatId)
+    for (const [groupId, entries] of groupBuf) {
+      groupBuf.set(
+        groupId,
+        entries.filter((entry) => entry.uid !== qq || entry.t > cutoff),
+      )
+    }
+    return { ok: true }
+  }
+
+  function resetSessions(account: SessionAccount) {
+    return stored.resetSessions(account, {
+      busy: chat => isBusy(chat) || running.has(chat) || sendChain.has(chat) || isCreating(chat) || pending.has(chat),
+      forget: chat => {
+        outputSources.delete(chat)
+        scenes?.forgetRoom(chat)
+        groupBuf?.delete(chat)
+      },
+      release: key => {
+        forgetTasks(key)
+        const rec = mounted.get(key)
+        if (rec) unmount(rec)
+        mounted.delete(key)
+        sessionToChat.delete(key)
+        store.sessionAccounts.delete(key)
+        store.sessionPersona.delete(key)
+        turnState.delete(key)
+        clearSeed(key)
+        clearSlowNotices(key)
+        stopTyping(key)
+      },
+    })
+  }
+
+  return { resetChat, resetPersonChat, personBusy, resetSessions }
 }

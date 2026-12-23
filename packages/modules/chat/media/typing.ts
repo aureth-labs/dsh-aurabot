@@ -1,13 +1,12 @@
 import type { PluginContext } from '../../../../src/types/plugin/ctx.ts'
 
-// Hubs live across chat plugin reloads. Drop their session entries as well as
-// the scheduled work so a new turn can start typing on the same session.
-export function registerTyping(ctx: PluginContext) {
+// 每个聊天实例独立管理输入状态，只有主实例向其他插件公开此服务。
+export function registerTyping(ctx: PluginContext, publish = true) {
   const active = new Set<() => void>()
   ctx.on('dispose', () => {
     for (const stop of active) stop()
   })
-  ctx.provide('chat-typing', {
+  const typing = {
     repeat(ping: () => void, ended: () => void) {
       const started = Date.now()
       const cancel = ctx.setInterval(() => {
@@ -22,7 +21,9 @@ export function registerTyping(ctx: PluginContext) {
       active.add(stop)
       return stop
     },
-  })
+  }
+  if (publish) ctx.provide('chat-typing', typing)
+  return typing
 }
 
 export interface TypingDeps {

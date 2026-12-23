@@ -27,7 +27,6 @@ export function createImageProviders() {
       Schema.union([
         Schema.const('openai').title('OpenAI 格式'),
         Schema.const('ark').title('火山方舟 · Seedream'),
-        Schema.const('custom').title('自定义接口'),
         ...Array.from(providers, ([id, provider]) => Schema.const(id).title(provider.label)),
       ]),
     get: (id: string) => providers.get(id),

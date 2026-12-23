@@ -129,7 +129,6 @@ test('后端 /save 在必填配置项未填写时直接拦截启用，不修改�
     ...structuredClone(DEFAULTS),
     modules: { 'tts-voxcpm-modelbest': { enabled: false } },
     ext: { 'tts-voxcpm-modelbest': { referenceAudio: '', transcript: '' } },
-    botOverrides: {},
   }
   const fields = schemaToSettings(
     Schema.object({

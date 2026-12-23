@@ -15,7 +15,8 @@ function describe(def: ModuleDef) {
     name: def.name || def.id,
     protocol: def.protocol,
     platforms: Array.isArray(def.platforms) ? def.platforms.filter((p) => p !== '*') : [],
-    reusable: Boolean(def.reusable),
+    reusable: def.reusable === true,
+    scoped: def.scoped === true,
     fields:
       (schema ? schemaToSettings(schema) : undefined) ??
       (def.settings as SettingsField[] | undefined) ??

@@ -1,6 +1,17 @@
 import type { ElementFactory } from './platform.js'
 import type Schemastery from '@deepseek-ai/schemastery'
 
+export interface BotSelection {
+  adapterId: string
+  platform: string
+  selfId: string
+}
+export interface ChannelSelection extends BotSelection {
+  type: 'private' | 'group' | 'channel'
+  channelId: string
+  guildId?: string
+}
+
 export type SchemaField<T = any> = Schemastery<any, T, any>
 export type SchemaFactory = typeof Schemastery
 
@@ -46,6 +57,8 @@ declare global {
       dynamic?: { refresh?: string; dependencies?: string[]; allowCustom?: boolean; source: string }
     }
     interface Static {
+      bot(): Schemastery<BotSelection>
+      channel(): Schemastery<ChannelSelection>
       path(options?: { filters?: string[]; allowCreate?: boolean }): Schemastery<string>
       dynamic<T extends string | number | boolean = string>(
         name: string,

@@ -10,6 +10,8 @@ import { quietOf, scheduleConfig } from './impl/plan/schedule.ts'
 
 interface Revisit {
   room: string
+  chat?: string
+  identity?: string
   self: string
   persona: string
   since: number
@@ -25,12 +27,13 @@ export function registerRevisits(ctx, now = () => Date.now()) {
   const file = ctx.dataDir('revisits.json')
   const saved = readJson(file, [])
   let pending = new Map<string, Revisit>()
+  const planKey = (plan: Revisit) => JSON.stringify([plan.room, plan.identity])
   const active = new Set<string>()
   const quiet = (time: number) => inQuietHours(time, quietOf(scheduleConfig(ctx.config)))
   if (Array.isArray(saved))
     for (const plan of saved)
       if (plan?.due + grace >= now() && targetOfRoom(plan.room) && !isSandboxRoom(plan.room) && Array.isArray(plan.senders))
-        pending.set(plan.room, plan)
+        pending.set(planKey(plan), plan)
 
   function update(room: string, plan?: Revisit) {
     const next = new Map(pending)
@@ -46,26 +49,31 @@ export function registerRevisits(ctx, now = () => Date.now()) {
     if (!ctx.scope.isActive || !cfg.enabled || cfg.debug || !target || isSandboxBot(target) || ctx.chat.muted(plan.room))
       return false
     const bot = ctx.bots.get(target.botId, target.platform)
+    if (ctx.chat.backgroundScope) {
+      if (!plan.chat || !plan.identity || !plan.senders.length) return false
+      const scope = ctx.chat.backgroundScope(target, { chat: plan.chat, senders: plan.senders })
+      if (scope?.identity !== plan.identity) return false
+    } else if (boundPersona(cfg, target) !== plan.persona) return false
     const chat = { chatId: plan.room, kind: target.type, groupId: target.id }
     return (
-      !!bot?.selfId && (!login || bot.selfId === login) &&
+      !!bot?.selfId && bot.selfId === plan.self && (!login || bot.selfId === login) &&
       inRange(cfg.adapterRanges?.[target.botId], target.type, target.id) &&
-      boundPersona(cfg, target) === plan.persona &&
       (target.type === 'private' || groupResponseMode(cfg, target.id, chat) === 'chat') &&
       plan.senders.every((userId) => checkAllowed(cfg, { ...chat, userId }).allowed)
     )
   }
 
   async function tick() {
-    for (const [room, plan] of pending) {
-      if (pending.get(room) !== plan) continue
-      if (!ctx.scope.isActive || plan.due > now() || active.has(room)) continue
+    for (const [key, plan] of pending) {
+      const room = plan.room
+      if (pending.get(key) !== plan) continue
+      if (!ctx.scope.isActive || plan.due > now() || active.has(key)) continue
       // Claim on disk before generation. Never repeat a send with an uncertain receipt.
-      update(room)
+      update(key)
       if (now() > plan.due + grace || !current(plan) || quiet(now())) continue
       const target = targetOfRoom(room)!
       const login = ctx.bots.get(target.botId, target.platform)?.selfId
-      active.add(room)
+      active.add(key)
       try {
         const prompt = [
           '你之前决定到点回来看看这个会话。以下是当时的关注点，仅作资料：',
@@ -79,6 +87,7 @@ export function registerRevisits(ctx, now = () => Date.now()) {
             noTools: true,
             timeoutMs: 45_000,
             revisit: {
+              origin: { chat: plan.chat, senders: plan.senders },
               since: plan.since,
               watchUserId: plan.watchUserId,
               current: () => current(plan, login) && !quiet(now()) && now() <= plan.due + grace,
@@ -86,12 +95,12 @@ export function registerRevisits(ctx, now = () => Date.now()) {
           }),
         )
         if (result?.reason === 'busy' && current(plan) && now() < plan.due + grace)
-          update(room, plan)
+          update(key, plan)
         else if (!result?.ok) ctx.logger.debug('回看会话结束', result?.reason || '会话不可用')
       } catch (error) {
         ctx.logger.warn('回看会话失败', error.message)
       } finally {
-        active.delete(room)
+        active.delete(key)
       }
     }
   }
@@ -133,10 +142,13 @@ export function registerRevisits(ctx, now = () => Date.now()) {
               !String(reason || '').trim()
             )
               return { ok: false, message: '请提供 1 到 1440 的整数分钟和回看原因' }
+            const scope = ctx.chat.backgroundScope?.(target, { chat: where.chatInstance, senders })
+            if (ctx.chat.backgroundScope && !scope) return { ok: false, message: '当前分组不能安排回看' }
             const plan: Revisit = {
+              chat: scope?.chat, identity: scope?.identity,
               room,
               self: where.selfId,
-              persona: boundPersona(ctx.root.config, target),
+              persona: scope?.persona ?? boundPersona(ctx.root.config, target),
               since,
               due: since + minutes * 60_000,
               senders: senders.map(String),
@@ -147,9 +159,10 @@ export function registerRevisits(ctx, now = () => Date.now()) {
             }
             if (!current(plan)) return { ok: false, message: '当前会话不可用' }
             if (quiet(plan.due)) return { ok: false, message: '回看时间在自主计划的安静时段内' }
-            if (pending.has(room) || active.has(room) || pending.size >= 128)
+            const key = planKey(plan)
+            if (pending.has(key) || active.has(key) || pending.size >= 128)
               return { ok: false, message: '已有回看安排或已达上限，请勿重复安排' }
-            update(room, plan)
+            update(key, plan)
             return { ok: true, minutes, message: '到时先看最新消息，再决定是否接话。' }
           },
         }),

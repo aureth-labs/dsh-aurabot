@@ -7,3 +7,14 @@
 .ab-maintenance { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; align-items:start; }
 .ab-maintenance > .ab-card { min-width:0; }
 .ab-maintenance input[type=checkbox] { flex:none; accent-color:var(--ab-brand); }
+
+.ab-canvas-path, .ab-canvas-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
+.ab-canvas-path button, .ab-canvas-name { background:none; border:none; color:inherit; cursor:pointer; font:inherit; text-align:left; padding:6px 0 }
+.ab-canvas-path button+button::before { content:'›'; margin-right:8px; color:var(--ab-sub) }
+.ab-canvas-path [aria-current], .ab-canvas-name:hover { color:var(--ab-sea); font-weight:600 }
+.ab-canvas-row, .ab-canvas-reg { padding:9px 0; border-top:1px solid var(--ab-line) }
+.ab-canvas-row>.ab-flex { min-width:0; max-width:100%; flex-wrap:nowrap }
+.ab-canvas-row .ab-sel { width:clamp(9rem,24vw,18rem); min-width:0; flex-shrink:1 }
+.ab-canvas-reg, .ab-canvas-path button { overflow-wrap:anywhere }
+.ab-canvas-name { flex:1 1 10rem; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.ab-canvas-row[data-paused=true] .ab-canvas-name { color:var(--ab-sub) }

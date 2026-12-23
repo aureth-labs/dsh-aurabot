@@ -1,5 +1,5 @@
+import { executingPlugin } from '../../../src/core/module/context/execution.ts'
 import { apifoxFetch } from '../../../src/core/net/apifox.ts'
-import { activeProfile } from '../../../src/core/service/profile-scope.ts'
 import { createHttpClient } from '../../../src/core/module/context/http-client.ts'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -8,46 +8,50 @@ import { githubDownload, type DownloadTransport } from '../../../src/core/net/gi
 import { validGithubFile } from './github-file.ts'
 import type { Dispatcher } from 'undici'
 import { proxyDispatcher } from './proxy.ts'
-import { discoverRule, effectiveRule, type ProxyRule } from './rules.ts'
 import { Schema } from '../../../src/core/config/shape/schema.ts'
 import type { PluginContext } from '../../../src/types/plugin/ctx.ts'
 
-export const name = 'HTTP 请求'
+export const scoped = true
+export const reusable = true
+export const name = 'Clash'
 export const usage =
-  '需要代理时，为对应的 HTTP 服务实例配置 HTTP 或 SOCKS 代理。可在下方管理插件请求规则。'
+  '同组和子组共享这份网络设置。子组添加另一份 Clash 可单独设置。Hook 启用时，插件的 Node 原生 fetch 和 WebSocket 也使用本组代理。'
 export const description =
-  '为插件发送 HTTP 请求。支持按实例配置 HTTP 或 SOCKS 代理，并为 GitHub 文件下载选择最快的有效线路。'
+  '提供 HTTP 服务、分组网络代理和 GitHub 文件镜像加速。'
 export const kind = 'service'
 export const Config = Schema.object({
+  mode: Schema.union([
+    Schema.const('direct').title('直连'),
+    Schema.const('inherit').title('继承上级'),
+    Schema.const('proxy').title('指定代理'),
+  ]).default('direct').title('代理模式'),
+  proxy: Schema.string().default('').role('secret').title('分组代理地址')
+    .description('指定代理时必填。支持 HTTP、HTTPS、SOCKS 代理。'),
   githubProxy: Schema.boolean()
     .default(true)
-    .title('是否在请求 GitHub 指令时使用代理')
+    .title('GitHub 镜像加速')
     .description(
       '下载 GitHub 公开文件时，同时请求官方地址和全局设置中选中的镜像，采用最先通过校验的结果。',
     ),
-  rules: Schema.array(
-    Schema.object({
-      plugin: Schema.string().required().description('插件或实例 ID'),
-      proxy: Schema.string().default(''),
-      enabled: Schema.boolean().default(true),
-      moduleId: Schema.string(),
-      name: Schema.string(),
-      instanceOnly: Schema.boolean(),
-      inherit: Schema.boolean(),
-    }),
-  )
-    .default([])
-    .hidden()
-    .title('插件代理规则'),
 })
 
 export function apply(ctx: PluginContext) {
+  const owner = executingPlugin()
   const agents = new Map<string, Dispatcher>()
+  const routeKey = () => ctx.config.mode === 'proxy' ? 'proxy:' + ctx.config.proxy?.trim() : ctx.config.mode
+  let route = routeKey()
+  let connections = new AbortController()
   const closeUnused = () => {
-    const kept = new Set(
-      (ctx.config.rules || []).filter((row) => row.enabled !== false).map((row) => row.proxy),
-    )
-    for (const row of ctx.root?.config?.runtimeProfiles || []) if (row.proxy) kept.add(row.proxy)
+    const next = routeKey()
+    if (route !== next) {
+      // 先发布新出口，再中止旧连接。只改镜像设置时无需重连。
+      route = next
+      const previous = connections
+      connections = new AbortController()
+      previous.abort()
+    }
+    const kept = new Set<string>()
+    if (ctx.config.mode === 'proxy') kept.add(ctx.config.proxy?.trim())
     for (const [url, agent] of agents)
       if (!kept.has(url)) {
         agents.delete(url)
@@ -55,41 +59,38 @@ export function apply(ctx: PluginContext) {
       }
   }
   const provider = new AbortController()
-  const prepareRequest = (
-    caller: string,
-    instance: string,
-    displayName: string,
-    init: RequestInit,
-    signal: AbortSignal,
-  ) => {
-    const profile = activeProfile()
-    if (profile?.proxy) {
-      let dispatcher = agents.get(profile.proxy)
-      if (!dispatcher) {
-        dispatcher = proxyDispatcher(profile.proxy)
-        agents.set(profile.proxy, dispatcher)
+  function networkPolicy() {
+    if (ctx.config.mode === 'inherit') {
+      const parent = owner?.network?.(owner, true)
+      return {
+        dispatcher: parent?.dispatcher,
+        signal: parent?.signal ? AbortSignal.any([parent.signal, connections.signal]) : connections.signal,
       }
-      return { ...init, signal, dispatcher }
     }
-    const rules: ProxyRule[] = ctx.config.rules || []
-    const observed = discoverRule(rules, caller, instance, displayName)
-    if (observed !== rules) ctx.updateConfig?.({ rules: observed })
-    const rule = effectiveRule(observed, caller, instance)
-    if (!rule || rule.enabled === false) return { ...init, signal }
-    let dispatcher = agents.get(rule.proxy)
+    const address = ctx.config.mode === 'proxy' ? ctx.config.proxy?.trim() : ''
+    if (ctx.config.mode === 'proxy' && !address) throw Error('Clash 指定代理需要填写地址，已阻止直连')
+    if (!address) return { signal: connections.signal }
+    let dispatcher = agents.get(address)
     if (!dispatcher) {
-      dispatcher = proxyDispatcher(rule.proxy)
-      agents.set(rule.proxy, dispatcher)
+      dispatcher = proxyDispatcher(address)
+      agents.set(address, dispatcher)
     }
-    return { ...init, signal, dispatcher }
+    return { dispatcher, signal: connections.signal }
+  }
+  const prepareRequest = (init: RequestInit, signal: AbortSignal) => {
+    const { dispatcher, signal: policy } = networkPolicy()
+    signal = AbortSignal.any([signal, policy])
+    return dispatcher ? { ...init, signal, dispatcher } : { ...init, signal }
   }
   ctx.on('config', closeUnused)
   ctx.on('dispose', () => {
+    connections.abort()
     provider.abort()
     for (const agent of agents.values()) void agent.destroy()
     agents.clear()
   })
   const service = {
+    networkPolicy,
     transport(caller: string, instance: string, displayName = caller): DownloadTransport {
       return {
         mirrors:
@@ -98,7 +99,7 @@ export function apply(ctx: PluginContext) {
             : ctx.root?.config.github || {},
         fetcher(url, init) {
           return ctx.scope.run((signal) => {
-            return fetch(url, prepareRequest(caller, instance, displayName, init, signal))
+            return fetch(url, prepareRequest(init, signal))
           }, init.signal ?? undefined)
         },
       }
@@ -145,7 +146,7 @@ export function apply(ctx: PluginContext) {
           const signals = [provider.signal, callerLifetime, init.signal].filter(
             (signal): signal is AbortSignal => !!signal,
           )
-          return prepareRequest(caller, instance, displayName, init, AbortSignal.any(signals))
+          return prepareRequest(init, AbortSignal.any(signals))
         },
         ...Object.fromEntries(
           ['get', 'post', 'put', 'patch', 'delete', 'head'].map((method) => [

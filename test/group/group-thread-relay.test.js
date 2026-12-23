@@ -97,7 +97,7 @@ function makeIncomingHarness({ askModel, group = {}, imagesOf = async () => [] }
   return { onMessage, scenes, groupBuf, enqueued }
 }
 
-const scope = JSON.stringify(['onebot', 'bot1', 'dafeiyu', TEST_CHAT_ID])
+const scope = JSON.stringify(['onebot', 'bot1', 'dafeiyu', TEST_CHAT_ID, null])
 const user = (uid, mid, elements, quote) => ({
   authority: 1,
   bot: { platform: 'onebot', id: 'bot1', selfId: '99999' },

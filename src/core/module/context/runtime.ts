@@ -1,3 +1,4 @@
+import timers from 'node:timers'
 import { DynamicSchemas } from './dynamic-schema.ts'
 import * as Cordis from 'cordis'
 import { RuntimeCommand } from './runtime-command.ts'
@@ -123,29 +124,29 @@ export class Context extends CordisContext {
   get timer() {
     return {
       setTimeout: (fn: () => void, ms: number) => {
-        const handle = setTimeout(() => {
+        const handle = timers.setTimeout(() => {
           cancel()
           fn()
         }, ms)
-        const cancel = this.collect('timeout', () => clearTimeout(handle))
+        const cancel = this.collect('timeout', () => timers.clearTimeout(handle))
         return cancel
       },
       setInterval: (fn: () => void, ms: number) => {
-        const handle = setInterval(fn, ms)
-        return this.collect('interval', () => clearInterval(handle))
+        const handle = timers.setInterval(fn, ms)
+        return this.collect('interval', () => timers.clearInterval(handle))
       },
     }
   }
   sleep(ms: number) {
     return new Promise<void>((resolve, reject) => {
       let done = false
-      const task = setTimeout(() => {
+      const task = timers.setTimeout(() => {
         done = true
         cancel()
         resolve()
       }, ms)
       const cancel = this.collect('sleep', () => {
-        clearTimeout(task)
+        timers.clearTimeout(task)
         if (!done) reject(new Error('插件已停止'))
       })
     })

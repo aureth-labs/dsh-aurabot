@@ -1,9 +1,8 @@
-import { buildScopedDraft } from './bot-scope-state.ts'
+import { VoiceInstance } from '../../../packages/modules/voice/web/Instance.tsx'
 import { GalleryPanel } from '../../../packages/modules/gallery/Panel.tsx'
 import { SubscriptionBoard } from '../../../packages/modules/subscriptions/web/Panel.tsx'
 import { VersionDialog } from '../../core/ui/VersionDialog.tsx'
 import { SchemaRows } from './SchemaRows.tsx'
-import type { BotScopeOption } from './BotScopeBar.tsx'
 import { PersonaMarket } from './PersonaMarket.tsx'
 import { ScriptMarket } from './ScriptMarket.tsx'
 import { MarketToolbar, MarketFilters } from './MarketToolbar.tsx'
@@ -12,7 +11,6 @@ import { MarketUpdates } from './MarketUpdates.tsx'
 import { MarketDescription } from './MarketDescription.tsx'
 import { formatMarketUpdatedAt } from './market-time.ts'
 import { createFfmpegView } from '../../../packages/modules/ffmpeg/web/client.ts'
-import { HttpRulesPanel } from '../../../packages/modules/http/web/client.ts'
 import { Asr } from '../../../packages/modules/voice/web/Recognition.tsx'
 import { ConflictNotice } from '../../core/ui/reset-settings.ts'
 import { PluginUsage } from './plugin-usage.ts'
@@ -28,7 +26,7 @@ import { SatoriAccount } from '../overview/satori-account.ts'
 import { SchemaField, fieldVisible } from './schema-field.ts'
 import React, { useState, useEffect, useRef, useMemo } from '../../core/ui/react.ts'
 import { API, get, panelGet, post } from '../../core/api/api.ts'
-import { copy } from '../../core/ui/format.ts'
+import { copy, setPath } from '../../core/ui/format.ts'
 import { pluginSettingsTab, PanelBoundary } from '../../core/nav.ts'
 import { Btn, Card, Empty, Range, Row, Seg, Select, Switch, cx, h } from '../../core/ui/ui.ts'
 
@@ -845,7 +843,7 @@ function Modules({ st, draft, toast, reload, go, changePlugin }) {
   }, [JSON.stringify(st.modules)])
   const setModules = (list) => list && setData((d) => ({ ...d, list }))
   if (!data) return <Empty icon="⏳" text="加载中…" />
-  const list = (data.list || []).filter((m) => !internalFeatures.has(m.id))
+  const list = (data.list || []).filter((m) => !internalFeatures.has(m.id) && m.configured !== false)
   const builtin = list.filter((m) => m.builtin)
   const mine = list.filter((m) => !m.builtin && !m.community)
   const fromCommunity = list.filter((m) => m.community)
@@ -972,6 +970,7 @@ function usePanelStyle(css: string) {
 }
 function ExtPanel({
   m,
+  instance = '',
   settings,
   draftSettings,
   setSettings,
@@ -995,7 +994,7 @@ function ExtPanel({
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error('读不到 panel.js'))))
       .then((src) => {
         if (!alive) return
-        const base = m.routesAtRoot ? '' : '/ext/' + m.id
+        const base = instance ? '/ext/' + m.id + '/i/' + instance : m.routesAtRoot ? '' : '/ext/' + m.id
         const call = async (p, body) => {
           if (!alive || !m.running)
             return {
@@ -1031,7 +1030,7 @@ function ExtPanel({
       alive = false
       request.abort()
     }
-  }, [m.id, m.startedAt, m.running, m.routesAtRoot, m.panelRevision])
+  }, [m.id, instance, m.startedAt, m.running, m.routesAtRoot, m.panelRevision])
   if (err) return <div className="ab-note err">{'面板加载失败：' + err}</div>
   if (!Comp) return <Empty icon="⏳" text="加载中…" />
   const save = async (patch) => {
@@ -1045,7 +1044,8 @@ function ExtPanel({
       <div className="ab-plugin-panel">
         <Comp
           running={Boolean(m.running)}
-          accounts={accounts.map(({ platform, id, selfId, nickname, nativeActions, protocol }) => ({
+          accounts={accounts.map(({ platform, id, selfId, nickname, nativeActions, protocol, stage }) => ({
+            stage,
             platform,
             id,
             selfId,
@@ -1095,7 +1095,6 @@ function ExtPage({
   instance = undefined,
   go = undefined,
   setVoiceView = undefined,
-  activeBotScope = null,
 }: {
   st: any
   boot?: any
@@ -1108,11 +1107,9 @@ function ExtPage({
   instance?: string
   go?: any
   setVoiceView?: any
-  activeBotScope?: BotScopeOption | null
 }) {
   const m = (st.modules || []).find((x) => x.id === mod)
   if (!m) return <Empty icon="🧩" text="这个模块没在跑了" />
-  if (m.id === 'group-roles') return null
   const settings = {
     ...(m.defaults || {}),
     ...((st.config.ext || {})[m.id] || {}),
@@ -1121,72 +1118,14 @@ function ExtPage({
     ...(m.defaults || {}),
     ...((draft.ext || {})[m.id] || {}),
   }
-  const supportsBotOverride = m.kind !== 'adapter' && !instance
-  const activeBot = supportsBotOverride ? activeBotScope || null : null
-  const savedBotOverride = activeBot
-    ? st.config?.botOverrides?.[m.id]?.[activeBot.key]?.config || {}
-    : {}
-  const draftBotOverride = activeBot
-    ? draft.botOverrides?.[m.id]?.[activeBot.key]?.config || {}
-    : {}
-  const effectiveDraftSettings = activeBot
-    ? { ...draftSettings, ...buildScopedDraft(draft, m.id, activeBot).ext?.[m.id] }
-    : draftSettings
-  const effectiveSavedSettings = activeBot
-    ? { ...settings, ...buildScopedDraft(st.config, m.id, activeBot).ext?.[m.id] }
-    : settings
-  const settingsPatch = (previous, patch) => {
-    if (!activeBot) return { ext: { [m.id]: patch } }
-
-    const plugin = previous.botOverrides?.[m.id] || {}
-    const current = plugin[activeBot.key]?.config || {}
-    return {
-      botOverrides: {
-        [m.id]: {
-          ...plugin,
-          [activeBot.key]: {
-            ...(activeBot.adapterInstance ? { adapterInstance: activeBot.adapterInstance } : {}),
-            ...(activeBot.platform ? { platform: activeBot.platform } : {}),
-            ...(activeBot.botId ? { botId: activeBot.botId } : {}),
-            config: { ...current, ...patch },
-          },
-        },
-      },
-    }
-  }
   const setSettings = (patch) =>
-    setDraft((previous) => {
-      const change = settingsPatch(previous, patch)
-      if (change.botOverrides)
-        return { ...previous, botOverrides: { ...previous.botOverrides, ...change.botOverrides } }
-      return {
-        ...previous,
-        ext: {
-          ...previous.ext,
-          [m.id]: { ...previous.ext?.[m.id], ...patch },
-        },
-      }
-    })
-  const resetBotField = (fieldKey: string) => {
-    if (!activeBot) return
-    setDraft((previous) => {
-      const prevOverrides = { ...(previous.botOverrides || {}) }
-      const prevPlugin = { ...(prevOverrides[m.id] || {}) }
-      const prevEntry = prevPlugin[activeBot.key]
-      if (!prevEntry) return previous
-      const nextConfig = { ...(prevEntry.config || {}) }
-      delete nextConfig[fieldKey]
-      delete nextConfig[fieldKey + 'Set']
-      if (Object.keys(nextConfig).length) {
-        prevPlugin[activeBot.key] = { ...prevEntry, config: nextConfig }
-      } else {
-        delete prevPlugin[activeBot.key]
-      }
-      if (Object.keys(prevPlugin).length) prevOverrides[m.id] = prevPlugin
-      else delete prevOverrides[m.id]
-      return { ...previous, botOverrides: prevOverrides }
-    })
-  }
+    setDraft((previous) => ({
+      ...previous,
+      ext: {
+        ...previous.ext,
+        [m.id]: { ...previous.ext?.[m.id], ...patch },
+      },
+    }))
 
   const instances = Array.isArray((draft.ext || {})[m.id]?.instances)
     ? draft.ext[m.id].instances
@@ -1206,19 +1145,16 @@ function ExtPage({
       ? st.config.ext[m.id].instances
       : []
     const savedItem = savedInstances.find((row) => row.id === instance)
-    const savedValues = { ...settings, ...(savedItem?.config || {}) }
-    const values = { ...draftSettings, ...item.config }
+    const savedValues = { ...(savedItem?.detached ? m.defaults : settings), ...(savedItem?.config || {}) }
+    const values = { ...(item.detached ? m.defaults : draftSettings), ...item.config }
     const patch = (changes) =>
       setInstances(instances.map((row) => (row.id === instance ? { ...row, ...changes } : row)))
     const runtime = m.instances?.find((row) => row.id === instance)
     return (
       <Card title="实例配置" className="ab-schema-form">
-        {!(m.kind === 'adapter' && m.reusable) && (
-          <Row label="启用此实例">
-            <Switch on={item.enabled !== false} onChange={(enabled) => patch({ enabled })} />
-          </Row>
-        )}
         <ConflictNotice mod={runtime} go={go} />
+        {m.id === 'voice' && m.builtin && <VoiceInstance key={instance} instance={instance} config={item.config}
+          onChange={config => patch({ config })} running={!!runtime?.running} toast={toast} />}
         <SchemaRows
           requiredLabel="启动时必填"
           sections={m.configSections}
@@ -1239,6 +1175,18 @@ function ExtPage({
             />
           )}
         />
+        {m.panel && !m.builtin && <ExtPanel
+          key={m.id + '@' + instance}
+          m={{ ...m, running: runtime?.running, startedAt: runtime?.startedAt }}
+          instance={instance}
+          accounts={st.connections}
+          settings={savedValues}
+          draftSettings={values}
+          setSettings={changes => patch({ config: { ...item.config, ...changes } })}
+          savePayload={changes => ({ ext: { [m.id]: { instances: savedInstances.map(row =>
+            row.id === instance ? { ...row, config: { ...row.config, ...changes } } : row) } } })}
+          toast={toast} reload={reload} go={go}
+        />}
         {m.id === 'adapter-satori' && (
           <SatoriAccount
             settings={{ ...values, token: item.config?.token }}
@@ -1253,31 +1201,16 @@ function ExtPage({
     <SchemaField
       moduleId={m.id}
       instanceId={instance}
-      botScope={activeBot?.key}
-      siblings={effectiveDraftSettings}
+      siblings={draftSettings}
       field={installedField(m.id, s)}
       accounts={st.connections}
-      value={
-        activeBot && s.type === 'password' ? draftBotOverride[s.key] : effectiveDraftSettings[s.key]
-      }
-      savedValue={
-        activeBot && s.type === 'password' ? savedBotOverride[s.key] : effectiveSavedSettings[s.key]
-      }
-      saved={
-        activeBot && s.type === 'password'
-          ? savedBotOverride[s.key + 'Set']
-          : effectiveSavedSettings[s.key + 'Set']
-      }
-      modifiedOverride={
-        activeBot
-          ? Boolean(savedBotOverride[s.key + 'Set'] || Object.hasOwn(draftBotOverride, s.key))
-          : undefined
-      }
-      onReset={activeBot ? () => resetBotField(s.key) : undefined}
+      value={draftSettings[s.key]}
+      savedValue={settings[s.key]}
+      saved={settings[s.key + 'Set']}
       onChange={(value) => setSettings({ [s.key]: value })}
     />
   )
-  const visible = visibleSettings(m, effectiveDraftSettings)
+  const visible = visibleSettings(m, draftSettings)
   return (
     <div className="ab-grid">
       {embedded && m.usage && <PluginUsage usage={m.usage} />}
@@ -1286,7 +1219,7 @@ function ExtPage({
           .filter((page) => page.moduleId === m.id)
           .map((page) => (
             <div className="ab-page-launch" key={page.path}>
-              <Btn kind="primary" onClick={() => go('page:' + page.path)}>
+              <Btn kind="primary" onClick={() => go(page.moduleId === 'adapter-sandbox' ? 'messages' : 'page:' + page.path)}>
                 {'打开 ' + page.name}
               </Btn>
             </div>
@@ -1309,8 +1242,8 @@ function ExtPage({
             requiredLabel="启动时必填"
             sections={m.configSections}
             fields={visible}
-            values={effectiveDraftSettings}
-            savedFlags={activeBot ? savedBotOverride : effectiveSavedSettings}
+            values={draftSettings}
+            savedFlags={settings}
             render={field}
           />
           {m.id === 'gallery' && (
@@ -1345,22 +1278,21 @@ function ExtPage({
           modules={st.modules}
         />
       )}
+      {m.id === 'ffmpeg' && <Card title="可执行文件">
+        <Row label="FFmpeg 路径" hint="留空时自动查找可执行文件">
+          <input className="ab-input" id="ab-ffmpeg-path" value={draft.local.ffmpegPath || ''}
+            onChange={event => setDraft(setPath(draft, 'local.ffmpegPath', event.target.value))} />
+        </Row>
+      </Card>}
       {m.id === 'asr' && <Asr draft={draft} setDraft={setDraft} toast={toast} />}
-      {m.id === 'http' && (
-        <HttpRulesPanel
-          rules={draftSettings.rules || []}
-          modules={st.modules || []}
-          onChange={(rules) => setSettings({ rules })}
-        />
-      )}
       {m.panel ? (
         <ExtPanel
           accounts={st.connections}
-          key={m.id + m.startedAt + (activeBot ? ':' + activeBot.key : '')}
+          key={m.id + m.startedAt}
           m={m}
-          savePayload={(patch) => settingsPatch(st.config, patch)}
-          settings={effectiveSavedSettings}
-          draftSettings={effectiveDraftSettings}
+          savePayload={(patch) => ({ ext: { [m.id]: patch } })}
+          settings={settings}
+          draftSettings={draftSettings}
           setSettings={setSettings}
           toast={toast}
           reload={reload}

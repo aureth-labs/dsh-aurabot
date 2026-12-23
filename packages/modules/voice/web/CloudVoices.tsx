@@ -117,7 +117,7 @@ export function BreezeQuota({ b, toast }: { b: any; toast: (m: string, kind?: st
   )
 }
 
-export function VolcanoVoice({ draft, setDraft, bot = undefined }) {
+export function VolcanoVoice({ draft, setDraft }) {
   const f = useField(draft, setDraft)
   const [list, setList] = useState(null)
   const [pv, setPv] = useState({ src: '', busy: false, err: '' })
@@ -174,7 +174,6 @@ export function VolcanoVoice({ draft, setDraft, bot = undefined }) {
     setSeconds('')
     setPv({ src: '', busy: true, err: '' })
     const r = await post('/voice/volcano-preview', {
-      bot,
       voiceSource: cv.voiceSource,
       keyPool: draft.voice.keyPools?.volcano,
       apiKey: cv.apiKey || '',

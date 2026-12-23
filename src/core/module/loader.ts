@@ -24,8 +24,8 @@ export interface ModuleDef {
   kind?: 'plugin' | 'adapter' | 'service'
 
   reusable?: boolean
+  scoped?: boolean
   protocol?: string
-  filter?: boolean
   panel?: string | ((...args: any[]) => unknown)
   inject?: Dependencies
   capabilities?: string[]
@@ -51,6 +51,12 @@ export interface ModuleRecord {
   tools: any[]
   toolSummary?: string | ((where: any) => string)
 
+  chatDefaults?: {
+    values: import('../../types/plugin/ctx.ts').ChatPolicyDefaults
+    accepts?: (input: any) => boolean
+    generation: symbol
+  }
+
   contexts: import('./kernel/prompts.ts').PromptBlock[]
 
   rules: any[]
@@ -60,6 +66,7 @@ export interface ModuleRecord {
 
   dir?: string
 
+  network?: import('./context/network-hook.ts').NetworkResolver
   lifetime: AbortController
   stopped?: boolean
 
@@ -73,6 +80,7 @@ export interface ModuleRecord {
 export interface ModuleError {
   invalidConfig?: boolean
   startupFailed?: boolean
+  disabledAfterFailure?: boolean
   conflictWith?: string
   service?: ServiceError
   adapter?: boolean
@@ -287,8 +295,7 @@ export function namedModuleDef(mod) {
     kind: mod.kind,
     sidebarIcon: mod.sidebarIcon,
     reusable: mod.reusable,
-    filter: typeof mod.filter === 'boolean' ? mod.filter : undefined,
-    botScoped: typeof mod.botScoped === 'boolean' ? mod.botScoped : undefined,
+    scoped: mod.scoped,
     reloadOnConfig: mod.reloadOnConfig,
     panel: mod.panel,
     tab: mod.tab,

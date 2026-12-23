@@ -445,7 +445,6 @@ test('沙盒适配器在前端隐藏、市场页去掉模块市场大标题、�
         usage: '人格说明',
       },
       { id: 'logger', name: '日志', kind: 'service', builtin: true, enabled: true, running: 'builtin' },
-      { id: 'group-roles', name: '群聊角色', builtin: true, enabled: true, running: 'builtin' },
       { id: 'server-satori', name: 'Satori 服务端', kind: 'service', builtin: true, enabled: false },
       {
         id: 'demo-ext',
@@ -602,13 +601,11 @@ test('沙盒适配器在前端隐藏、市场页去掉模块市场大标题、�
   assert.ok(sandbox, '默认收纳的沙盒应能从收纳箱直接打开')
   sandbox.props.onClick()
   await flush()
-  const frame = find(drawPage(), node => node.type === 'iframe' && node.props.title === '聊天沙盒')
-  assert.equal(new URL(frame.props.src).hostname, 'sandbox.localhost')
-  assert.equal(frame.props.allow, 'microphone')
+  assert.ok(find(drawPage(), node => node.props?.['data-page'] === 'ext:adapter-sandbox'))
   const card = find(archive, node => node.props?.className === 'ab-archive-card' && text(node).includes('聊天沙盒'))
   find(card, node => node.props?.title?.startsWith('移出收纳箱')).props.onClick()
   await flush()
-  assert.ok(find(drawPage(), node => node.props?.['data-tab'] === 'page:/sandbox'), '移出后保留独立入口')
+  assert.ok(find(drawPage(), node => node.props?.['data-tab'] === 'ext:adapter-sandbox'), '移出后保留独立入口')
   find(marketTree, node => node.props?.['data-tab'] === 'messages').props.onClick()
   await flush()
   const messages = drawPage()
@@ -619,11 +616,8 @@ test('沙盒适配器在前端隐藏、市场页去掉模块市场大标题、�
   assert.ok(find(marketTree, node => node.props?.['data-tab'] === 'logs'))
   find(marketTree, node => node.props?.['data-tab'] === 'character').props.onClick()
   await flush()
-  const assignment = find(drawPage(), node => node.props?.role === 'tab' && text(node) === '人格分配')
-  assert.ok(assignment)
-  assignment.props.onClick()
-  await flush()
-  assert.match(text(drawPage()), /选择机器人/)
+  const assignment = find(drawPage(), node => node.props?.role === 'tab' && text(node) === '频道设置')
+  assert.equal(assignment, null)
 
   const demoTab = find(marketTree, (node) => node.props?.['data-tab'] === 'ext:demo-ext')
   assert.ok(demoTab, '应能切换到示例插件页')

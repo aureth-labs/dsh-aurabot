@@ -21,7 +21,8 @@ export interface ModuleManifest {
   sidebarIcon?: string
   kind: 'plugin' | 'adapter' | 'service'
 
-  reusable: boolean
+  reusable?: boolean
+  scoped?: boolean
   protocol?: string
   platforms: string[]
   capabilities: string[]
@@ -41,6 +42,7 @@ export interface ModuleManifest {
 export interface ManifestResult {
   manifest: ModuleManifest | null
   error: string
+  invalidDeclaration?: boolean
 }
 
 const FALLBACK_ENTRY = ['index.mjs', 'index.js', 'index.ts', 'src/index.ts']
@@ -114,6 +116,10 @@ export function readManifest(dir: string, options: { id?: string } = {}): Manife
   const entry = entryOf(dir)
 
   if (pkg && aurabot) {
+    for (const flag of ['reusable', 'scoped']) {
+      if (Object.hasOwn(aurabot, flag) && typeof aurabot[flag] !== 'boolean')
+        return { manifest: null, invalidDeclaration: true, error: 'aurabot.' + flag + ' 必须为布尔值' }
+    }
     const name = str(pkg.name)
     const scope = name.startsWith('@') && name.includes('/') ? name.slice(1).split('/')[0] : ''
     const flat = name.includes('/') ? name.split('/').pop() || '' : name
@@ -129,7 +135,8 @@ export function readManifest(dir: string, options: { id?: string } = {}): Manife
       category: str(aurabot.category, 'other'),
       sidebarIcon: typeof aurabot.sidebarIcon === 'string' ? aurabot.sidebarIcon : undefined,
       kind: aurabot.kind === 'adapter' || aurabot.kind === 'service' ? aurabot.kind : 'plugin',
-      reusable: aurabot.reusable === true,
+      reusable: aurabot.reusable,
+      scoped: aurabot.scoped,
       ...(aurabot.kind === 'adapter' && typeof aurabot.protocol === 'string' && { protocol: aurabot.protocol }),
       platforms:
         aurabot.kind === 'adapter'

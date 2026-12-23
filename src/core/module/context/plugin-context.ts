@@ -1,9 +1,7 @@
+import { provideChatPolicy } from '../kernel/chat-policy.ts'
+import { assertSendable, executingPlugin, runPlugin, withRenderTarget } from './execution.ts'
 import { apifoxFetch } from '../../net/apifox.ts'
-import { editBinding, profileKey, profilePlatform, profilesFor } from '../../config/runtime-profiles.ts'
-import { profilePartition } from '../../config/runtime-profiles.ts'
-import { profileFor, type RuntimeProfile } from '../../config/runtime-profiles.ts'
 import { fetchImage } from '../../net/index.ts'
-import { activeProfile, bindProfile } from '../../service/profile-scope.ts'
 import { createPlatformAccountBackend } from '../../../../packages/modules/bilibili/protocol-client.ts'
 import { caller } from '../../llm/caller.ts'
 import { personaHeader } from '../../../persona/frontmatter.ts'
@@ -59,16 +57,14 @@ import { botCollection } from '../../bot/instance/registry.ts'
 import { createPluginScope } from './scope.ts'
 import { createChatFacade } from './chat-facade.ts'
 import {
-  createBotScopeManager,
-  currentBotRef,
+  installAccountState,
   withActiveBot,
   type BotScopeMatcher,
 } from './bot-scope.ts'
 import {
-  configForBot as resolveBotConfig,
   resolveBotRef,
   type BotRef,
-} from '../../config/bot-overrides.ts'
+} from '../../bot/ref.ts'
 
 export type {
   LlmFacade,
@@ -87,6 +83,7 @@ interface KernelApi {
   assertActive?: () => void
   id: string
   instanceId?: string
+  instanceUuid?: string
   displayName?: string
   version: string
   apiVersion: number
@@ -98,7 +95,6 @@ interface KernelApi {
   saveSettings: (patch: any) => Record<string, any>
   setConfig: (patch: any) => unknown
   config: () => Record<string, any>
-  configForBot?: (bot?: BotRef) => Record<string, any>
   adapterInstanceOf?: (platform: string, botId: string) => string | undefined
   registerScopeDisposer?: (fn: (matcher?: BotScopeMatcher) => void) => () => void
   use: (id: string) => Record<string, any> | null
@@ -210,61 +206,14 @@ export function createPluginContext(
   value('signal', lifetime)
   value('id', api.id)
   value('instanceId', api.instanceId ?? api.id)
+  value('instanceUuid', api.instanceUuid)
   value('version', api.version)
   value('apiVersion', api.apiVersion)
   getter('baseDir', () => api.pluginHome?.() ?? api.dir ?? '')
   value('pluginDir', api.dir || '')
 
   const readRoot = () => (extras.rootConfig ? extras.rootConfig() : api.config())
-  getter('profileId', () => activeProfile()?.id)
-  const profileScope = (profile?: RuntimeProfile) => {
-    const id = profile?.id || ''
-    const partition = profilePartition(profile, api.id)
-    const instance = api.instanceId ?? api.id
-    return { id, partition, storageKey: partition ? JSON.stringify([instance, partition]) : instance }
-  }
-  value('profileScope', (target?: Target) => profileScope(target ? profileFor(readRoot(), target) : activeProfile()))
-  value('storageScopes', () => [...new Set([
-    profileScope().storageKey,
-    ...(readRoot().runtimeProfiles || []).map(p => profileScope(p).storageKey),
-  ])])
-  value('updateGroupConfig', (target: Target, patch: Record<string, unknown> | null) => {
-    api.assertActive?.()
-    assertTarget(target)
-    if (target.type === 'private') throw Error('请选择群聊或频道')
-    if (patch !== null && (!patch || typeof patch !== 'object' || Array.isArray(patch)))
-      throw Error('插件配置需要对象或 null')
-    const { platform, botId, id: groupId } = target
-    api.setConfig((cfg) => {
-      const existing = profilesFor(cfg, target).group
-      if (patch === null && (!existing || !cfg.botOverrides?.[api.id]?.[profileKey(existing.id)])) return cfg
-      const next = editBinding(cfg, { platform, botId, groupId }, {}, botId + ' · ' + groupId)
-      const id = profileFor(next, target)!.id
-      const key = profileKey(id)
-      const entries = { ...next.botOverrides[api.id] }
-      if (patch === null) delete entries[key]
-      else entries[key] = { platform: profilePlatform, botId: id, config: {
-        ...entries[key]?.config, ...structuredClone(patch),
-      } }
-      next.botOverrides[api.id] = entries
-      return next
-    })
-  })
-  value('withProfile', (target, fn) => bindProfile(readRoot(), target)(() => withActiveBot(target, fn)))
-  const readConfigForBot = (bot?: BotRef) => {
-    if (!bot) return api.settings()
-    const ref = resolveBotRef(bot)
-    if (!ref) return api.settings()
-    const adapterInstance = ref.adapterInstance ?? api.adapterInstanceOf?.(ref.platform, ref.botId)
-    const enriched = adapterInstance ? { ...ref, adapterInstance } : ref
-    return api.configForBot
-      ? api.configForBot(enriched)
-      : resolveBotConfig(readRoot(), api.id, enriched)
-  }
-  getter('config', () => {
-    const activeBot = currentBotRef()
-    return activeBot ? readConfigForBot(activeBot) : api.settings()
-  })
+  getter('config', () => api.settings())
   let publicRoot: PluginContext
   const root = new Proxy(Object.create(null), {
     get(target, key, receiver) {
@@ -298,8 +247,16 @@ export function createPluginContext(
     host.dynamicSchemas.forPlugin(ctx, (cleanup) => api.onDispose(cleanup)),
   )
   getter('permissions', () => native.permissions)
-  value('component', (name, component) => {
-    const dispose = native.component(name, component)
+  const runHere = <T>(fn: () => T) => extras.record ? runPlugin(extras.record, fn) : fn()
+  const sessionFilter = extras.groupFilter
+    ? (session: any) => extras.groupFilter(session) && (!extras.sessionFilter || extras.sessionFilter(session))
+    : extras.sessionFilter
+  const renderer = extras.record && extras.renderers?.forPlugin(extras.record, sessionFilter)
+  const registerComponent: PluginContext['component'] = (name, component) => {
+    api.assertActive?.()
+    const dispose = renderer
+      ? native.collect('renderer ' + name, renderer.register(name, component))
+      : native.component(name, component)
     const entries = extras.components
     if (!entries) return dispose
     const token = Symbol()
@@ -309,6 +266,12 @@ export function createPluginContext(
       dispose()
       remove()
     }
+  }
+  value('component', registerComponent)
+  value('renderer', {
+    register: registerComponent,
+    has: renderer?.has ?? ((tag: string) => Boolean(native.get('component:' + tag))),
+    renderOnly: renderer?.renderOnly ?? (async () => { throw Error('当前宿主不支持内容渲染') }),
   })
   for (const key of ['sleep', 'throttle'] as const) value(key, native[key].bind(native))
   value('harness', api.dsh)
@@ -362,10 +325,10 @@ export function createPluginContext(
           ),
       },
     )
-  value('provide', (name: string, impl: any, options?: { profile?: boolean }) => {
+  value('provide', (name: string, impl: any) => {
     if (!services) return () => {}
     api.assertActive?.()
-    const off = services.provide(name, impl, api.instanceId ?? api.id, options?.profile === true)
+    const off = services.provide(name, impl, api.instanceId ?? api.id)
     api.onDispose(off)
     return off
   })
@@ -417,7 +380,6 @@ export function createPluginContext(
     generateImage: generation('generateImage'),
     generateVideo: generation('generateVideo'),
   })
-  getter('voice', () => services?.get('voice') ?? null)
   getter('sing', () => services?.get('sing') ?? null)
   const model = new Proxy(native.model, {
     get(target, key) {
@@ -514,7 +476,11 @@ export function createPluginContext(
     api.think(prompt, options).then((out: unknown) => String(out ?? '')),
   )
   value('thinkCooldown', (key?: string) => api.thinkCooldown(key))
-  value('chat', createChatFacade(api.core))
+  value('chat', createChatFacade(api.core, runHere, defaults => {
+    api.assertActive?.()
+    if (existing) throw Error('请使用插件启动时收到的 Context 注册聊天策略')
+    provideChatPolicy(extras.record, defaults, extras.sessionFilter)
+  }))
   value('tasks', {
     handoffs: (room, userId, taskId) => api.core.hub?.taskHandoffs?.(room, userId, taskId) ?? [],
   })
@@ -525,8 +491,8 @@ export function createPluginContext(
   value('media', {
     ...api.media,
     download: (url: string, maxBytes: number) => scope.run(signal => {
-      const profile = activeProfile()
-      if (!profile?.proxy && !profile?.services.http) return api.media.download(url, maxBytes)
+      const service = services?.get('http')
+      if (!service || (service.networkPolicy && !service.networkPolicy().dispatcher)) return api.media.download(url, maxBytes)
       if (!/^https?:\/\//i.test(url)) throw new Error('图片需要 HTTP 地址')
       // Keep the URL, redirect and size checks. Never forward local gateway files to a proxy.
       return fetchImage(url, {
@@ -629,7 +595,9 @@ export function createPluginContext(
             }
             const botRef =
               resolveBotRef(this as BotRef) ?? resolveBotRef(args[0]) ?? resolveBotRef(args[1])
-            return botRef ? withActiveBot(botRef, () => fn.apply(this, args)) : fn.apply(this, args)
+            return withRenderTarget(args[0], () =>
+            botRef ? withActiveBot(botRef, () => fn.apply(this, args)) : fn.apply(this, args),
+          )
           },
           options,
         ),
@@ -658,6 +626,7 @@ export function createPluginContext(
   if (extras.tts) value('tts', extras.tts)
   if (api.id === PERSONA_MEMORY_MODULE)
     getter('personaMemoryBridge', () => api.core.personaMemoryBridge)
+  if (extras.subscriptionAccess) value('subscriptionAccess', extras.subscriptionAccess)
   if (extras.nativePreview) value('nativePreview', extras.nativePreview)
 
   value('adapter', async (spec: AdapterSpec, config?: unknown) => {
@@ -682,17 +651,18 @@ export function createPluginContext(
     'requestTurn',
     (session) =>
       !api.signal.aborted &&
-      (!extras.sessionFilter || extras.sessionFilter(session)) &&
+      (!sessionFilter || sessionFilter(session)) &&
       requestTurn(session),
   )
   value('middleware', (fn: Middleware, options?: boolean | MiddlewareOptions) => {
     if (!pipeline) return () => {}
     const off = pipeline.use(
       (session, next) => {
-        if (extras.sessionFilter && !extras.sessionFilter(session)) return next()
-        return withCommandLifetime(api.signal, () =>
-          withActiveBot(session, () => fn(session, () => withCommandLifetime(undefined, next))),
-        )
+        if (sessionFilter && !sessionFilter(session)) return next()
+        const previous = executingPlugin()
+        return runHere(() => withRenderTarget(session, () => withCommandLifetime(api.signal, () =>
+          withActiveBot(session, () => fn(session, () => runPlugin(previous, () => withCommandLifetime(undefined, next)))),
+        )))
       },
       typeof options === 'boolean' ? { prepend: options } : options,
     )
@@ -700,9 +670,9 @@ export function createPluginContext(
     return off
   })
   const composeSessionFilter = (filter?: SessionFilter): SessionFilter | undefined => {
-    if (!extras.sessionFilter) return filter
-    if (!filter) return extras.sessionFilter
-    return (session) => Boolean(extras.sessionFilter!(session) && filter(session))
+    if (!sessionFilter) return filter
+    if (!filter) return sessionFilter
+    return (session) => Boolean(sessionFilter!(session) && filter(session))
   }
   const registerCommand = (
     signature: string,
@@ -722,7 +692,7 @@ export function createPluginContext(
       parsed.name,
       (...args) =>
         withCommandLifetime(api.signal, () =>
-          withActiveBot(args[0], () => handler(...args)),
+          runHere(() => withRenderTarget(args[0], () => withActiveBot(args[0], () => handler(...args)))),
         ) as any,
       {
         authority: 1,
@@ -976,7 +946,6 @@ export function createPluginContext(
         api.assertActive?.()
       },
       settings: config ? () => config : api.settings,
-      configForBot: config ? () => config : api.configForBot,
       scheduler: api.scheduler && {
         every: (...args) => track(api.scheduler.every(...args)),
         cron: (...args) => track(api.scheduler.cron(...args)),
@@ -1024,7 +993,7 @@ export function createPluginContext(
     )
     return createScopedHttpClient(raw, selection)
   }
-  const view = installScopes(ctx, api, native, childContext, httpFor, readConfigForBot, scopedModel)
+  const view = installScopes(ctx, api, native, childContext, httpFor, scopedModel, runHere, extras.groupFilter)
   publicRoot = view.any()
   return view
 }
@@ -1121,8 +1090,9 @@ function installScopes(
   native: RuntimeContext,
   childContext: (child: RuntimeContext, config?: Record<string, any>) => PluginContext,
   httpFor: (selection: RuntimeContext, service: any) => any,
-  readConfigForBot: (bot?: BotRef) => Record<string, any>,
   scopedModel: (name: string, provider: any) => any,
+  runHere: <T>(fn: () => T) => T,
+  groupFilter?: (session: { target: Target }) => boolean,
 ): PluginContext {
   let bots: BotsAccessor
   const plugins = new WeakMap<object, Parameters<RuntimeContext['plugin']>[0]>()
@@ -1168,9 +1138,9 @@ function installScopes(
           function (this: unknown, ...args: any[]) {
             const botRef =
               resolveBotRef(this as BotRef) ?? resolveBotRef(args[0]) ?? resolveBotRef(args[1])
-            return botRef
+            return runHere(() => botRef
               ? withActiveBot(botRef, () => (fn as Function).apply(this, args))
-              : (fn as Function).apply(this, args)
+              : (fn as Function).apply(this, args))
           } as () => void,
           prepend,
         )
@@ -1255,6 +1225,7 @@ function installScopes(
     const checkTarget = (target: Target, global = false) => {
       api.assertActive?.()
       assertTarget(target)
+      if (groupFilter && !groupFilter({ target })) throw Error('目标不在当前分组允许的范围内')
       const bot = ctx.bots.get(target.botId, target.platform)
       if (
         !global &&
@@ -1278,6 +1249,7 @@ function installScopes(
       global = false,
     ) => {
       checkTarget(destination, global)
+      assertSendable()
       const target = { ...destination }
       const bot = ctx.bots?.get(target.botId, target.platform)
       if (expected && bot !== expected) throw Error('机器人实例已更换')
@@ -1287,12 +1259,12 @@ function installScopes(
         replyTo: options.replyTo,
         timeoutMs: options.timeoutMs,
       }
-      const transmit = () =>
+      const transmit = () => runHere(() =>
         withSendTarget(bot, target, () =>
           target.type === 'private'
             ? bot.sendPrivateMessage(target.id, content, sendOptions)
             : bot.sendMessage(target.id, content, sendOptions),
-        )
+        ))
       return api.deliver ? api.deliver(target, content, transmit, options) : transmit()
     }
     const thoughtTarget = async (bot: BotLike, channel: string | Pick<Target, 'id' | 'type'>) => {
@@ -1483,7 +1455,7 @@ function installScopes(
       scopedModel(name, selection.get(availability(name))?.read())
     const clients = new WeakMap<object, PluginContext['http']>()
     const client = () => {
-      const service = readService('http') ?? (activeProfile()?.services.http ? ctx.services.require('http') : selection.get('http'))
+      const service = readService('http') ?? selection.get('http')
       if (!service) return undefined
       if (!clients.has(service)) clients.set(service, httpFor(selection, service))
       return clients.get(service)
@@ -1495,21 +1467,18 @@ function installScopes(
         const base = client()
         if (!base) return base
         if (!handles.has(base)) {
-          const scoped = Boolean(activeProfile()?.services.http)
-          const resolve = () => scoped || activeProfile()?.services.http ? client() : base
+          const stale = () => Promise.reject(new Error('原 HTTP 服务已不可用'))
           handles.set(base, new Proxy(base, {
-            apply: (_, receiver, args) => Reflect.apply(resolve(), receiver, args),
+            apply: (_, receiver, args) => client() === base ? Reflect.apply(base, receiver, args) : stale(),
             get(target, prop) {
               const value = Reflect.get(target, prop)
-              if (typeof value !== 'function') return Reflect.get(resolve(), prop)
+              if (typeof value !== 'function') return client() === base ? value : undefined
               return new Proxy(value, {
                 apply(_, _receiver, args) {
-                  const current = resolve()
-                  return Reflect.apply(Reflect.get(current, prop), current, args)
+                  return client() === base ? Reflect.apply(value, base, args) : stale()
                 },
                 get(_, key) {
-                  const current = Reflect.get(resolve(), prop)
-                  return Reflect.get(current, key)
+                  return client() === base ? Reflect.get(value, key) : undefined
                 },
               })
             },
@@ -1523,16 +1492,15 @@ function installScopes(
     })
     view.get = (name) => {
       if (name === 'http' || name === 'database' || name === 'model') return view[name] as any
-      if (name === 'tts' && activeProfile()?.services.voice) return ctx.services.get(name)
       return (readService(name) ??
         selection.get(name) ??
         (ctx.services.has(name) ? null : ctx.get(name))) as any
     }
-    view.provide = (name, service, options) => {
+    view.provide = (name, service) => {
       const key = serviceKey(selection, name)
       return selection[RuntimeContext.isolate][key] !== native.app[RuntimeContext.isolate][key]
         ? view.set(name, service)
-        : ctx.provide(name, service, options)
+        : ctx.provide(name, service)
     }
     return new Proxy(view, {
       has(target, key) {
@@ -1553,51 +1521,17 @@ function installScopes(
     })
   }
 
-  const botScopeManager = createBotScopeManager({
-    pluginId: api.id,
-    native,
-    scopedView: scoped,
-    readConfigForBot,
-    adapterInstanceOf: api.adapterInstanceOf,
-    dataDir: (...parts) => api.dataDir(...parts),
-    tempDir: (...parts) => api.tempDir(...parts),
-    onPluginDispose: (fn) => api.onDispose(fn),
-    registerScopeDisposer: api.registerScopeDisposer,
-  })
-  Object.defineProperties(ctx, {
-    configForBot: {
-      enumerable: true,
-      configurable: true,
-      writable: true,
-      value: botScopeManager.configForBot,
-    },
-    botScope: {
-      enumerable: true,
-      configurable: true,
-      writable: true,
-      value: botScopeManager.botScope,
-    },
-    forBot: {
-      enumerable: true,
-      configurable: true,
-      writable: true,
-      value: botScopeManager.forBot,
-    },
-    botScopes: {
-      enumerable: true,
-      configurable: true,
-      writable: true,
-      value: botScopeManager.botScopes,
-    },
-    disposeBotScope: {
-      enumerable: true,
-      configurable: true,
-      writable: true,
-      value: botScopeManager.disposeBotScope,
-    },
-  })
-
-  return scoped(native)
+  const view = scoped(native)
+  if (['memory', 'mood', 'voice'].includes(api.id)) {
+    installAccountState(view, {
+      adapterInstanceOf: api.adapterInstanceOf,
+      dataDir: (...parts) => api.dataDir(...parts),
+      tempDir: (...parts) => api.tempDir(...parts),
+      onPluginDispose: (fn) => api.onDispose(fn),
+      registerScopeDisposer: api.registerScopeDisposer,
+    })
+  }
+  return view
 }
 
 export function parseSignature(signature: string): {

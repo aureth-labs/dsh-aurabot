@@ -19,7 +19,7 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [] }) {
   const [seconds, setSeconds] = useState('')
   const [selectedExt, setSelectedExt] = useState('')
   const currentEngine = draft.voice.engine || 'voxcpm'
-  const activeValue = selectedExt || (currentEngine === 'http' ? 'custom-service' : currentEngine)
+  const activeValue = selectedExt || currentEngine
   const providerOptions = [
     {
       value: 'voxcpm',
@@ -72,11 +72,6 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [] }) {
       label: m.name || m.id,
       desc: m.description || '已安装的扩展语音服务',
     })),
-    {
-      value: 'custom-service',
-      label: '自定义服务',
-      desc: '前往「自定义服务」接入其他 HTTP 接口或本地脚本',
-    },
   ]
   const fieldServiceId = selectedExt ? '' : currentEngine === 'auto' ? 'edge' : currentEngine
   const poolId =
@@ -107,10 +102,6 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [] }) {
               value={activeValue}
               options={providerOptions}
               onChange={(v) => {
-                if (v === 'custom-service') {
-                  go?.('local')
-                  return
-                }
                 if (v.startsWith('ext:')) {
                   setSelectedExt(v)
                   return
@@ -168,7 +159,7 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [] }) {
               setSeconds('')
               setSrc('')
               try {
-                const r = await post('/voice/test', { text: txt, voice: draft.voice, bot: st.activeBotScope?.key })
+                const r = await post('/voice/test', { text: txt, voice: draft.voice })
                 if (!r.ok) throw Error(r.message || '试听失败')
                 setSrc('data:' + r.mime + ';base64,' + r.data)
               } catch (error) {

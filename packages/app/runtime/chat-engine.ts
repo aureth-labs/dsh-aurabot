@@ -1,13 +1,38 @@
+import type { Target } from '../../../src/core/pipeline/target.ts'
+import { createBackgroundScope } from './background-scope.ts'
+import { inRange } from '../../../src/core/bot/adapter-range.ts'
+import { acceptsInbound } from '../../../src/chat/inbound/filter/global-access.ts'
+import { executingPlugin, withRenderTarget } from '../../../src/core/module/context/execution.ts'
+import { captureTarget } from '../../../src/core/bot/target-scope.ts'
+import { boundPersona } from '../../../src/persona/bindings.ts'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { storedReset } from '../../modules/chat/session/reset.ts'
+import type { createSessionStore } from '../../modules/chat/store/sessions.ts'
+import { chatPolicy, inChatHistory, type ChatPolicy } from '../../../src/core/module/context/chat-policy.ts'
+import { hasPendingTasks } from '../../modules/chat/subagent/tasks.ts'
 import { currentToolRequest } from '../../modules/chat/subagent/plugin-turn.ts'
-import { personaScope } from '../../../src/persona/personas.ts'
+import { personaScope, safeId } from '../../../src/persona/personas.ts'
 import { createHub, withChatSettings } from '../../modules/chat/index.ts'
 import { isSandboxBot, isSandboxRoom } from '../../../src/core/config/owners.ts'
 import type { BotLike } from '../../../src/types/adapter/bot.ts'
 import { canResume } from '../../../src/core/pipeline/session.ts'
-import { roomKey, roomOf, targetForAccount } from '../../../src/core/bot/room.ts'
+import { roomKey, roomOf, targetForAccount, targetOfRoom } from '../../../src/core/bot/room.ts'
 import { toText, type Element } from '../../../src/core/message/element/element.ts'
 
+export type ChatBinding = {
+  key: string
+  instance?: string
+  uuid: string
+  lifetime: AbortSignal
+  run: <T>(fn: () => T) => T
+  service: (name: string) => any
+  settings: () => Record<string, any>
+  adapterUuid?: (platform: string, botId: string) => string | undefined
+  policy?: (input: unknown) => ChatPolicy
+}
+
 export function createChatHub({
+  binding = undefined as ChatBinding | undefined,
   recentSent,
   scope,
   bot,
@@ -26,18 +51,65 @@ export function createChatHub({
   deniedTools,
   personaMemoryRuntime,
 }) {
+  const service = (name: string) => binding ? binding.service(name) : modules()?.services?.get?.(name)
   const hub = createHub({
+    instance: binding?.instance,
+    instanceUuid: binding?.uuid,
+    // 定时器可能继承另一个会话的异步上下文。重新取原发起人、当前账号和策略。
+    taskContext: binding && ((room: string, userId: string) => {
+      const account = bot()
+      const target = targetForAccount(room, account)
+      if (!account || !target || !userId || binding.lifetime.aborted) return
+      const actor = { type: target.type, channelId: target.id, userId }
+      const authority = service('session-authority')?.read(scope, actor)
+      const input = { ...actor, target, bot: account, authority }
+      const cfg = getConfig()
+      if (!acceptsInbound(cfg.inboundAccess, account, actor) ||
+          !modules().accepts(binding.key, input)) return
+      const adapter = binding.adapterUuid?.(target.platform, target.botId)
+      if (!adapter) return
+      const policy = binding.policy(input)
+      if (policy.modelInstance === null) return
+      const persona = safeId(policy.personaId || boundPersona(cfg, target) || 'dafeiyu')
+      return {
+        route: JSON.stringify([binding.uuid, adapter, persona]),
+        persona,
+        run(fn: () => unknown) {
+          const respond = () => chatPolicy.run(policy, () => personaScope.run(persona, fn))
+          const applyTarget = () => captureTarget(target).run(respond)
+          return binding.run(() => withRenderTarget(input, () => withChatSettings(room, applyTarget)))
+        },
+      }
+    }),
+    acceptHistory: (room, row) => {
+      if (!binding) return true
+      const account = bot()
+      const target = targetForAccount(room, account)
+      if (!target || !account || binding.lifetime.aborted) return false
+      // 历史记录单独判断发言人，不能借用刚触发本轮的用户身份或权限。
+      const userId = String(row.userId || '')
+      if (!userId) return false
+      const actor = { type: target.type, channelId: target.id, userId }
+      if (!acceptsInbound(getConfig().inboundAccess, account,
+        target.type === 'private' && userId === account.selfId ? { ...actor, userId: target.id } : actor)) return false
+      const authority = service('session-authority')?.read(scope, actor)
+      return modules().accepts(binding.key, { ...actor, bot: account, authority })
+    },
     scope,
     localApi: local,
     dsh: ctx,
-    getConfig,
+    getConfig: () => {
+      const cfg = getConfig()
+      if (!binding?.instance) return cfg
+      return { ...cfg, ext: { ...cfg.ext, chat: binding.settings() } }
+    },
     log: logger.child('chat'),
     bot,
     resolveBot,
     stickers,
     tts,
-    asr: () => modules()?.services?.get?.('asr') ?? null,
-    services: (name) => modules()?.services?.get?.(name) ?? null,
+    asr: () => service('asr') ?? null,
+    services: name => service(name) ?? null,
     askModel: generate,
     buildTools: (where, options) => modules().chatTools(where, false, options),
     capabilitiesOf: (id) =>
@@ -65,6 +137,11 @@ export function createChatHub({
       clearTurnReminders: (chatId: string) => modules()?.clearTurnReminders?.(chatId),
       takeTurnReminders: (chatId: string) => modules()?.takeTurnReminders?.(chatId) ?? [],
       items: (items, info) => modules().filter('reply/items', items, info),
+      transmit: (send) => {
+        if (binding) return binding.run(send)
+        const host = modules()
+        return host?.running?.('chat') ? host.runAs('chat', send) : send()
+      },
       send: (message, info) => modules().filter('chat/before-send', message, info),
       beforeVoice: async (chatId, text) => {
         const account: BotLike = bot()
@@ -105,8 +182,8 @@ export function createChatHub({
         const account: BotLike = bot()
         const target = targetForAccount(chat?.chatId, account)
         const self = account?.selfId
-        const choice =
-          target && self && modules().services.get('llm')?.config?.model.get(target, self)
+        const policy = chatPolicy.getStore()
+        const choice = policy ? policy.model : target && self && service('llm')?.config?.model.get(target, self)
         return modules().filterSync('model', choice || sel, chat)
       },
       poke: (ev) => modules().claim('poke', ev),
@@ -146,6 +223,7 @@ const BY_ROOM = new Set([
   'turnRunning',
   'resetChat',
   'recentMessagesOf',
+  'filterHistory',
   'logChat',
   'noteSaid',
   'saidElsewhereOf',
@@ -179,7 +257,6 @@ const ANY = [
   'maybeReact',
   'checkSendableFile',
   'memoryResetAt',
-  'filterHistory',
   'chatLogRevision',
   'isFriend',
   'localTranscribe',
@@ -199,39 +276,154 @@ const BROADCAST = new Set([
   'setOutboundEngineResolver',
 ])
 
-export function createChatEngines({ registry, create, log, ownerChat = () => '', active = () => true }) {
+export function createChatEngines({ registry, create, log, ownerChat = () => '', active = () => true,
+  modules = undefined, getConfig = undefined,
+  instances = undefined as (() => ChatBinding[]) | undefined,
+  configured = undefined as (() => string[]) | undefined,
+  dsh = undefined,
+  openStore = undefined as ((instance?: string, scope?: { platform: string; botId: string }) => ReturnType<typeof createSessionStore>) | undefined,
+}) {
   const hubs = new Map<string, any>()
-  const keyOf = (platform: string, id: string) => platform + '/' + id
-  function hubFor(bot: BotLike | undefined) {
-    if (!bot || !active()) return undefined
-    const key = keyOf(bot.platform, bot.id)
+  const current = new AsyncLocalStorage<ChatBinding>()
+  const background = modules && createBackgroundScope({ registry, modules, getConfig, current })
+  function routedRoom(target, origin = undefined) {
+    const route = background?.(target, origin)
+    if (!route) return
+    const hub = hubFor(route.bot, route.binding)
+    if (hub) return { ...route, hub }
+  }
+  const owners = new WeakMap<object, ChatBinding>()
+  const resolve = () => current.getStore() ?? instances?.().find(item => !item.instance)
+  const keyOf = (platform: string, id: string, binding = resolve()) =>
+    JSON.stringify([platform, id, binding?.uuid])
+  const bound = new Map<AbortSignal, { keys: Set<string>; release: () => void }>()
+  function attach(binding: ChatBinding, key: string) {
+    const signal = binding.lifetime
+    let entry = bound.get(signal)
+    if (!entry) {
+      const keys = new Set<string>()
+      const release = () => {
+        signal.removeEventListener('abort', release)
+        bound.delete(signal)
+        for (const key of keys) {
+          const hub = hubs.get(key)
+          hubs.delete(key)
+          try { hub?.dispose() } catch (error) { log.warn('清理聊天实例失败', String(error)) }
+        }
+      }
+      bound.set(signal, entry = { keys, release })
+      signal.addEventListener('abort', release, { once: true })
+    }
+    entry.keys.add(key)
+  }
+  function hubFor(bot: BotLike | undefined, binding = resolve()) {
+    if (!bot || !active() || (instances && !binding) || binding?.lifetime.aborted) return undefined
+    const key = keyOf(bot.platform, bot.id, binding)
     let hub = hubs.get(key)
     if (!hub) {
-      hub = create(() => registry.get(bot.id, bot.platform), {
+      const raw = create(() => registry.get(bot.id, bot.platform), {
         platform: bot.platform,
         botId: bot.id,
+      }, binding && {
+        ...binding,
+        run: fn => current.run(binding, () => binding.run(fn)),
       })
+      // 在宿主会话事件和异步回调中恢复所属实例。不能让延迟回复借用刚刚重载的新实例。
+      hub = binding ? new Proxy(raw, {
+        get(target, property) {
+          const value = Reflect.get(target, property)
+          if (typeof value !== 'function' || property === 'dispose') return value
+          return (...args: unknown[]) => current.run(binding, () => binding.run(() => {
+            const run = () => value.apply(target, args)
+            if (!binding.policy || (property !== 'onMessage' && property !== 'onNotice')) return run()
+            const policy = binding.policy(property === 'onNotice' ? { bot, payload: args[0] } : args[0])
+            if (policy.modelInstance === null) {
+              log.warn('没有可响应的模型，请在当前分组或上级分组启用模型插件')
+              return
+            }
+            return chatPolicy.run(policy, () => policy.personaId ? personaScope.run(policy.personaId, run) : run())
+          }))
+        },
+      }) : raw
       hubs.set(key, hub)
-      log.info(`对话引擎接入 ${key}`)
+      if (binding) {
+        owners.set(hub, binding)
+        attach(binding, key)
+      }
+      log.info('对话引擎接入 ' + key)
     }
     return hub
   }
+  function restoreTasks(account?: BotLike, owner?: string) {
+    if (!active() || !instances) return
+    const bots = account ? [account] : registry.list()
+    for (const binding of instances()) {
+      if (owner && binding.key !== owner) continue
+      for (const bot of bots) {
+        if (bot.status !== 'online' || !bot.selfId || hubs.has(keyOf(bot.platform, bot.id, binding))) continue
+        try {
+          if (hasPendingTasks({ platform: bot.platform, botId: bot.id }, binding.instance))
+            hubFor(bot, binding)
+        } catch (error) {
+          log.warn('恢复定时任务失败', binding.key, String(error))
+        }
+      }
+    }
+  }
   const all = () => [...hubs.values()]
+  // 记忆面板按账号清理。已冻结的聊天配置只读写映射，不加载实例或发起连接。
+  function resetTargets(account) {
+    if (!account || current.getStore()?.lifetime.aborted || !active()) return []
+    const bot = registry.get(account.botId, account.platform)
+    if (!configured || !openStore) return [hubFor(bot)].filter(Boolean)
+    const bindings = instances?.() ?? []
+    return configured().map(instance => {
+      const binding = bindings.find(item => (item.instance || '') === instance)
+      const live = binding && hubs.get(keyOf(account.platform, account.botId, binding))
+      if (live) return live
+      const store = storedReset(openStore(instance, account), dsh, log)
+      return {
+        resetSessions: store.resetSessions,
+        resetPersonChat(id, cutoff) {
+          store.resetChat(roomKey({ ...account, type: 'private', id: String(id) }), cutoff)
+          return { ok: true }
+        },
+      }
+    })
+  }
   function ofRoom(chatId) {
     const room = roomOf(chatId)
-    if (!room) return undefined
+    if (!room || current.getStore()?.lifetime.aborted) return undefined
     return (
       hubs.get(keyOf(room.platform, room.botId)) ?? hubFor(registry.get(room.botId, room.platform))
     )
   }
   function ofSession(sessionId) {
-    for (const bot of registry.list()) {
-      const hub = hubFor(bot)
-      if (hub?.chatOfSession(sessionId)) return hub
+    if (current.getStore()?.lifetime.aborted) return undefined
+    for (const hub of hubs.values()) {
+      if (hub.bot()?.id && hub.chatOfSession(sessionId)) return hub
+    }
+    // 未产生首条新消息时，仍允许从持久化的映射找回宿主会话。
+    const bots = registry.list()
+    for (const binding of instances?.() ?? [undefined]) {
+      let cold = bots.filter(bot => !hubs.has(keyOf(bot.platform, bot.id, binding)))
+      if (!cold.length) continue
+      if (openStore) {
+        const account = openStore(binding?.instance).accountForSession(sessionId)
+        cold = cold.filter(bot => bot.platform === account?.platform && bot.id === account?.botId)
+      }
+      for (const bot of cold) {
+        const hub = hubFor(bot, binding)
+        if (hub?.chatOfSession(sessionId)) return hub
+      }
     }
   }
   const ofChat = (chat) => ofRoom(typeof chat === 'string' ? chat : chat?.chatId)
-  const any = () => all().find((hub) => hub) ?? hubFor(registry.list()[0])
+  const any = () => {
+    const binding = resolve()
+    if (binding?.lifetime.aborted) return
+    return all().find(hub => owners.get(hub)?.lifetime === binding?.lifetime) ?? hubFor(registry.list()[0], binding)
+  }
   // 后台不能复用最先打开的测试会话。指定账号离线或属于沙盒时也不能转给其他账号。
   function backgroundHub(target?) {
     if (target) {
@@ -278,6 +470,8 @@ export function createChatEngines({ registry, create, log, ownerChat = () => '',
     'dispose',
     'lastPrivateAt',
     'runSystemTurn',
+    'backgroundScope',
+    'matchingPersonas',
     'subagentFor',
     'runSubagentTurn',
     'systemSessionCooldown',
@@ -311,8 +505,50 @@ export function createChatEngines({ registry, create, log, ownerChat = () => '',
       },
       get(_target, prop) {
         const name = String(prop)
+        if (name === 'matchingPersonas' && modules && instances)
+          return (target: Target, selfId: string, sender = '') => {
+            const bot = registry.get(target.botId, target.platform)
+            const cfg = getConfig()
+            const host = modules()
+            if (!selfId || !bot || bot.selfId !== selfId || !cfg.enabled || !host || !active()) return []
+            const userId = target.type === 'private' ? target.id : sender
+            const actor = { type: target.type, channelId: target.id, userId }
+            if (!inRange(cfg.adapterRanges?.[bot.id], target.type, target.id) ||
+                !acceptsInbound(cfg.inboundAccess, bot, actor)) return []
+            const selected = new Set<string>()
+            const bound = current.getStore()
+            const uuid = chatPolicy.getStore()?.chatUuid
+            const caller = executingPlugin()
+            if (caller?.stopped) return []
+            for (const binding of instances()) {
+              if (binding.lifetime.aborted || !binding.policy || (uuid && uuid !== binding.uuid) ||
+                  (bound && binding.lifetime !== bound.lifetime)) continue
+              const authority = userId ? binding.service('session-authority')?.read(target, actor) : undefined
+              const input = { ...actor, bot, target, authority }
+              withRenderTarget(input, () => {
+                if (!host.accepts(caller?.key, input) || !host.accepts(binding.key, input)) return
+                const policy = binding.policy(input)
+                selected.add(policy.personaId || cfg.persona.current || 'dafeiyu')
+              })
+            }
+            return [...selected]
+          }
+        if (name === 'backgroundScope')
+          return (target, origin) => background?.(target, origin)?.scope
+        if (name === 'modelFor' && background)
+          return chat => {
+            const target = chat?.roomTarget ?? targetOfRoom(chat?.chatId)
+            if (!target) return ofChat(chat)?.modelFor(chat)
+            const route = routedRoom(target)
+            return route?.run(() => route.hub.modelFor(chat))
+          }
         if (name === 'runSystemTurn' || name === 'systemSessionCooldown')
           return (...args) => {
+            if (background && name === 'runSystemTurn' && args[3]?.roomTarget) {
+              const route = routedRoom(args[3].roomTarget)
+              if (!route) return Promise.reject(Error('没有可执行后台任务的非沙盒机器人或目标分组不允许'))
+              return route.run(() => route.hub.runSystemTurn(...args))
+            }
             const hub = backgroundHub(name === 'runSystemTurn' ? args[3]?.roomTarget : undefined)
             if (name === 'systemSessionCooldown') return hub?.systemSessionCooldown(...args) ?? null
             if (!hub) return Promise.reject(Error('没有可执行后台任务的非沙盒机器人'))
@@ -329,6 +565,11 @@ export function createChatEngines({ registry, create, log, ownerChat = () => '',
               const result = await withChatSettings(room, () => session.execute('【后台续办】' + prompt))
               return { ok: result.handled && !result.error, reason: result.error, by: result.by }
             }
+            if (background) {
+              const route = routedRoom(targetOfRoom(room), opts?.revisit?.origin)
+              if (!route) return { ok: false, reason: 'disabled' }
+              return route.run(() => route.hub.runTurnInChat(room, prompt, opts))
+            }
             return withChatSettings(room, () => ofRoom(room)?.runTurnInChat(room, prompt, opts))
           }
         if (name === 'runRoomSystemTurn' || name === 'roomSystemCooldown')
@@ -336,6 +577,13 @@ export function createChatEngines({ registry, create, log, ownerChat = () => '',
             if (isSandboxRoom(room)) {
               if (name === 'roomSystemCooldown') return null
               return Promise.reject(Error('沙盒不执行后台任务'))
+            }
+            if (background) {
+              const target = targetOfRoom(room)
+              const route = routedRoom(target)
+              if (name === 'roomSystemCooldown') return route?.run(() => route.hub.systemSessionCooldown(...args)) ?? null
+              if (!route) return Promise.reject(Error('目标会话已失效或分组不允许'))
+              return route.run(() => route.hub.runSystemTurn(args[0], args[1], args[2], { ...args[3], roomTarget: target }))
             }
             const hub = ofRoom(room)
             if (!hub) throw Error('此机器人没有可用的聊天引擎')
@@ -379,6 +627,7 @@ export function createChatEngines({ registry, create, log, ownerChat = () => '',
           }
         if (name === 'onSessionEvent')
           return (session, event) => {
+            if (current.getStore()?.lifetime.aborted) return
             for (const hub of all()) hub.onSessionEvent(session, event)
           }
         if (name === 'ensureDebugSession' || name === 'debugSay')
@@ -390,23 +639,50 @@ export function createChatEngines({ registry, create, log, ownerChat = () => '',
           return (id, account) => (ofRoom(ownerChat()) || any())?.memoryResetAt(id, account) || 0
         if (name === 'resetPersonChat')
           return (id, account) => {
-            const hub = account
-              ? ofRoom(roomKey({ ...account, type: 'private', id: String(id) }))
-              : ofRoom(ownerChat()) || any()
-            return hub?.resetPersonChat(id) ?? { ok: false, message: '没有可用的聊天引擎' }
+            const targets = resetTargets(account ?? (ofRoom(ownerChat()) || any())?.scope)
+            if (!targets.length) return { ok: false, message: '没有可用的聊天引擎' }
+            if (targets.some(hub => hub.personBusy?.(id)))
+              return { ok: false, message: '该私聊正在回复，请等这轮结束后再清理' }
+            const cutoff = Date.now()
+            for (const hub of targets) {
+              const result = hub.resetPersonChat(id, cutoff)
+              if (!result.ok) return result
+            }
+            return { ok: true }
           }
         if (name === 'resetSessions')
-          return (account) => {
-            const hub =
-              hubs.get(keyOf(account.platform, account.botId)) ??
-              hubFor(registry.get(account.botId, account.platform))
-            return hub?.resetSessions(account) ?? { ok: false, message: '没有可用的聊天引擎' }
+          return async account => {
+            const targets = resetTargets(account)
+            if (!targets.length) return { ok: false, message: '没有可用的聊天引擎' }
+            if (targets.length === 1) return targets[0].resetSessions(account)
+            if (targets.some(hub => hub.busy?.()))
+              return { ok: false, message: '该机器人正在处理会话，请稍后重试' }
+            const results = await Promise.all(targets.map(hub => hub.resetSessions(account)))
+            return results.find(result => !result.ok) ?? {
+              ok: true, message: '已处理 ' + results.length + ' 份聊天配置，下一条消息会开启新会话',
+            }
           }
         if (name === 'onMessage')
           return (session, deleted) => hubFor(session.bot)?.onMessage(session, deleted)
         if (name === 'onNotice') return (bot, notice) => hubFor(bot)?.onNotice(notice)
         if (name === 'readChatLog' || name === 'chatLogOf' || name === 'chatLogDays')
-          return (...args) => any()?.[name](...args) ?? []
+          return (...args) => {
+            const caller = executingPlugin()
+            if (modules && (caller?.moduleId === 'autotelic' || caller?.moduleId === 'chat-tools')) {
+              const bound = caller.moduleId === 'chat-tools' ? current.getStore() : undefined
+              const key = bound?.key ?? modules().nearestChat(caller.key)
+              const binding = instances().find(row => row.key === key)
+              if (!binding || (bound && bound.lifetime !== binding.lifetime)) return []
+              // 日志快照覆盖所有账号。冷启动时只从目标聊天实例读取。
+              const hub = all().find(item => owners.get(item)?.lifetime === binding.lifetime) ??
+                hubFor(registry.list().find(bot => !isSandboxBot(bot) && bot.status === 'online'), binding)
+              const result = hub?.[name](...args) ?? []
+              if (name === 'chatLogDays') return result
+              const visible = rows => rows.filter(row => inChatHistory(row, binding.uuid, !binding.instance))
+              return name === 'readChatLog' ? Promise.resolve(result).then(visible) : visible(result)
+            }
+            return any()?.[name](...args) ?? []
+          }
         if (name === 'ensureChatLog')
           return async (...args) => {
             const targets = all()
@@ -423,7 +699,12 @@ export function createChatEngines({ registry, create, log, ownerChat = () => '',
             all().reduce((revision, hub) => revision + 1 + (hub.chatLogRevision?.() ?? 0), 0)
         if (name === 'busy') return () => all().some((hub) => hub.busy())
         if (name === 'sessions')
-          return () => Object.assign({}, ...all().map((hub) => hub.sessions()))
+          return () => {
+            const binding = resolve()
+            if (binding?.lifetime.aborted) return {}
+            return Object.assign({}, ...all().filter(hub =>
+              owners.get(hub)?.lifetime === binding?.lifetime).map(hub => hub.sessions()))
+          }
         if (name === 'sessionHealth') return () => all().flatMap((hub) => hub.sessionHealth())
         if (name === 'stats')
           return () =>
@@ -445,6 +726,7 @@ export function createChatEngines({ registry, create, log, ownerChat = () => '',
           }
         if (name === 'dispose')
           return () => {
+            for (const entry of bound.values()) entry.release()
             for (const hub of all()) hub.dispose()
             hubs.clear()
           }
@@ -470,17 +752,44 @@ export function createChatEngines({ registry, create, log, ownerChat = () => '',
     const d = new Date(Date.now() - offset * 86400_000)
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   }
+  // 插件日志沿用调用方的聊天实例。管理页面仍可单独查看全部流水。
+  function journalFor(target: Target) {
+    const caller = executingPlugin()
+    const key = current.getStore()?.key ?? modules?.().nearestChat(caller?.key)
+    const binding = instances?.().find(row => row.key === key)
+    const bot = registry.get(target.botId, target.platform)
+    if (!binding || !bot?.selfId || caller?.stopped ||
+        (current.getStore() && current.getStore().lifetime !== binding.lifetime)) return
+    const hub = hubFor(bot, binding)
+    if (!hub) return
+    const selfId = bot.selfId
+    return {
+      async readChatLog(day: string) {
+        const rows = await hub.readChatLog(day)
+        if (caller?.stopped || binding.lifetime.aborted || bot.selfId !== selfId ||
+            registry.get(target.botId, target.platform) !== bot) return []
+        return rows.filter(row => inChatHistory(row, binding.uuid, !binding.instance) && row.selfId === selfId)
+      },
+      logChat: hub.logChat,
+    }
+  }
+  function timelineHub(target, selfId, persona) {
+    if (!background) return ofRoom(roomKey(target))
+    const route = routedRoom(target)
+    return route && route.scope.selfId === selfId && route.scope.persona === persona ? route.hub : undefined
+  }
   const timeline = {
     enabled: () => true,
     read(target, selfId, persona) {
       const room = roomKey(target)
-      const hub = ofRoom(room)
+      const hub = timelineHub(target, selfId, persona)
       if (!hub) return { room, busy: false, revision: 0, messages: [] }
+      const binding = owners.get(hub)
       const rows = [1, 0]
         .flatMap((n) => hub.chatLogOf(day(n)))
         .filter(
           (row) =>
-            row.chatId === room &&
+            inChatHistory(row, binding?.uuid, !binding?.instance) && row.chatId === room &&
             row.text &&
             !row.forgottenAt &&
             row.selfId === selfId && row.personaId === persona,
@@ -502,7 +811,7 @@ export function createChatEngines({ registry, create, log, ownerChat = () => '',
     async record(target, selfId, persona, line) {
       const room = roomKey(target)
       const write = () =>
-        ofRoom(room)?.logChat(
+        timelineHub(target, selfId, persona)?.logChat(
           room,
           line.role === 'assistant' ? 'bot' : line.speaker,
           line.text,
@@ -512,5 +821,19 @@ export function createChatEngines({ registry, create, log, ownerChat = () => '',
       return Boolean(await (persona ? personaScope.run(persona, write) : write()))
     },
   }
-  return { router, hubFor, ofRoom, timeline, list: () => all() }
+  function instanceSessions() {
+    const sessions = new Map<string, Record<string, unknown>>()
+    for (const hub of all()) {
+      const owner = owners.get(hub)
+      if (!owner || sessions.has(owner.uuid)) continue
+      sessions.set(owner.uuid, hub.sessions())
+    }
+    return Object.fromEntries(sessions)
+  }
+  // 聊天回合内的续办只属于该代聊天实例，普通消息事件发起的 execute 仍走全部匹配实例。
+  function canContinue(binding: ChatBinding) {
+    const owner = current.getStore()
+    return !owner || (!owner.lifetime.aborted && owner.lifetime === binding?.lifetime)
+  }
+  return { router, hubFor, ofRoom, timeline, journalFor, instanceSessions, restoreTasks, canContinue, list: () => all() }
 }

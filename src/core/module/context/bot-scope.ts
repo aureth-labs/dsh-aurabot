@@ -1,38 +1,27 @@
-import { profilePartition } from '../../config/runtime-profiles.ts'
-import { activeProfile, runtimeScope } from '../../service/profile-scope.ts'
-import { AsyncLocalStorage } from 'node:async_hooks'
+import { currentBotRef, withBotRef } from '../../bot/target-scope.ts'
 import { mkdirSync } from 'node:fs'
 import { botKey } from '../../bot/instance/registry.ts'
-import { resolveBotRef, type BotRef } from '../../config/bot-overrides.ts'
-import type { RawConfig } from '../../config/state/shared.ts'
-import type { PluginContext } from '../../../types/plugin/ctx.ts'
-import type { Context as RuntimeContext } from './runtime.ts'
+import { resolveBotRef, type BotRef } from '../../bot/ref.ts'
 
-const activeBotStorage = new AsyncLocalStorage<BotRef | undefined>()
-
-export function currentBotRef(): BotRef | undefined {
-  return activeBotStorage.getStore() ?? runtimeScope()?.target
-}
+export { currentBotRef }
 
 export function withActiveBot<T>(bot: BotRef | undefined, fn: () => T): T {
   const ref = resolveBotRef(bot)
   if (!ref) return fn()
-  return activeBotStorage.run(ref, fn)
+  return withBotRef(ref, fn)
 }
 
-export interface BotScope<C extends RawConfig = RawConfig> {
+export interface BotScope {
   readonly platform: string
   readonly botId: string
   readonly key: string
   readonly adapterInstance?: string
   readonly signal: AbortSignal
-  readonly config: C
-  readonly ctx: PluginContext
   enqueue<T>(
-    task: (scope: BotScope<C>) => T | PromiseLike<T>,
+    task: (scope: BotScope) => T | PromiseLike<T>,
     options?: { queue?: string },
   ): Promise<T>
-  state<T>(name: string, init: (scope: BotScope<C>) => T, dispose?: (value: T) => unknown): T
+  state<T>(name: string, init: (scope: BotScope) => T, dispose?: (value: T) => unknown): T
   dataDir(...parts: string[]): string
   tempDir(...parts: string[]): string
   onDispose(fn: () => unknown): () => void
@@ -44,8 +33,8 @@ export interface BotScopeMatcher {
   matchesScope?: (scope: { platform: string; botId?: string }) => boolean
 }
 
-interface InternalBotScope<C extends RawConfig = RawConfig> {
-  readonly publicScope: BotScope<C>
+interface InternalBotScope {
+  readonly publicScope: BotScope
   readonly platform: string
   readonly botId: string
   readonly key: string
@@ -66,11 +55,18 @@ export function botDataSegments(platform: string, botId: string) {
   return ['bots', safeSegment(platform), safeSegment(botId)]
 }
 
-export function createBotScopeManager(options: {
-  pluginId: string
-  native: RuntimeContext
-  scopedView: (selection: RuntimeContext) => PluginContext
-  readConfigForBot: (bot?: BotRef) => RawConfig
+// 内置插件按账号保存运行资源。社区插件只获得当前配置实例的数据目录。
+const accounts = new WeakMap<object, ReturnType<typeof createBotScopeManager>>()
+
+export function accountState(ctx: object) {
+  return accounts.get(ctx)
+}
+
+export function installAccountState(ctx: object, options: Parameters<typeof createBotScopeManager>[0]) {
+  accounts.set(ctx, createBotScopeManager(options))
+}
+
+function createBotScopeManager(options: {
   adapterInstanceOf?: (platform: string, botId: string) => string | undefined
   dataDir: (...parts: string[]) => string
   tempDir: (...parts: string[]) => string
@@ -85,26 +81,23 @@ export function createBotScopeManager(options: {
     if (ref) {
       const adapterInstance =
         ref.adapterInstance ?? options.adapterInstanceOf?.(ref.platform, ref.botId)
-      const profile = activeProfile(ref)
-      const partition = profilePartition(profile, options.pluginId)
-      const key = partition ? JSON.stringify([ref.platform, ref.botId, partition]) : ref.key
-      return { ...ref, key, partition, ...(adapterInstance ? { adapterInstance } : {}) }
+      return { ...ref, ...(adapterInstance ? { adapterInstance } : {}) }
     }
     return {
       platform: '_default',
       botId: '_default',
       key: botKey('_default', '_default'),
-      partition: '',
     }
   }
 
-  function getScope<C extends RawConfig = RawConfig>(bot?: BotRef): BotScope<C> {
+  function getScope(bot?: BotRef): BotScope {
+    if (pluginDisposed) throw Error("插件已停用")
     const target = resolveTarget(bot)
     const existing = scopes.get(target.key)
     if (existing) {
       if (target.adapterInstance && !existing.adapterInstance)
         existing.adapterInstance = target.adapterInstance
-      return existing.publicScope as BotScope<C>
+      return existing.publicScope as BotScope
     }
 
     const controller = new AbortController()
@@ -113,36 +106,14 @@ export function createBotScopeManager(options: {
     const cleanups: Array<() => unknown> = []
     let disposed = false
 
-    const scopeTag = `bot-scope:${options.pluginId}:${target.key}`
-    const isolated = options.native
-      .isolate(scopeTag, Symbol(scopeTag))
-      .platform(target.platform)
-      .intersect(
-        (session: any) =>
-          !session?.bot || session.bot.id === target.botId,
-      )
-    const fork = isolated.plugin(() => {})
-    const baseChildCtx = options.scopedView(fork.ctx)
-
     const currentRef = () => ({
       platform: target.platform,
       botId: target.botId,
       adapterInstance: internal.adapterInstance,
     })
 
-    const childCtx = new Proxy(baseChildCtx, {
-      get(obj, prop, receiver) {
-        if (prop === 'config') return options.readConfigForBot(currentRef())
-        if (prop === 'signal') return controller.signal
-        if (prop === 'dataDir') return (...parts: string[]) => scopeDataDir(...parts)
-        if (prop === 'tempDir') return (...parts: string[]) => scopeTempDir(...parts)
-        return Reflect.get(obj, prop, receiver)
-      },
-    })
-
-    const extra = target.partition ? ['profiles', target.partition] : []
     function scopeDataDir(...parts: string[]): string {
-      const dir = options.dataDir(...botDataSegments(target.platform, target.botId), ...extra, ...parts)
+      const dir = options.dataDir(...botDataSegments(target.platform, target.botId), ...parts)
       mkdirSync(dir, { recursive: true })
       return dir
     }
@@ -152,7 +123,6 @@ export function createBotScopeManager(options: {
         'bots',
         safeSegment(target.platform),
         safeSegment(target.botId),
-        ...extra,
         ...parts,
       )
       mkdirSync(dir, { recursive: true })
@@ -176,12 +146,9 @@ export function createBotScopeManager(options: {
       }
       states.clear()
       queues.clear()
-      try {
-        fork.dispose()
-      } catch {}
     }
 
-    const publicScope: BotScope<C> = {
+    const publicScope: BotScope = {
       platform: target.platform,
       botId: target.botId,
       key: target.key,
@@ -189,12 +156,8 @@ export function createBotScopeManager(options: {
         return internal.adapterInstance
       },
       signal: controller.signal,
-      get config(): C {
-        return options.readConfigForBot(currentRef()) as C
-      },
-      ctx: childCtx,
       enqueue<T>(
-        task: (scope: BotScope<C>) => T | PromiseLike<T>,
+        task: (scope: BotScope) => T | PromiseLike<T>,
         queueOpts?: { queue?: string },
       ): Promise<T> {
         const queueName = queueOpts?.queue || 'default'
@@ -215,9 +178,10 @@ export function createBotScopeManager(options: {
       },
       state<T>(
         name: string,
-        init: (scope: BotScope<C>) => T,
+        init: (scope: BotScope) => T,
         disposeFn?: (value: T) => unknown,
       ): T {
+        if (disposed || pluginDisposed) throw Error('机器人作用域已释放')
         const slot = states.get(name)
         if (slot) return slot.value as T
         const value = init(publicScope)
@@ -242,7 +206,7 @@ export function createBotScopeManager(options: {
       dispose,
     }
 
-    const internal: InternalBotScope<C> = {
+    const internal: InternalBotScope = {
       publicScope,
       platform: target.platform,
       botId: target.botId,
@@ -281,20 +245,13 @@ export function createBotScopeManager(options: {
   })
 
   return {
-    configForBot<C extends RawConfig = RawConfig>(bot?: BotRef): C {
-      const ref = resolveBotRef(bot ?? currentBotRef())
-      if (!ref) return options.readConfigForBot(undefined) as C
-      const adapterInstance =
-        ref.adapterInstance ?? options.adapterInstanceOf?.(ref.platform, ref.botId)
-      return options.readConfigForBot(adapterInstance ? { ...ref, adapterInstance } : ref) as C
-    },
     botScope: getScope,
-    forBot<T, C extends RawConfig = RawConfig>(
+    forBot<T>(
       bot: BotRef,
-      factory: (scope: BotScope<C>) => T,
+      factory: (scope: BotScope) => T,
       opts?: { key?: string; dispose?: (value: T) => unknown },
     ): T {
-      return getScope<C>(bot).state(opts?.key ?? 'default', factory, opts?.dispose)
+      return getScope(bot).state(opts?.key ?? 'default', factory, opts?.dispose)
     },
     botScopes(): BotScope[] {
       return [...scopes.values()].map((item) => item.publicScope)

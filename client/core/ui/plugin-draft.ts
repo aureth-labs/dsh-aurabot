@@ -4,15 +4,17 @@ import { settingsEqual as same } from './settings-equal.ts'
 
 export function pluginChange(mod, enabled, baseline, draft, instance = '') {
   const id = mod.id
-  const reusableAdapter = Boolean(mod.reusable && mod.kind === 'adapter')
-  if (reusableAdapter && instance) {
+  const sections = mod.builtin ? sectionsByPlugin[id] || [] : []
+  const independent = Boolean(mod.reusable && (instance || mod.kind === 'adapter' ||
+    baseline.ext?.[id]?.instances?.length || typeof baseline.modules?.[id]?.baseEnabled === 'boolean'))
+  if (independent && instance) {
     const baseExt = baseline.ext?.[id] || {}
     const baseInstances = Array.isArray(baseExt.instances) ? baseExt.instances : []
     const nextInstances = baseInstances.map((row) =>
       row.id === instance ? { ...row, enabled } : row,
     )
     const baseMod = baseline.modules?.[id] || {}
-    const needEnableModule = enabled && baseMod.enabled === false
+    const needEnableModule = enabled && (baseMod.enabled ?? mod.enabled) === false
     const hasDraft = !same(
       draft.ext?.[id]?.instances?.find((row) => row.id === instance)?.config,
       baseInstances.find((row) => row.id === instance)?.config,
@@ -65,7 +67,7 @@ export function pluginChange(mod, enabled, baseline, draft, instance = '') {
       },
     }
   }
-  if (reusableAdapter && !instance) {
+  if (independent && !instance) {
     const baseInstances = Array.isArray(baseline.ext?.[id]?.instances)
       ? baseline.ext[id].instances
       : []
@@ -75,7 +77,8 @@ export function pluginChange(mod, enabled, baseline, draft, instance = '') {
         ? { enabled: true, baseEnabled: true }
         : { baseEnabled: false }
       : { enabled, baseEnabled: enabled }
-    const hasDraft = draft._resetModules?.includes(id) || !same(draft.ext?.[id], baseline.ext?.[id])
+    const hasDraft = draft._resetModules?.includes(id) || !same(draft.ext?.[id], baseline.ext?.[id]) ||
+      sections.some(key => !same(draft[key], baseline[key]))
     return {
       patch: { modules: { [id]: modulePatch } },
       hasDraft: Boolean(hasDraft),
@@ -94,7 +97,6 @@ export function pluginChange(mod, enabled, baseline, draft, instance = '') {
       },
     }
   }
-  const sections = mod.builtin ? sectionsByPlugin[id] || [] : []
   const hasDraft =
     draft._resetModules?.includes(id) ||
     !same(draft.ext?.[id], baseline.ext?.[id]) ||

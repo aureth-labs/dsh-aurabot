@@ -184,3 +184,53 @@ test('框架与社区历史版本共用系统 HTTP 代理和选中镜像，不�
   assert.ok(seen.every((url) => url.startsWith('https://hk.gh-proxy.com/https://')))
   assert.ok(seen.some((url) => url.endsWith(legacyManifest)))
 })
+
+function release(version) {
+  const name = 'aurabot-' + version + '.tgz'
+  const url = 'https://github.com/aureth-labs/dsh-aurabot/releases/download/v' + version + '/' + name
+  return { tag_name: 'v' + version, prerelease: true,
+    assets: [{ name, size: 123, digest: 'sha256:' + next.sha256, state: 'uploaded', browser_download_url: url }] }
+}
+
+test('Canvas 从 GitHub 分页选择同通道的最新有效资产，忽略旧的通道设置和不完整的发行包', async () => {
+  const malformed = release('2.0.0-canvas.11')
+  malformed.assets[0].digest = ''
+  const rows = [release('2.0.0-canvas.9'), release('2.0.0-canvas.10'),
+    release('2.0.0-canvas.012'), malformed, { ...release('2.0.0-canvas.13'), draft: true }, release('2.1.0')]
+  for (const channel of ['stable', 'development']) {
+    const pages = []
+    const check = createUpdateChecker({
+      pkg: { ...pkg, version: '2.0.0-canvas.9' }, channel: () => channel,
+      readJson: async url => {
+        pages.push(url)
+        return pages.length === 1 ? Array(100).fill(release('2.1.0-beta.8')) : rows
+      },
+    })
+    const result = await check()
+    assert.deepEqual(pages, [1, 2].map(n => 'https://api.github.com/repos/aureth-labs/dsh-aurabot/releases?per_page=100&page=' + n))
+    assert.equal(result.channel, 'canvas')
+    assert.equal(result.latest, '2.0.0-canvas.10')
+    assert.equal(result.newer, true)
+    assert.equal(result.commit, undefined)
+    assert.equal(result.download, rows[1].assets[0].browser_download_url)
+    assert.equal(result.sha256, next.sha256)
+  }
+})
+
+test('Canvas 无可用资产也不回退 Beta，源码检出仍按 v2 提交检查', async () => {
+  const local = { ...pkg, version: '2.0.0-canvas.2' }
+  const check = createUpdateChecker({ pkg: local, readJson: async () => [release(pkg.version)] })
+  assert.equal((await check()).ok, false)
+  const source = createUpdateChecker({ pkg: local, commit, channel: () => 'source', sourceHead: async () => commit })
+  assert.equal((await source()).channel, 'source')
+})
+
+test('Beta 的历史版本和开发快照都不接收 Canvas', async t => {
+  const version = '2.0.0-canvas.3'
+  const check = createUpdateChecker({ pkg, readJson: async () => ({ ...next, version }) })
+  assert.equal((await check()).ok, false)
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ ...pkg, releases: [
+    release(version), release('2.0.0-canvas.x'), release(pkg.version),
+  ] }))
+  assert.deepEqual((await frameworkVersions(undefined, {}, pkg.version)).map(row => row.version), [pkg.version])
+})

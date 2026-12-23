@@ -24,6 +24,7 @@ let forgetRevision = 0
 export function createTimeline({
   database,
   scope,
+  primaryChat = true,
   logIdentity,
   getConfig,
   log,
@@ -131,6 +132,7 @@ export function createTimeline({
           (!rule.query || matchesMemoryKeyword(row.text, rule.query)),
       )?.at,
     snapshot: () => accountJournal(database()),
+    primaryChat,
     logIdentity,
     getConfig,
     log,

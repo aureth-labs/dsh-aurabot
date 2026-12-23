@@ -1,6 +1,6 @@
 import { directoryDigest, fileDigest, treeDigest } from './fingerprint.ts'
 import { pluginVersions } from '../../runtime/releases.ts'
-import { dataDir } from '../../store/index.ts'
+import { preparePluginPurge } from '../../store/index.ts'
 import { storageBase } from '../../store/version-root.ts'
 import { parse } from 'acorn'
 import { createHash, randomUUID } from 'node:crypto'
@@ -592,11 +592,12 @@ export function createCommunity({
       try {
         renameSync(target, join(trash, folder))
         if (purge) {
-          rmSync(dataDir('modules-data', id), { recursive: true, force: true })
+          const clearData = preparePluginPurge(id)
           const cfg = getConfig()
           const { [id]: _settings, ...ext } = cfg.ext || {}
           const { [id]: _module, ...modules } = cfg.modules || {}
           setConfig({ ...cfg, ext, modules })
+          clearData()
         }
       } finally {
         await mods.sync()
@@ -876,11 +877,12 @@ export function createCommunity({
         delete meta[id]
         writeScriptsMeta(meta)
         if (purge) {
-          rmSync(dataDir('modules-data', id), { recursive: true, force: true })
+          const clearData = preparePluginPurge(id)
           const cfg = getConfig()
           const { [id]: _settings, ...ext } = cfg.ext || {}
           const { [id]: _module, ...modules } = cfg.modules || {}
           setConfig({ ...cfg, ext, modules })
+          clearData()
         }
       } finally {
         await mods.sync()

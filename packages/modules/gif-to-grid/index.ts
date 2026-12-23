@@ -8,7 +8,6 @@ import { gifBufferToGrid, Semaphore, type GifGridOptions } from './engine.ts'
 import { videoReader } from './video-input.ts'
 
 export const name = '图片预处理功能'
-export const botScoped = false
 export const description = '为模型生成静态图预览、长截图分段、GIF 和视频分镜，保留原始消息。'
 export const usage =
   '长宽比达到 3 倍且超过预览长边限制时，分段保留重叠区域。GIF 和视频按变化最多抽九帧。视频附件自动处理，B 站分享链接仅在模型调用工具时读取公开画面。视频需要 FFmpeg，每条消息最多处理三个视频的前 180 秒，仅分析画面。网络视频下载上限 60 MB，同时受框架下载限制。最近 8 个视频可在原会话按格放大，最多缓存 30 分钟。'

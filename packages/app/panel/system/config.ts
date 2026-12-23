@@ -1,4 +1,3 @@
-import { profileError } from '../../../../src/core/config/runtime-profiles.ts'
 import {
   imageGenStartupFields,
   isPluginImageProvider,
@@ -192,6 +191,8 @@ export function registerConfigRoutes({
   route('/save', async (req) => {
     const body = await readBody(req)
     const assistant = Object.hasOwn(body, '_assistantRevision')
+    if (assistant && (Object.hasOwn(body.modules ?? {}, 'filter') || Object.hasOwn(body.ext ?? {}, 'filter')))
+      return saveEnvelope({ ok: false, message: '分组过滤器仅可在 WebUI 中设置。' })
     for (const key of ['delegateAdminHost', 'subagentBackground', 'taskStrategy', 'permissionVersion']) delete body[key]
     for (const key of ['permissions', 'delegatedFiles', 'timeZone']) {
       if (!Object.hasOwn(body, key)) continue
@@ -217,6 +218,8 @@ export function registerConfigRoutes({
             '请填写平台、机器人实例、管理员 ID 和本机子目录的完整路径，不允许根目录或网络共享。',
         })
     }
+    if (Object.hasOwn(body, 'runtimeProfiles') || Object.hasOwn(body, 'botOverrides'))
+      return saveEnvelope({ ok: false, code: 'retired_settings', message: '运行方案和按账号覆盖已移除，请刷新页面后使用分组配置。' })
     if (Object.hasOwn(body, '_assistantRevision')) {
       if (body._assistantRevision !== configRevision())
         return saveEnvelope({ ok: false, message: '配置已变更，请重新询问以取得当前设置。' })
@@ -226,7 +229,6 @@ export function registerConfigRoutes({
       for (const id of [
         ...Object.keys(body.ext || {}),
         ...Object.keys(body.modules || {}),
-        ...Object.keys(body.botOverrides || {}),
       ])
         pluginPackage(id)
     } catch (error) {
@@ -374,15 +376,29 @@ export function registerConfigRoutes({
     const submittedPaths = pointerPaths(body).filter((p) => !p.startsWith('/chatRooms/'))
     if (Object.hasOwn(body, 'chatRooms') && !submittedPaths.includes('/chatRooms'))
       submittedPaths.push('/chatRooms')
-    if (Object.hasOwn(body, 'runtimeProfiles')) {
-      const message = profileError(body.runtimeProfiles)
-      if (message) return saveEnvelope({ ok: false, message })
-    }
     const next = mergeFromPanel(base, body, mods?.fields)
     if (Object.hasOwn(body, 'owners'))
       next.inboundAccess = allowNewOwnerChats(next.inboundAccess, next.owners, base.owners)
     try {
-      mods.normalizeSettings?.(base.ext, next.ext, body?.ext, next.botOverrides, body?.botOverrides)
+      mods.normalizeSettings?.(base.ext, next.ext, body?.ext)
+      if (body.ext?.filter || body.modules?.filter) {
+        // 只验证本次新启用或修改的规则，允许用户停用或逐条修复损坏的配置。
+        const activeRules = (cfg: typeof before) => {
+          const filters = new Map<string, unknown>()
+          const master = cfg.modules?.filter
+          if (master?.enabled && !master.removed) {
+            const settings = cfg.ext?.filter
+            if (!master.baseDisabled && master.baseEnabled !== false) filters.set('', settings?.rule)
+            if (Array.isArray(settings?.instances))
+              for (const row of settings.instances)
+                if (row?.enabled !== false) filters.set(row?.id || row?.name, row?.config?.rule)
+          }
+          return filters
+        }
+        const old = activeRules(before)
+        for (const [id, rule] of activeRules(next))
+          if (!old.has(id) || !isDeepStrictEqual(old.get(id), rule)) mods.validateFilter?.(rule)
+      }
     } catch (error) {
       return saveEnvelope({
         ok: false,
@@ -422,7 +438,7 @@ export function registerConfigRoutes({
     if (body.modules && mods.missingRequired) {
       const statuses = mods.status()
       for (const [id, patch] of Object.entries<any>(body.modules)) {
-        if (patch?.enabled !== true) continue
+        if (patch?.enabled !== true || patch.baseEnabled === false) continue
         const mod = statuses.find((m) => m.id === id)
         if (
           mod?.kind === 'adapter' &&

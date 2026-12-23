@@ -113,7 +113,7 @@ test('插件和机器人开关独立控制注册、外部连接与沙盒；卸�
   )
   await until(() => app.bots.get('bot', 'external'))
   assert.equal(app.modules.has('song'), false)
-  assert.equal(app.modules.has('chat'), true)
+  assert.equal(app.modules.has('chat'), false, '停用聊天不影响指令和中间件')
   assert.equal(app.modules.has('adapter-sandbox'), true)
   await save({ enabled: false, modules: { 'owner-commands': { enabled: false } } })
   assert.equal(app.bots.get('bot', 'external'), undefined)
@@ -160,7 +160,8 @@ test('插件和机器人开关独立控制注册、外部连接与沙盒；卸�
   await send('/state')
   await delay(120)
   assert.equal((await output()).length, before)
-  await save({ merge: { enabled: false } })
+  assert.equal(app.modules.has('chat'), false)
+  await save({ merge: { enabled: false }, modules: { chat: { enabled: true } } })
   await until(() => app.modules.has('chat'))
   assert.ok((await send('能收到我的消息吗', 'private')).ok)
 

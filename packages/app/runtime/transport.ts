@@ -1,6 +1,6 @@
 import { inboundFromEvent } from '../../../src/core/message/satori/event.ts'
 import type { MessageEvent } from '../../../src/types/core/session.ts'
-import { bindProfile } from '../../../src/core/service/profile-scope.ts'
+import { captureTarget } from '../../../src/core/bot/target-scope.ts'
 import { inRange } from '../../../src/core/bot/adapter-range.ts'
 import { renderComponents } from '../../../src/core/module/context/application.ts'
 import { currentSendSession } from '../../../src/core/bot/send-events.ts'
@@ -74,6 +74,8 @@ interface TransportOptions {
   hasListeners(event: string): boolean
   emitAsync(event: string, data: unknown): Promise<void>
   sendEvents: ReturnType<typeof createSendEvents>
+  acceptsGroup?: (input: unknown) => boolean
+  canSend?: (input: unknown) => boolean
   onReceive?(bot: BotLike, message: InboundMessage): void
   beforeMessage(bot: BotLike, message: InboundMessage): unknown
   beforeEvent(event: string, payload: unknown, bot: BotLike,
@@ -93,6 +95,8 @@ export function createTransport({
   hasListeners,
   emitAsync,
   sendEvents,
+  acceptsGroup = () => true,
+  canSend,
   onReceive,
   beforeEvent,
   respond,
@@ -259,14 +263,16 @@ export function createTransport({
       const nickname = directory.nickname?.({ ...scope, id: message.userId, kind: 'user' })
       if (nickname) message = { ...message, userName: nickname }
       if (!authority) return privateNotice(bot, message, '用户权限为 0，请检查身份目录')
-      if (beforeMessage(bot, message)) return
+      const admitted = () => acceptsGroup({ ...message, platform: bot.platform, botId: bot.id, bot, authority })
+      if (!admitted() || beforeMessage(bot, message)) return
       if (fromAdapter && allowed(bot) && accepts(bot, message.type, message.channelId))
         onReceive?.(bot, message)
-      emit('adapter/message', { ...message, platform: bot.platform, botId: bot.id })
+      emit('adapter/message', { ...message, authority, platform: bot.platform, botId: bot.id })
       let reparsed = false
       if (hasListeners('before-parse')) {
         const elements = message.elements ?? (message.content ? [h.text(message.content)] : [])
         const draft = {
+          authority,
           platform: bot.platform,
           botId: bot.id,
           type: message.type,
@@ -295,7 +301,7 @@ export function createTransport({
           log.warn('引用记录不可用', String(error))
         }
       }
-      if (!allowed(bot) || !accepts(bot, message.type, message.channelId)) return
+      if (!allowed(bot) || !admitted() || !accepts(bot, message.type, message.channelId)) return
       const actor = { type: message.type, channelId: message.channelId, userId: message.userId }
       const login = bot.selfId
       const session = inboundSession(
@@ -304,23 +310,23 @@ export function createTransport({
         event,
         fromAdapter ? () => {
           const cfg = getConfig()
-          return allowed(bot) && bot.selfId === login && botRegistry.get(scope.botId, scope.platform) === bot &&
+          return allowed(bot) && admitted() && bot.selfId === login && botRegistry.get(scope.botId, scope.platform) === bot &&
             hasOwner(bot) && accepts(bot, actor.type, actor.channelId) &&
             listMembership(cfg.inboundAccess ?? defaultInboundAccess, bot, actor) === 'whitelisted' &&
             directory.authority(scope, actor) === authority &&
             session.bot === bot && session.userId === actor.userId && session.channelId === actor.channelId &&
-            session.type === actor.type && session.authority === authority
+            session.type === actor.type && session.authority === authority && canSend?.(session) !== false
         } : undefined,
       )
       if (!session.content.trim() && !session.elements.length) return
       slots.set(session, slot)
       session.reparsed = reparsed
-      const result = await bindProfile(getConfig(), session.target)(() => personaScope.run(
+      const result = await captureTarget(session.target).run(() => personaScope.run(
         boundPersona(getConfig(), session.target, session.userId),
         async () => {
           if (hasListeners('message-created')) await emitAsync('message-created', session)
           if (hasListeners('message')) await emitAsync('message', session)
-          if (!allowed(bot)) return
+          if (!allowed(bot) || !admitted()) return
           const cfg = getConfig()
           pipeline.config = {
             commandPrefixes: commandPrefixesOf(cfg),
@@ -365,6 +371,7 @@ export function createTransport({
         const raw = payload as { channelId?: string; type?: string; guildId?: string }
         const channel = notice?.channelId || raw?.channelId || notice?.guildId || raw?.guildId
         const kind = notice?.type || raw?.type
+        if (!acceptsGroup({ ...raw, ...notice, bot, platform, botId: bot.id })) return
         if ((channel || kind === 'private' || kind === 'group' || kind === 'channel') && !accepts(bot, kind || 'channel', String(channel || ''))) return
         if (event === 'chat-notice') {
           const chat = payload as { action?: string; channelId: string; type: string; value: string }
@@ -440,11 +447,11 @@ export function createTransport({
     },
     wrapBot: (bot, spec, instanceId) => {
       const wrapped = wrapAdapterBot(bot, {
-        transform: (nodes, current) =>
+        transform: (nodes, current, event) =>
           renderComponents(
             pipeline,
             nodes,
-            currentSendSession() ?? {
+            event ?? currentSendSession() ?? {
               type: 'send',
               bot: current,
               platform: current.platform,
@@ -457,6 +464,7 @@ export function createTransport({
           oneBotAccountId(instanceId, getConfig().modules[oneBotModule]?.legacyOneBotInstances),
         inRange: (type, id) => accepts(wrapped, type, id),
         events: sendEvents,
+        canSend,
         error: (message) => log.error(message),
         allowed: () =>
           allowed(wrapped) && botRegistry.get(wrapped.id, wrapped.platform) === wrapped,

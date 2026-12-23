@@ -164,7 +164,6 @@ test('H10-b：并发压力——同一私聊短时灌多条消息，不崩、不
 test('H10-c：定时与清理——ctx.setInterval 的 tick 在卸载后必须停，不留下持久任务', async () => {
   const modsDir = storePath('modules', 'h10tick')
   mkdirSync(modsDir, { recursive: true })
-  const countFile = join(pluginDataDir('h10tick'), 'count.txt')
   writeFileSync(
     join(modsDir, 'package.json'),
     JSON.stringify({
@@ -190,6 +189,13 @@ export function apply(ctx) {
   const cfg = api.getConfig()
   api.setConfig({ ...cfg, modules: { ...cfg.modules, h10tick: { enabled: true } } })
   await api.modules.sync()
+  // 只有创建配置后才会分配 UUID，提前缓存旧包路径无法观测实例实际写入。
+  const rows = JSON.parse(readFileSync(join(dataDir, 'mappings/plugin-instances.json'), 'utf8'))
+  const row = rows.find(item => item.id === 'h10tick' && !item.instance)
+  assert.ok(row)
+  const home = join(dataDir, 'data/instances', row.uuid, 'data')
+  assert.equal(pluginDataDir('h10tick'), home)
+  const countFile = join(home, 'count.txt')
   const readCount = () => {
     try {
       return readFileSync(countFile, 'utf8')

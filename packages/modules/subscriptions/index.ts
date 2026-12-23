@@ -1,4 +1,4 @@
-import { bindProfile } from '../../../src/core/service/profile-scope.ts'
+import { captureTarget } from '../../../src/core/bot/target-scope.ts'
 import { isSandboxBot } from '../../../src/core/config/owners.ts'
 import { registerRecords, type Report } from './records.ts'
 import { createHash, randomInt } from 'node:crypto'
@@ -22,7 +22,6 @@ export const toolSummary =
 export const name = '订阅推送中心'
 export const description = '在聊天中管理订阅，在这里查看各来源实际推送到的白名单会话。'
 export const kind = 'service'
-export const botScoped = false
 export const inject = ['database', 'identity-directory']
 type Address = Target & { selfId: string }
 type Route = { mode: 'all' | 'one'; targets: string[]; chance: number }
@@ -215,13 +214,16 @@ async function receivers(
   return dynamic(entry) ? entry.origins : ((await source.origins?.()) ?? [])
 }
 
-export function apply(ctx: PluginContext) {
+export function apply(ctx: PluginContext & {
+  subscriptionAccess: (plugin: string, input: unknown) => boolean
+}) {
   const sources = new Map<string, SubscriptionSource>()
   const plans = storage<Plan>(ctx.dataDir('routes.json'))
   const ledger = storage<Entry>(ctx.dataDir('dispatch.json'))
   const record = registerRecords(
     ctx,
     sources,
+    ctx.subscriptionAccess,
     storage<Report[]>(ctx.dataDir('reports.json')),
     key,
     listed,
@@ -324,10 +326,13 @@ export function apply(ctx: PluginContext) {
       ctx.root.config.debug
     )
       return fail()
-    const entry = (await readFeatures(source, n.feature)).find((f) => f.id === n.feature)
-    if (!entry || sources.get(plugin) !== source) return fail()
     const origin = n.source
     if (!origin || !['channel', 'group', 'private'].includes(origin.type)) return fail()
+    // 调度器代发时也要检查订阅来源的完整实例路径，后台任务没有群发言人。
+    const allowed = (target: Address) => ctx.subscriptionAccess(plugin, { target, selfId: target.selfId })
+    if (!allowed(origin)) return fail()
+    const entry = (await readFeatures(source, n.feature)).find((f) => f.id === n.feature)
+    if (!entry || sources.get(plugin) !== source) return fail()
     const { targets } = await subscriptions(plugin, source, entry)
     const destination = key(origin)
     const t = targets.find((row) => key(row) === destination)
@@ -338,7 +343,7 @@ export function apply(ctx: PluginContext) {
       !ctx.root.config.debug &&
       sources.get(plugin) === source &&
       (n.expiresAt ?? Infinity) > Date.now()
-    if (!t || !active() || typeof n.key !== 'string' || !n.key) return fail()
+    if (!t || !active() || !allowed(t) || typeof n.key !== 'string' || !n.key) return fail()
     const now = Date.now()
     const id = digest([plugin, n.feature, destination, n.key])
     for (const k in ledger.data) if (ledger.data[k].expires <= now) delete ledger.data[k]
@@ -368,7 +373,7 @@ export function apply(ctx: PluginContext) {
             row.botId === t.botId &&
             row.selfId === t.selfId &&
             row.binding &&
-            batch.candidates.includes(row.binding),
+            batch.candidates.includes(row.binding) && allowed(row),
         )
         if (!eligible.length) return fail()
         const chosen = eligible[randomInt(eligible.length)]
@@ -399,7 +404,7 @@ export function apply(ctx: PluginContext) {
     row.retryAt = now + Math.min(120000, 5000 * 2 ** row.attempts++)
     ledger.save()
     try {
-      const result = await bindProfile(ctx.root.config, t)(() =>
+      const result = await captureTarget(t).run(() =>
         t.type === 'private'
           ? bot.sendPrivateMessage(t.id, n.content)
           : bot.sendMessage(t.id, n.content))

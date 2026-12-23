@@ -424,7 +424,7 @@ export function ToolDebug({ debugRoute, go }) {
                   : !result
                     ? '正在检查工具可用性…'
                     : result.message ||
-                      '此工具在当前会话不可用，请检查机器人、身份、会话类型和插件过滤器。'}
+                      '此工具在当前会话不可用，请检查机器人、身份、会话类型和分组过滤器。'}
               </p>
             )}
           </Card>

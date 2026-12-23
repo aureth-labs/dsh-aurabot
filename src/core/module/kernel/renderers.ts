@@ -6,7 +6,6 @@ import type { ModuleRecord } from '../loader.ts'
 // These reply elements are handled by the built-in chat delivery pipeline,
 // independently of Satori component registration.
 const replyTags = new Map([
-  ['voice', ['voice']],
   ['stickers', ['sticker']],
   ['chat', ['message', 'text', 'img', 'file', 'quote', 'reply']],
 ])

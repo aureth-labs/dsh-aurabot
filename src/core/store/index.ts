@@ -1,4 +1,5 @@
-import { readFileSync, mkdirSync, existsSync } from 'node:fs'
+import { dataPurge, instanceHome, instanceUuid } from './instance-data.ts'
+import { readFileSync, mkdirSync, existsSync, rmSync } from 'node:fs'
 import { sleepSync, writeAtomicText } from './atomic.ts'
 import { homedir } from 'node:os'
 import { pluginPackage } from './plugin-package.ts'
@@ -18,6 +19,9 @@ export function dataDir(...parts) {
     checkedParents.add(root)
   }
   if (organized(root) && parts[0] === 'modules-data' && parts[1]) {
+    const instance = parts[2] === 'instances' && parts[3] ? parts[3] : ''
+    const uuid = instanceUuid(root, parts[1], instance)
+    if (uuid) return join(instanceHome(root, parts[1], uuid), 'data', ...parts.slice(instance ? 4 : 2))
     return join(root, 'data/plugins', pluginPackage(parts[1]), ...parts.slice(2))
   }
   return organized(root) ? join(root, layoutPath(parts.join('/'))) : join(root, ...parts)
@@ -25,6 +29,13 @@ export function dataDir(...parts) {
 
 export function pluginDataDir(id: string, instance?: string) {
   return dataDir('modules-data', id, ...(instance ? ['instances', instance] : []))
+}
+
+export function preparePluginPurge(id: string) {
+  const root = storageRoot()
+  if (organized(root)) return dataPurge(root, id)
+  const path = dataDir('modules-data', id)
+  return () => rmSync(path, { recursive: true, force: true })
 }
 
 export function ensureDir(p) {

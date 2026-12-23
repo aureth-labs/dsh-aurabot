@@ -5,7 +5,6 @@ import {
   existsSync,
   mkdirSync,
   unlinkSync,
-  renameSync,
   readFileSync,
   readdirSync,
   statSync,
@@ -15,7 +14,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { cleanupDir } from '../helpers/cleanup.js'
 import { prepareStorage } from '../../src/core/store/layout.ts'
-import { readSettings, writeSettings } from '../../src/core/config/state/files.ts'
+import { canvasTree, readSettings, writeSettings } from '../../src/core/config/state/files.ts'
 import { commitConfig, configRevision, loadConfig } from '../../src/core/config/state/persist.ts'
 import {
   createBackup,
@@ -83,7 +82,7 @@ test('旧目录迁移、独立插件写入、并发编辑和备份恢复', async
   const entries = JSON.parse(readFileSync(join(root, 'mappings/plugin-instances.json'), 'utf8'))
   const barFile = join(
     root,
-    'config/@local/bar',
+    'config/instances',
     entries.find((e) => e.id === 'bar').uuid, 'config.json',
   )
   const barTime = statSync(barFile, { bigint: true }).mtimeNs
@@ -102,11 +101,24 @@ test('旧目录迁移、独立插件写入、并发编辑和备份恢复', async
   delete removed.ext.foo
   writeSettings(removed, readSettings())
   assert.throws(() => writeSettings(conflict, initial), /刷新/)
+  const initialTree = canvasTree()
+  const groupTree = canvasTree({ type: 'add', label: '备份组', parentId: initialTree.rootId }, initialTree.revision)
+  const group = groupTree.groups.find(g => g.label === '备份组')
+  const originalId = entries.find(row => row.id === 'bar').uuid
+  const nested = canvasTree({ type: 'move', id: originalId, groupId: group.id }, groupTree.revision)
   const b = await createBackup({ version: '2.0' })
+  const moved = canvasTree({ type: 'move', id: originalId, groupId: nested.rootId }, nested.revision)
+  canvasTree({ type: 'remove', id: group.id }, moved.revision)
+  assert.equal(canvasTree().groups.some(g => g.id === group.id), false)
   assert.deepEqual(b.skipped, [])
   assert.equal((await stageRestore(b.file)).ok, true)
   assert.ok(applyPendingRestore(42) > 0)
   assert.equal(readSettings().ext.bar.b, 4)
+  const restored = canvasTree()
+  assert.deepEqual(restored.groups, nested.groups)
+  assert.deepEqual(restored.packages, nested.packages)
+  assert.deepEqual(restored.instances, nested.instances)
+  assert.equal(restored.instances.find(item => item.id === originalId).groupId, group.id)
   assert.ok(existsSync(join(root, 'mappings/personas/alice/sessions.json')))
 })
 
@@ -146,11 +158,14 @@ test('迁移编码文件名，同名插件和同插件的两个实例独立落�
   assert.equal(new Set(entries.map((e) => e.uuid)).size, 9)
   for (const entry of entries) {
     const pkg = entry.id === 'shangxueink/commands' ? '@aurabot-plugin/commands' : '@' + entry.id
-    const parent = join(root, 'config', pkg)
+    assert.equal(entry.packageName, pkg)
+    const parent = join(root, 'config/instances')
     const path = join(parent, entry.uuid, 'config.json')
     assert.ok(existsSync(path))
-    // 模拟从旧目录升级到一半时丢失索引。
-    if (entry.instance) renameSync(path, join(parent, entry.uuid + '.json'))
+    const record = JSON.parse(readFileSync(join(parent, entry.uuid, 'instance.json')))
+    assert.equal(record.moduleId, entry.id)
+    assert.equal(record.instance, entry.instance)
+    assert.ok(!Object.hasOwn(JSON.parse(readFileSync(path)), 'id'))
   }
   assert.ok(!readdirSync(join(root, 'config')).some((n) => n.includes('%2F')))
   unlinkSync(index)
@@ -241,10 +256,10 @@ for (const shell of [false, true]) {
     assert.equal(cfg.modules[id].enabled, false)
     assert.deepEqual(cfg.modules[id].instanceBotIds, [id + '@second'])
     assert.deepEqual(cfg.modules[id].legacyOneBotInstances, [id, id + '@second'])
-    assert.deepEqual(cfg.chatModels.pendingBots, { [id]: model })
+    assert.equal(loadConfig().chatModels.pendingBots, undefined)
     for (const row of original) {
       assert.equal(mapping().find((r) => r.id === id && r.instance === row.instance)?.uuid, row.uuid)
-      assert.ok(existsSync(join(root, 'config/@aurabot-plugin', id, row.uuid, 'config.json')))
+      assert.ok(existsSync(join(root, 'config/instances', row.uuid, 'config.json')))
     }
     assert.deepEqual(readSettings(), cfg)
   })

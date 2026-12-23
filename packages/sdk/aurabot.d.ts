@@ -20,6 +20,8 @@ export {
   validateSchema,
   resolveComputed,
   type SchemaFactory,
+  type BotSelection,
+  type ChannelSelection,
 } from './types/schema.js'
 export * from './types/permissions.js'
 export * from './types/database.js'

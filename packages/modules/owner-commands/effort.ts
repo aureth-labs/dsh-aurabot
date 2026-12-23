@@ -1,3 +1,4 @@
+import { effortKey } from '../../../src/core/config/chat-effort.ts'
 import * as ownerPolicy from '../../../src/core/module/owner-policy.ts'
 
 const { saveEffort, chatKey, effortId, chatEffortFor } = ownerPolicy
@@ -23,7 +24,7 @@ export async function runEffortCommand(
   const cfg = getConfig()
   if (!canChange(cfg)) return '这个命令的授权已撤销。'
   const current = hub.modelFor(msg)
-  if (current?.provider !== provider || current?.model !== model)
+  if (!current || effortKey(current) !== effortKey(target))
     return '当前模型刚刚切换，请重新查看可选档位。'
   const choices = [...new Set((metadata?.efforts || []).filter(effortId))] as string[]
   if (!choices.length) return `当前模型 ${model} 在 DSH 中没有可选的思考档位。`

@@ -20,6 +20,16 @@ export async function bundleSdk(root, target) {
     legalComments: 'none',
     absWorkingDir: root,
   })
+  await build({
+    entryPoints: [join(root, 'packages/sdk/browser.mjs')],
+    outfile: join(target, 'browser.mjs'),
+    bundle: true,
+    platform: 'browser',
+    target: 'es2022',
+    format: 'esm',
+    minifyWhitespace: true,
+    legalComments: 'none',
+  })
   await cp(join(root, 'packages/sdk/types'), join(target, 'types'), { recursive: true })
   await copyFile(join(root, 'packages/sdk/aurabot.d.ts'), join(target, 'aurabot.d.ts'))
 

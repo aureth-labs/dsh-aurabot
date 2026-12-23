@@ -11,7 +11,6 @@ import {
 
 export const name = '模块心愿单'
 export const tab = 'module-wish'
-export const botScoped = false
 export const description =
   '仅主人聊天可用（支持群聊与私聊）：让 AI 把主人要求的新功能写成 data/modules/<id>.js 单文件脚本，经主人确认后写入并热加载。'
 export const usage =

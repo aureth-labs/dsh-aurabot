@@ -36,18 +36,21 @@ function fixture(t) {
   })
   return base
 }
-test('v1 可独立回退，首次启动和重置均只写入 v2', (t) => {
+test('V1 与 Beta 可独立回退，首次启动和重置均只写入 Canvas', (t) => {
   const base = fixture(t)
   writeFileSync(join(base, 'config.json'), '{"owner":"v1"}')
+  mkdirSync(join(base, 'v2/config'), { recursive: true })
+  writeFileSync(join(base, 'v2/config/global.json'), '{"owner":"beta"}')
   prepareStorage()
-  assert.equal(storageRoot(), join(base, 'v2'))
+  assert.equal(storageRoot(), join(base, 'canvas'))
   assert.equal(existsSync(dataDir('config.json')), false)
   writeFileSync(join(storageRoot(), 'config/global.json'), '{}')
   writeFileSync(dataDir('sandbox-record'), 'v2 only')
   scheduleReset(false)
   applyPendingReset()
   prepareStorage()
-  assert.deepEqual(readdirSync(base).sort(), ['config.json', 'v2'])
+  assert.deepEqual(readdirSync(base).sort(), ['canvas', 'config.json', 'v2'])
+  assert.equal(readFileSync(join(base, 'v2/config/global.json'), 'utf8'), '{"owner":"beta"}')
   assert.equal(readFileSync(join(base, 'config.json'), 'utf8'), '{"owner":"v1"}')
   assert.equal(existsSync(dataDir('sandbox-record')), false)
 })
@@ -55,7 +58,7 @@ for (const prebuilt of [false, true])
   test('独立复制旧 v2 配置和数据库，断开写入后不再重新导入，预建目录=' + prebuilt, (t) => {
     const base = fixture(t)
     if (prebuilt) mkdirSync(join(base, 'v2'))
-    process.env.AURABOT_DATA_DIR = base
+    process.env.AURABOT_DATA_DIR = join(base, 'v2')
     for (const name of ['config', 'data/framework', 'logs', 'mappings'])
       mkdirSync(join(base, name), { recursive: true })
     writeFileSync(join(base, 'config/.layout-v2'), '2\n')
@@ -106,6 +109,7 @@ for (const fault of ['none', 'nonempty', 'copy', 'race'])
   test('预建空目录迁移保护 ' + fault, (t) => {
     const base = fixture(t)
     const dir = join(base, 'v2')
+    process.env.AURABOT_DATA_DIR = dir
     mkdirSync(dir)
     mkdirSync(join(base, 'config'))
     const config = '{"legacy":true}'
@@ -143,3 +147,17 @@ for (const fault of ['none', 'nonempty', 'copy', 'race'])
     assert.equal(readFileSync(join(base, 'config/global.json'), 'utf8'), config)
     assert.ok(!readdirSync(base).some((name) => name.startsWith('.v2-import-')))
   })
+
+test('Canvas 不从父级自动提取旧 Beta 档案，显式档案路径不重复拼接', t => {
+  const base = fixture(t)
+  mkdirSync(join(base, 'config'))
+  writeFileSync(join(base, 'config/.layout-v2'), '2')
+  writeFileSync(join(base, 'config/global.json'), '{"old":true}')
+  process.env.AURABOT_DATA_DIR = base
+  prepareStorage()
+  assert.equal(storageRoot(), join(base, 'canvas'))
+  assert.equal(existsSync(join(storageRoot(), 'config/global.json')), false)
+  process.env.AURABOT_DATA_DIR = storageRoot()
+  assert.equal(storageRoot(), join(base, 'canvas'))
+  assert.equal(readFileSync(join(base, 'config/global.json'), 'utf8'), '{"old":true}')
+})

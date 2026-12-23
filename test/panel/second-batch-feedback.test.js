@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { normalize } from '../../src/core/config/index.ts'
 import { GLOBAL_CONFIG_DEFAULTS } from '../../src/core/config/global.ts'
-import { supportsAdapterScope } from '../../client/tabs/system/bot-scope-state.ts'
 import { readAppearance } from '../../client/tabs/system/theme-state.ts'
 import * as personaMod from '../../packages/modules/persona/index.ts'
 import * as databaseMod from '../../packages/modules/database/index.ts'
@@ -26,29 +25,11 @@ test('1. 侧边栏平滑动画 & 2. 内置锁定插件不显示「内置核心�
   assert.ok(!modulePanels.includes('内置核心'), 'ModulePanels 不应显示内置核心提示语')
 })
 
-test('3 & 4. export const botScoped = false 协议生效，且大标题下方渲染醒目的 AdapterScopeStrip', () => {
-  for (const [name, mod] of [
-    ['persona', personaMod],
-    ['database', databaseMod],
-    ['database-sqlite', databaseSqliteMod],
-    ['logger', loggerMod],
-    ['llm', llmMod],
-  ]) {
-    assert.equal(mod.botScoped, false, `${name} 应具名导出 botScoped = false`)
-  }
-  assert.equal(supportsAdapterScope({ id: 'persona', kind: 'plugin', botScoped: false }), false)
-  assert.equal(supportsAdapterScope({ id: 'custom-plugin', kind: 'plugin' }), true)
-  assert.equal(supportsAdapterScope({ id: 'custom-plugin', kind: 'plugin', botScoped: true }), true)
-
-  const loaderSrc = read('src/core/module/loader.ts')
-  const catalogSrc = read('src/core/module/kernel/catalog.ts')
-  const panelSrc = read('client/shell/Panel.tsx')
-  const scopeBarSrc = read('client/tabs/system/BotScopeBar.tsx')
-  assert.match(loaderSrc, /botScoped:\s*typeof mod\.botScoped === 'boolean'/)
-  assert.match(catalogSrc, /botScoped:\s*def\.botScoped !== false/)
-  assert.match(panelSrc, /<AdapterScopeStrip\b/)
-  assert.ok(scopeBarSrc.includes('全部适配器'))
-  assert.ok(scopeBarSrc.includes('为适配器单独配置'))
+test('配置入口只显示当前实例，旧账号覆盖和运行方案入口已移除', () => {
+  for (const file of ['client/shell/Panel.tsx', 'client/tabs/system/ModulePanels.tsx', 'client/core/ui/PluginControls.tsx'])
+    assert.doesNotMatch(read(file), /AdapterScopeStrip|RuntimeProfiles|botOverrides|activeBotScope|group-roles/)
+  assert.doesNotMatch(read('src/core/module/loader.ts'), /botScoped/)
+  assert.doesNotMatch(read('src/core/module/kernel/catalog.ts'), /botScoped/)
 })
 
 test('5. 未保存离开弹窗：右下角默认主按钮为「留在此页」而非「保存并离开」', () => {

@@ -1,3 +1,4 @@
+import { originalToolName } from '../../../../src/tools/instance.ts'
 import { lstatSync, realpathSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { fullHost, permits } from '../../../../src/core/config/permissions.ts'
@@ -26,6 +27,7 @@ export function mainTool(name: string, session?: {
   userId?: string
   participantRanks: number[]
 }, direct = false, review = false) {
+  name = originalToolName(name)
   if (review) return name === 'aura-tool-task'
   if (hostProgram(name)) return direct
   if (name === 'day_read' || name === 'recall')

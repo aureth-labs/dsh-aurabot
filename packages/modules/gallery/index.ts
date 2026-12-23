@@ -2,7 +2,6 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { mimeOf } from '../../../src/core/message/media/inspect.ts'
 import { fileURLToPath } from 'node:url'
-import { boundPersona } from '../../../src/persona/bindings.ts'
 import { listPersonas, readPersona, personaNow, safeId } from '../../../src/persona/personas.ts'
 import { dataDir } from '../../../src/core/store/index.ts'
 import { elementBytes, fetchImage } from '../../../src/core/net/index.ts'
@@ -17,7 +16,6 @@ export function personaGalleryDir(personaId: string): string {
 }
 
 export const name = '图库'
-export const botScoped = false
 export const version = '1.0.0'
 export const description = '按人格隔离的本地分类图库，支持多来源存图、按分类整理检索与主动发图。'
 export const usage =
@@ -133,7 +131,7 @@ export function apply(ctx: PluginContext) {
         Math.max(1, Math.min(50, Number(ctx.config.maxFileSizeMb) || 15)) * 1024 * 1024
       const resolveStore = () => {
         const cfg = ctx.root.config
-        const personaId = boundPersona(cfg, target) || personaNow(cfg)
+        const personaId = where.personaId || personaNow(cfg)
         return { personaId, store: storeFor(personaId) }
       }
       const authority = () => {

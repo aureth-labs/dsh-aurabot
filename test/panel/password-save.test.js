@@ -75,7 +75,7 @@ test('密码框和 JSON 编辑器只在已保存且当前仍是占位值时读�
   await assert.rejects(readPanelSecret(ref), /无法读取/)
 })
 
-test('查看密码按插件、实例或机器人隔离，找不到单独配置时不返回默认密码', () => {
+test('查看密码按实例隔离，旧机器人覆盖和不存在的实例不返回默认密码', () => {
   const ref = { module: id, key: 'SteamApiKey' }
   const config = (value) => ({ config: { SteamApiKey: value } })
   const cfg = {
@@ -85,9 +85,10 @@ test('查看密码按插件、实例或机器人隔离，找不到单独配置�
   const read = (scope) => panelSecret(cfg, schemas, { ...ref, ...scope })
   assert.equal(read({}), 'base')
   assert.equal(read({ instance: 'a' }), 'instance')
-  assert.equal(read({ botScope: 'qq:1' }), 'one')
-  assert.equal(read({ botScope: 'qq:2' }), 'two')
-  assert.throws(() => read({ botScope: 'qq:3' }), /未找到/)
+  for (const botScope of ['qq:1', 'qq:2', 'qq:3']) {
+    assert.throws(() => read({ botScope }), /已移除/)
+    assert.throws(() => read({ botScope, instance: 'a' }), /已移除/)
+  }
   assert.throws(() => read({ instance: 'b' }), /未找到/)
   assert.throws(() => read({ key: 'other' }), /未找到/)
 })

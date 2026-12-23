@@ -1,3 +1,4 @@
+import { chatPolicy } from '../../../../src/core/module/context/chat-policy.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { promptMessage, type PromptMessageRow } from '../format/prompt-message.ts'
 import type { Element } from '../../../../src/core/message/element/element.ts'
@@ -196,10 +197,11 @@ export function createTurnQueue({
       privateIds.set(key, received)
       if (privateIds.size > 1024) privateIds.delete(privateIds.keys().next().value!)
     }
+    const signature = chatPolicy.getStore()?.signature
     const origin = activeBatches.get(active)
     const dispatching = active?.sent || active?.sending
     const preempt =
-      !dispatching && active?.sceneMode === 'interject' && mode === 'must' && !extra.recall
+      active?.policy === signature && !dispatching && active?.sceneMode === 'interject' && mode === 'must' && !extra.recall
     if (preempt) {
       active.blocked = active.toolsBlocked = true
       active.delivery?.abort()
@@ -209,15 +211,15 @@ export function createTurnQueue({
       !extra.recall &&
       batches.find(
         (row) =>
-          row.sceneScope === sceneScope && row.recallBy === uid && received <= row.recallUntil,
+          row.policy === signature && row.sceneScope === sceneScope && row.recallBy === uid && received <= row.recallUntil,
       )
     const sceneId =
       replacement?.sceneId ?? extra.recall?.target.sceneId ?? extra.groupEntry?.scene?.sceneId
-    const sameScene = (batch) => batch?.sceneId === sceneId && batch?.sceneScope === sceneScope
+    const sameScene = (batch) => batch?.policy === signature && batch?.sceneId === sceneId && batch?.sceneScope === sceneScope
     const existing =
       !chat.replyTo &&
       (replacement || batches.find((batch) => !batch.chat.replyTo && sameScene(batch)))
-    const own = active?.replySenders?.has(uid) && active.sceneScope === sceneScope
+    const own = active?.policy === signature && active?.replySenders?.has(uid) && active.sceneScope === sceneScope
     const correction =
       !extra.recall &&
       own &&
@@ -270,6 +272,7 @@ export function createTurnQueue({
       if (chat.kind === 'private' && preparing) unsubmittedPrivate = origin
     }
     const p = existing || {
+      policy: signature,
       sceneId,
       sceneScope,
       revoked: new Set<string>(),
@@ -443,10 +446,12 @@ export function createTurnQueue({
         ...Array.from(p.utterances.values(), (part: typeof state) => part.readyAt),
       )
       const at = Math.min(p.firstAt + getConfig().chat.maxInputWaitSec * 1000, readyAt)
+      p.readyAt = at
+      if (pending.get(chat.chatId) !== p) return
       p.timer = setTimeout(
         () => {
           if (!isDisposed() && pending.get(chat.chatId) === p)
-            void flush(chat.chatId).catch((error) => log.error('提交聊天消息失败：', error.message))
+            void p.runInContext(() => flush(chat.chatId)).catch((error) => log.error('提交聊天消息失败：', error.message))
         },
         Math.max(0, at - Date.now()),
       )
@@ -529,7 +534,7 @@ export function createTurnQueue({
       !p.chat.replyTo &&
       batches.find(
         (batch) =>
-          !batch.chat.replyTo && batch.sceneId === p.sceneId && batch.sceneScope === p.sceneScope,
+          !batch.chat.replyTo && batch.policy === p.policy && batch.sceneId === p.sceneId && batch.sceneScope === p.sceneScope,
       )
     p.following = batches.filter((batch) => batch !== next)
     if (next) {
@@ -574,6 +579,7 @@ export function createTurnQueue({
       p.chat.kind === 'private' &&
       running.has(chatId) &&
       !busyTurns.get(chatId)?.superseded &&
+      busyTurns.get(chatId)?.policy === p.policy &&
       !busyTurns.get(chatId)?.review &&
       p.chat.replyTo
     ) {
@@ -636,7 +642,9 @@ export function createTurnQueue({
       ? parent
       : {
           signature: turnSignature(chatId),
+          policy: p.policy,
           replyTo: p.chat.replyTo,
+          guildId: p.chat.guildId,
           replySenders: p.senders,
           sceneScope: p.sceneScope,
           sceneId: p.sceneId,
@@ -872,8 +880,8 @@ export function createTurnQueue({
     const p = pending.get(chatId)
     if (p && p.waiting) {
       p.waiting = false
-      if (p.sceneId || p.chat.replyTo) scheduleGroup(chatId, p, true)
-      else flush(chatId).catch(() => {})
+      if (p.sceneId || p.chat.replyTo || p.readyAt > Date.now()) scheduleGroup(chatId, p, true)
+      else p.runInContext(() => flush(chatId)).catch(() => {})
     }
   }
 

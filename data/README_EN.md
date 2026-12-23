@@ -14,11 +14,17 @@ In DeepSeek Harness, open **Plugins → Add plugin**, paste the address below, t
 https://github.com/aureth-labs/dsh-aurabot/releases/download/v2-latest/aurabot.tgz
 ```
 
-**Overview** checks for verified commits even when the version number stays the same. Use **Global settings → V2 framework version** to reinstall an available release. V2 keeps all final and Candy releases. Once a new beta is verified, only the latest beta package across all 2.x versions is retained. Older source tags remain available.
+Use **Global settings → V2 framework version** to reinstall a release. Installed Canvas builds check for updates in the Canvas channel. Source checkouts follow the v2 branch.
 
 The fixed download above stays on Beta. Test Canvas in a separate profile with a backup. Install `dsh-aurabot-qq@canvas` or choose a versioned Canvas asset from GitHub Releases. Both OneBot modes now handle Silk encoding inside the QQ adapter. Unhandled voice blocks are omitted. The development channel downloads verified builds by commit. Reinstalling a numbered release restores its original build. The [source archive](https://github.com/aureth-labs/dsh-aurabot/archive/refs/heads/v2.tar.gz) remains available and builds the panel on first launch.
 
 [Installation guide](https://aureth-labs.github.io/dsh-aurabot-qq-docs/guide/install-aurabot) · [Try the chat sandbox](https://aureth-labs.github.io/dsh-aurabot-qq-docs/guide/platforms/sandbox) · [Connect a platform](https://aureth-labs.github.io/dsh-aurabot-qq-docs/guide/platforms/)
+
+## Testing Canvas groups in development
+
+Group management was added after `2.0.0-canvas.1`. Development builds use `DSH_HOME/plugins-data/aurabot/canvas` by default. To move an earlier test profile, export a ZIP from the old profile and restore it into the new one. Keep a backup of the original. An explicit `AURABOT_DATA_DIR` ending in `v2` still uses that directory directly.
+
+A group can share an existing gateway. Add a filter and choose the bot and channel, then configure chat and voice in that group. Every matching chat instance responds. A renderer only handles messages originating in its own group or a descendant. If you want a single reply, give the chat instances mutually exclusive filters.
 
 ## Development and contributions
 

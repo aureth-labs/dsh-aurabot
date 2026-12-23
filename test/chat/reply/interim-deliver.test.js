@@ -1,3 +1,4 @@
+import { filterGroup } from '../../helpers/canvas-filter.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -7,7 +8,7 @@ import { createHub } from '../../helpers/hub.js'
 import { normalize } from '../../../src/core/config/index.ts'
 import { cleanupDir } from '../../helpers/cleanup.js'
 
-function setup(t, patch = {}) {
+function setup(t, patch = {}, canRender) {
   const dir = mkdtempSync(join(tmpdir(), 'aurabot-interim-deliver-'))
   const old = process.env.AURABOT_DATA_DIR
   process.env.AURABOT_DATA_DIR = dir
@@ -51,6 +52,7 @@ function setup(t, patch = {}) {
       },
     },
     tts: {
+      canRender,
       async speak() {
         return { file, engine: 'test' }
       },
@@ -188,7 +190,9 @@ test('中间段不补表情：表情概率 1 也不加', async (t) => {
 })
 
 test('语音过滤器覆盖自动转语音、主动要求和多发言者，未放行时只保留普通文字', async (t) => {
-  const s = setup(t, { pluginFilters: { voice: { expression: 'session.userId === "2"' } } })
+  const { allows, set } = filterGroup('voice')
+  set({ field: 'userId', op: 'eq', value: '2' })
+  const s = setup(t, {}, input => allows('voice', input))
   const room = 'private:1#qq/adapter-onebot'
   await s.hub.deliver(room, '短回复', {})
   await s.hub.deliver(room, '想听语音', { wantVoice: true })

@@ -18,7 +18,7 @@ export function useQQScan(
   enabled: boolean,
   requestId: string,
   path = '/panel/qq-official/scan',
-  opts?: { keepAlive?: boolean },
+  opts?: { keepAlive?: boolean; reserved?: { id: string; groupId: string } },
 ) {
   const keepAlive = Boolean(opts?.keepAlive)
   const [state, setState] = useState(initial)
@@ -73,7 +73,7 @@ export function useQQScan(
       setState(initial)
       const result = await post(path, {
         action: 'start',
-        requestId,
+        requestId, reserved: opts?.reserved,
         ...(force ? { force: true } : {}),
       })
       if (!result.ok) {
@@ -205,12 +205,14 @@ function formatBytes(bytes: number): string {
 
 export function NotRainMeowSetup({
   requestId,
+  reserved,
   connectedInstance,
   onConnected,
   onCancelled,
   onFallbackManual,
 }: {
   requestId: string
+  reserved?: { id: string; groupId: string }
   connectedInstance: string
   onConnected: (info: { instance: string; uin: string; nickname: string }) => void
   onCancelled: () => void
@@ -284,7 +286,7 @@ export function NotRainMeowSetup({
     try {
       const res = await post('/panel/qq-notrainmeow/inject', {
         pid,
-        requestId,
+        requestId, reserved,
       })
       if (res.status) setStatus(res.status)
       if (!res.ok) {

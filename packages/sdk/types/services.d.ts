@@ -49,6 +49,7 @@ export type GenerateVideo = (prompt: string, options?: GenerateVideoOptions) => 
 export interface ChatModelChoice {
   provider: string
   model: string
+  reasoningEffort?: string
 }
 
 export interface ChatModelConfig {
@@ -95,7 +96,8 @@ export interface LlmFacade {
 }
 
 export interface TtsFacade {
-  speak(text: string): Promise<string>
+  render(text: string): Promise<Element[]>
+  say(text: string): Promise<Element>
 }
 
 export interface ServerFacade {

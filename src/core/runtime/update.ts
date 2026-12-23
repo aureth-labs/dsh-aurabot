@@ -1,42 +1,17 @@
 import { developmentManifest, legacyManifest, releaseManifest, releaseRows, withFallback } from './update-index.ts'
 export { developmentManifest } from './update-index.ts'
-import { isStableV2Tag } from './release-policy.ts'
+import { frameworkPackages, frameworkRepo as repo, githubRows } from './release-assets.ts'
+export { compareVersions } from './release-policy.ts'
+import { compareVersions, isCanvas, isStableV2Tag, sameFrameworkChannel } from './release-policy.ts'
 
 const VERSION = /^\d+\.\d+\.\d+(?:-[\da-z-]+(?:\.[\da-z-]+)*)?(?:\+[\da-z.-]+)?$/i
 
-export function compareVersions(a: string, b: string) {
-  const parts = (v: string) =>
-    String(v ?? '')
-      .split('+', 1)[0]
-      .match(/^(\d+)\.(\d+)\.(\d+)(?:-(.*))?$/)
-  const left = parts(a),
-    right = parts(b)
-  if (!left || !right) return 0
-  for (let i = 1; i <= 3; i++) {
-    const diff = Number(left[i]) - Number(right[i])
-    if (diff) return diff
-  }
-  if (!left[4] || !right[4]) return Number(!left[4]) - Number(!right[4])
-  const x = left[4].split('.'),
-    y = right[4].split('.')
-  for (let i = 0; i < Math.min(x.length, y.length); i++) {
-    if (x[i] === y[i]) continue
-    const xn = /^\d+$/.test(x[i]),
-      yn = /^\d+$/.test(y[i])
-    if (xn && yn) return Number(x[i]) - Number(y[i])
-    if (xn !== yn) return xn ? -1 : 1
-    return x[i] < y[i] ? -1 : 1
-  }
-  return x.length - y.length
-}
-
-const repo = 'aureth-labs/dsh-aurabot'
 const web = 'https://github.com/' + repo
 const api = 'https://api.github.com/repos/' + repo
 class InstallerUnavailable extends Error {}
 
 export const validCommit = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
-type Channel = 'development' | 'stable' | 'source'
+type Channel = 'development' | 'stable' | 'source' | 'canvas'
 interface Options {
   pkg: { name: string; version: string }
   log?: { debug(...args: unknown[]): void }
@@ -121,6 +96,14 @@ export function createUpdateChecker({
           }
         }
       }
+      if (mode === 'canvas') {
+        const [asset] = frameworkPackages(await githubRows(repo, read), pkg.version)
+        return {
+          ...result, latest: asset.version, newer: compareVersions(asset.version, pkg.version) > 0,
+          releases: web + '/releases/tag/v' + asset.version, download: asset.url,
+          size: asset.size, sha256: asset.sha256,
+        }
+      }
       if (mode === 'stable') {
         const rows = await withFallback(signal,
           async () => releaseRows(await read(releaseManifest)),
@@ -144,7 +127,7 @@ export function createUpdateChecker({
         }
         const { commit, version, size, sha256 } = data
         if (data.name !== pkg.name || !validCommit(commit) || typeof version !== 'string' ||
-            !version.startsWith('2.') || !VERSION.test(version) ||
+            !version.startsWith('2.') || !VERSION.test(version) || !sameFrameworkChannel(pkg.version, version) ||
             !Number.isSafeInteger(size) || size < 1 || size > 128 * 1024 * 1024 ||
             typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256))
           throw Error('开发版清单格式错误')
@@ -190,7 +173,8 @@ export function createUpdateChecker({
     }
   }
   return async function check({ force = false, signal }: { force?: boolean; signal?: AbortSignal } = {}) {
-    const mode = channel()
+    const requested = channel()
+    const mode = requested !== 'source' && isCanvas(pkg.version) ? 'canvas' : requested
     if (signal) return lookup(mode, signal)
     const old = cache.get(mode)
     if (old && (old.until === Infinity || (!force && old.until > Date.now()))) return old.value

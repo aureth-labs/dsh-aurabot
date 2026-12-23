@@ -1,7 +1,8 @@
+import { consumeTurnRequest } from '../../../src/core/pipeline/turn-request.ts'
 import { isSandboxBot } from '../../../src/core/config/owners.ts'
 import { sharedRoomId, isSharedRoom, isPrivateRoom, roomKey } from '../../../src/core/bot/room.ts'
 import { Session } from '../../../src/core/pipeline/session.ts'
-import { groupResponseMode } from '../../../src/chat/policy/rules/access.ts'
+import { checkAllowed, groupResponseMode } from '../../../src/chat/policy/rules/access.ts'
 import { toText } from '../../../src/core/message/element/element.ts'
 import type { InboundMessage } from '../../../src/types/adapter/adapter.ts'
 import type { BotLike } from '../../../src/types/adapter/bot.ts'
@@ -12,6 +13,8 @@ export function createChatGateway({
   logger,
   getConfig,
   engines,
+  matching = (_input: unknown): any[] => [undefined],
+  basic = undefined as ((session: Session) => Promise<void> | undefined) | undefined,
   claimReply,
   personaMemoryRuntime,
 }) {
@@ -87,19 +90,43 @@ export function createChatGateway({
     const live =
       session instanceof Session &&
       registry.get(session.bot.id, session.bot.platform) === session.bot
-    const hub = engines().hubFor(session.bot)
-    if (!live || !hub) return
+    if (!live) return
+    const chat = engines()
+    const matches = matching(session)
+    if (!matches.length && basic && !session.parent && !session.sentCount && !session.quote?.deletedAt) {
+      const cfg = getConfig()
+      const origin = { platform: session.bot.platform, botId: session.bot.id, userId: session.userId }
+      const addressed = session.type === 'private'
+        ? checkAllowed(cfg, { ...origin, kind: 'private' }).allowed
+        : groupResponseMode(cfg, session.channelId, origin) === 'chat' &&
+          session.elements.some(item => item.type === 'at' && String(item.attrs?.id) === session.bot.selfId)
+      if (addressed && session.userId !== session.bot.selfId && session.content.trim()) {
+        const result = basic(session)
+        if (result) return { result }
+      }
+    }
+    const hubs = matches
+      .filter(binding => !session.parent || chat.canContinue(binding))
+      .map(binding => chat.hubFor(session.bot, binding)).filter(Boolean)
+    if (!hubs.length) return
     if (session.sentLog?.length) {
       const chatId = roomKey(session.target)
       for (const item of session.sentLog.splice(0)) {
         try {
-          hub.noteSaid?.(chatId, item.text)
+          for (const hub of hubs) hub.noteSaid?.(chatId, item.text)
         } catch (error) {
           log.warn('出站回写失败：', String((error as Error)?.message ?? error))
         }
       }
     }
-    return { result: hub.onMessage(session, Boolean(session.quote?.deletedAt)) }
+    const requested = consumeTurnRequest(session)
+    const deleted = Boolean(session.quote?.deletedAt)
+    const results = hubs.map(async hub => hub.onMessage(session, deleted, requested))
+    // 每个实例有独立队列。等所有实例完成入队再释放当前频道的到达顺序。
+    return { result: Promise.allSettled(results).then(items => {
+      for (const item of items) if (item.status === 'rejected') throw item.reason
+      return items[0]?.status === 'fulfilled' ? items[0].value : undefined
+    }) }
   }
 
   return {
@@ -108,6 +135,16 @@ export function createChatGateway({
     beforeMessage: (bot: BotLike, message: InboundMessage) => claimPrivateReply(bot, message),
     beforeEvent: (event: string, payload: unknown, bot: BotLike,
       enqueue: (work: () => Promise<unknown> | void) => void) => {
+      const input = { ...(payload as object), bot }
+      const bindings = matching(input)
+      if (!bindings.length) return
+      const deliver = async (notice: unknown) => {
+        const current = matching(input)
+        await Promise.all(bindings.map(async binding => {
+          if (current.some(item => item?.lifetime === binding?.lifetime))
+            await engines().hubFor(bot, binding)?.onNotice(notice)
+        }))
+      }
       if (event === 'chat-notice') {
         const notice = payload as {
           type: InboundMessage['type']
@@ -129,7 +166,7 @@ export function createChatGateway({
           return false
 
         if (notice.action === 'recall') return
-        enqueue(() => engines().hubFor(bot)?.onNotice(notice))
+        enqueue(() => deliver(notice))
       }
       if (event === 'message-deleted') {
         const row = payload as {
@@ -141,15 +178,13 @@ export function createChatGateway({
           timestamp?: number
         }
         const actor = row.operatorId || row.userId || (row.type === 'private' ? row.channelId : '')
-        engines().hubFor(bot)?.recallQuote(
+        for (const binding of bindings) engines().hubFor(bot, binding)?.recallQuote(
           roomKey({ platform: bot.platform, botId: bot.id, type: row.type, id: row.channelId }),
           row.messageId,
         )
-        if (actor) enqueue(() => {
-          if (directory.authority(
-            { platform: bot.platform, botId: bot.id }, { ...row, userId: String(actor) },
-          ))
-            return engines().hubFor(bot)?.onNotice({ ...row, action: 'recall', userId: row.userId || actor })
+        if (actor) enqueue(async () => {
+          if (!directory.authority({ platform: bot.platform, botId: bot.id }, { ...row, userId: String(actor) })) return
+          await deliver({ ...row, action: 'recall', userId: row.userId || actor })
         })
       }
     },

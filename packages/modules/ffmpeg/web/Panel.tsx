@@ -35,7 +35,7 @@ export function FfmpegPanel({ toast, running, go, reload, call }) {
       setBusy(false)
     }
   }
-  const configure = <Btn onClick={() => go('local', 'ab-ffmpeg-path')}>配置 FFmpeg 路径</Btn>
+  const configure = <Btn onClick={() => document.getElementById('ab-ffmpeg-path')?.focus()}>配置 FFmpeg 路径</Btn>
   const download = (
     <a className="ab-btn" href="https://ffmpeg.org/download.html" target="_blank" rel="noreferrer">
       官方下载

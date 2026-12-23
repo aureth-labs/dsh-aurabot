@@ -11,8 +11,6 @@ import type {
 } from './pipeline.ts'
 import type { SessionLike } from '../core/session.ts'
 import type { Target } from '../core/target.ts'
-import type { BotRef } from '../../core/config/bot-overrides.ts'
-import type { BotScope } from '../../core/module/context/bot-scope.ts'
 
 import type { ModuleSendOptions } from '../../../packages/sdk/types/bot.js'
 export type { ModuleSendOptions }
@@ -124,7 +122,22 @@ export interface ChatLogFacade {
   append(target: Target, who: string, text: string, userId?: string): Promise<boolean>
 }
 
+export interface BackgroundScope {
+  chat: string
+  persona: string
+  identity: string
+  selfId: string
+}
+
+export interface ChatPolicyDefaults {
+  personaId?: string | null
+  model?: (ChatModelChoice & { reasoningEffort?: string }) | null
+}
+
 export interface ChatFacade {
+  providePolicy(defaults: ChatPolicyDefaults): void
+  matchingPersonas?(target: Target, selfId: string, sender?: string): string[]
+  backgroundScope?(target: Target): BackgroundScope | undefined
   readonly available: boolean
   readonly lastOwnerChatAt: number
   readonly lastBotToOwner: { at: number; text: string }
@@ -275,6 +288,8 @@ export interface ScopeFactory {
 
 export interface PluginContextExtras {
   components?: Map<symbol, string>
+  record?: import('../../core/module/loader.ts').ModuleRecord
+  renderers?: ReturnType<typeof import('../../core/module/context/renderer.ts').createRenderers>
   hostContext?: import('../../core/module/context/runtime.ts').Context
   dispatch?: (
     mode: 'emit' | 'parallel' | 'serial' | 'bail' | 'waterfall' | 'chain',
@@ -302,11 +317,13 @@ export interface PluginContextExtras {
   nativePreview?: (read: any) => () => void
 
   commandTool?: (session: SessionLike, name: string, args: Record<string, unknown>) => Promise<any>
+  subscriptionAccess?: (plugin: string, input: unknown) => boolean
+  groupFilter?: (session: any) => boolean
   sessionFilter?: (session: any) => boolean
 
   services?: {
     onChange?(fn: (name: string, present: boolean) => void): () => void
-    provide(name: string, impl: any, provider: string, profileOnly?: boolean): () => void
+    provide(name: string, impl: any, provider: string): () => void
     get<T = any>(name: string): T | null
     has(name: string): boolean
     require<T = any>(name: string): T
@@ -394,6 +411,8 @@ export interface PluginContext extends ScopeFactory {
   readonly bilibili?: import('../../../packages/sdk/types/bilibili.js').BilibiliService
   readonly ffmpeg: FfmpegService | null
   readonly instanceId: string
+  /** 配置实例的持久身份。未挂载到 Canvas 的临时上下文可能没有映射。 */
+  readonly instanceUuid?: string
   readonly id: string
   readonly version: string
   readonly apiVersion: number
@@ -423,20 +442,6 @@ export interface PluginContext extends ScopeFactory {
   readonly pluginDir: string
 
   readonly config: Record<string, any>
-
-  configForBot<C extends Record<string, any> = Record<string, any>>(bot?: BotRef): C
-
-  botScope<C extends Record<string, any> = Record<string, any>>(bot?: BotRef): BotScope<C>
-
-  forBot<T, C extends Record<string, any> = Record<string, any>>(
-    bot: BotRef,
-    factory: (scope: BotScope<C>) => T,
-    options?: { key?: string; dispose?: (value: T) => unknown },
-  ): T
-
-  botScopes(): BotScope[]
-
-  disposeBotScope(bot: BotRef): boolean
 
   readonly app: this['root']
   readonly options: Record<string, any>
@@ -504,12 +509,7 @@ export interface PluginContext extends ScopeFactory {
 
   get: <T = unknown>(id: string) => T | null
 
-  readonly profileId?: string
-  profileScope(target?: Target): { id: string; partition: string; storageKey: string }
-  storageScopes(): string[]
-  updateGroupConfig(target: Target, patch: Record<string, unknown> | null): void
-  withProfile<T>(target: Target, run: () => T): T
-  provide: (name: string, impl: any, options?: { profile?: boolean }) => () => void
+  provide: (name: string, impl: any) => () => void
 
   require: <T = unknown>(name: string) => T
 
@@ -593,6 +593,11 @@ export interface PluginContext extends ScopeFactory {
   emit(event: string, ...args: any[]): void
   emit(session: object, event: string, ...args: any[]): void
 
+  readonly renderer: {
+    has(tag: string): boolean
+    register: PluginContext['component']
+    renderOnly(source: ElementSource, options?: { singleVoice?: boolean }): Promise<import('../core/element.ts').Element[]>
+  }
   component(
     name: string,
     render: (

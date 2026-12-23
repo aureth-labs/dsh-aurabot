@@ -1,6 +1,4 @@
-import { activeProfile } from '../../../src/core/service/profile-scope.ts'
 import { fileLimitBytes } from '../../../src/core/message/media/limits.ts'
-import { configForBot } from '../../../src/core/config/bot-overrides.ts'
 import { importWorkspaceFile } from './import-file.ts'
 import { readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
@@ -8,7 +6,7 @@ import { createFileReview, editText } from './local-review.ts'
 import { outputTool } from './workspace.ts'
 import { permits } from '../../../src/core/config/permissions.ts'
 import { groupOwnerTools } from '../../../src/chat/policy/rules/access.ts'
-import { canReadGroup, receivesGroupMemory } from '../../../src/chat/memory-sharing.ts'
+import { canReadGroup, receivesGroupMemory, sharingPolicy } from '../../../src/chat/memory-sharing.ts'
 import { acceptsInbound } from '../../../src/chat/inbound/filter/global-access.ts'
 import { roomKey, roomOf as parseRoom, targetForAccount } from '../../../src/core/bot/room.ts'
 import { defineTool, str, int, bool, stripAuraToolPrefix } from '../../../src/tools/index.ts'
@@ -112,7 +110,7 @@ export function apply(ctx, config) {
           source.kind !== 'private' &&
           source.platform === target.platform &&
           source.botId === target.botId &&
-          canReadGroup(ctx.root.config, chat.chatId, row.chatId, self, persona)
+          canReadGroup(sharingPolicy(ctx.root.config, ctx.chat), chat.chatId, row.chatId, self, persona)
         )
       }
       const roomOf = (kind, id) =>
@@ -509,17 +507,8 @@ export function apply(ctx, config) {
         )
 
       if (maySend()) {
-        const voice = configForBot<{ enabled?: boolean }>(ctx.root.config, 'voice', chat.chatId)
-        const provider = activeProfile()?.services.voice
-        let tts
-        try { tts = ctx.get?.('voice') } catch (error) {
-          ctx.logger.warn('当前方案的语音不可用', error.message)
-        }
-        const canSpeak =
-          (voice?.enabled || (provider && provider !== 'voice')) &&
-          typeof tts?.speak === 'function' &&
-          ['private', 'group'].some((type) => bot.supports?.('voice', type)) &&
-          tts.configured?.(chat.chatId) !== false
+        const canSpeak = ctx.renderer?.has('voice') &&
+          ['private', 'group'].some((type) => bot.supports?.('voice', type))
         tools.push(
           defineTool({
             name: 'send_message',

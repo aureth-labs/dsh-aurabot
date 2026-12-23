@@ -64,18 +64,22 @@ export function childLifetime(parent: AbortSignal, native: Context) {
   return { signal, track }
 }
 
-const applications = new WeakMap<object, Context>()
+type Renderer = ReturnType<typeof import('./renderer.ts').createRenderers>
+const applications = new WeakMap<object, { app: Context; renderer?: Renderer }>()
 
-export function bindApplication(pipeline: object, app: Context) {
-  applications.set(pipeline, app)
+export function bindApplication(pipeline: object, app: Context, renderer?: Renderer) {
+  const binding = { app, renderer }
+  applications.set(pipeline, binding)
   return () => {
-    if (applications.get(pipeline) === app) applications.delete(pipeline)
+    if (applications.get(pipeline) === binding) applications.delete(pipeline)
   }
 }
 
 export async function renderComponents(pipeline: object, elements: Element[], session: any) {
-  const app = applications.get(pipeline)
-  if (!app) return elements
+  const binding = applications.get(pipeline)
+  if (!binding) return elements
+  if (binding.renderer) return binding.renderer.transform(elements, session)
+  const app = binding.app
   async function transform(nodes: Element[], depth: number): Promise<Element[]> {
     if (depth > 64) throw Error('消息组件递归超过 64 层')
     const result: Element[] = []

@@ -1,3 +1,4 @@
+import { pluginFlags } from '../src/core/module/kernel/definition.ts'
 import { fileURLToPath } from 'node:url'
 import { readManifest } from '../src/core/module/manifest.ts'
 import { namedModuleDef, type ModuleDef } from '../src/core/module/loader.ts'
@@ -6,9 +7,11 @@ import * as iirose from './adapters/iirose/src/plugin.ts'
 import * as bilibili from './adapters/bilibili/src/plugin.ts'
 import * as telegramPlugin from './adapters/telegram/src/plugin.ts'
 import * as satoriPlugin from './adapters/satori/src/plugin.ts'
+import * as groupFilter from './modules/filter/index.ts'
 import * as outboundFilter from './modules/outbound-filter/index.ts'
 import * as llm from './modules/llm/index.ts'
 import * as serverSatori from './modules/server-satori/index.ts'
+import * as hook from './modules/hook/index.ts'
 import * as httpService from './modules/http/index.ts'
 import * as python from './modules/python/index.ts'
 import * as ffmpeg from './modules/ffmpeg/index.ts'
@@ -17,7 +20,6 @@ import * as sqlite from './modules/database-sqlite/index.ts'
 import * as subscriptions from './modules/subscriptions/index.ts'
 import * as database from './modules/database/index.ts'
 import * as logger from './modules/logger/index.ts'
-import * as groupRoles from './modules/group-roles/index.ts'
 import * as persona from './modules/persona/index.ts'
 import * as chat from './modules/chat/index.ts'
 import * as stickers from './modules/stickers/index.ts'
@@ -42,6 +44,7 @@ import * as official from './adapters/qq/qq-official/src/plugin.ts'
 import * as oneBot from './adapters/qq/onebot-v11/src/plugin.ts'
 
 const entries: Array<[string, Record<string, any>]> = [
+  ['hook', hook],
   ['logger', logger],
   ['database-sqlite', sqlite],
   ['database', database],
@@ -51,10 +54,10 @@ const entries: Array<[string, Record<string, any>]> = [
   ['browser', browser],
   ['ffmpeg', ffmpeg],
   ['python', python],
+  ['filter', groupFilter],
   ['outbound-filter', outboundFilter],
   ['llm', llm],
   ['persona', persona],
-  ['group-roles', groupRoles],
   ['chat', chat],
   ['stickers', stickers],
   ['gallery', gallery],
@@ -82,10 +85,10 @@ function builtinAdapter(folder: string, mod: Record<string, unknown>, id?: strin
     throw new Error('内置适配器清单无效 ' + folder + ' ' + error)
   return {
     ...namedModuleDef(mod),
+    ...pluginFlags(mod, manifest),
     id: manifest.id,
     packageDir,
     kind: manifest.kind,
-    reusable: manifest.reusable,
     version: manifest.version,
     description: manifest.description,
     platforms: manifest.platforms,
@@ -112,6 +115,7 @@ export const BUILTINS: ModuleDef[] = [
       throw new Error('内置包清单无效 ' + id + ' ' + error)
     return {
       ...def,
+      ...pluginFlags(def, manifest),
       id,
       packageDir,
       inject: def.inject ?? manifest.inject,

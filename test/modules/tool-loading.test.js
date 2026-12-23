@@ -1,3 +1,4 @@
+import { filterGroup } from '../helpers/canvas-filter.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createContributions } from '../../src/core/module/kernel/contributions.ts'
@@ -8,7 +9,8 @@ import { createDialogue } from '../../src/core/llm/session-turn.ts'
 import { normalize } from '../../src/core/config/index.ts'
 
 const loader = 'aura-tool-load_tools'
-function setup() {
+function setup(filtered = 'one') {
+  const { allows, set } = filterGroup(filtered)
   let calls = 0
   const cfg = {}
   const live = new Map()
@@ -28,7 +30,7 @@ function setup() {
     return rec
   }
   for (const id of ['one', 'two', 'three', 'four']) register(id)
-  const registry = createContributions(live, () => cfg, assert.fail, assert.fail)
+  const registry = createContributions(live, () => cfg, assert.fail, assert.fail, allows)
   const where = { sessionId: 'chat', level: 'full', session: { authority: 5 },
     actors: () => ['alice'], selfId: 'bot', chat: { chatId: 'group:g', kind: 'group' },
     target: { type: 'group', platform: 'sandbox', botId: 'main', id: 'g' } }
@@ -37,7 +39,7 @@ function setup() {
     const get = name => all().find(t => t.name === name)
     return { all, get, load: (...plugins) => get(loader).execute({ plugins }) }
   }
-  return { cfg, live, register, registry, where, turn, calls: () => calls }
+  return { set, cfg, live, register, registry, where, turn, calls: () => calls }
 }
 
 test('社区插件折叠工具展开后，默认渲染保留没有 message 的执行结果', async () => {
@@ -50,18 +52,17 @@ test('社区插件折叠工具展开后，默认渲染保留没有 message 的�
 })
 
 test('内置媒体过滤器逐个检查发言者，工具展开与执行时仍复核', async () => {
-  const { cfg, register, where, turn, calls } = setup()
+  const { set, register, where, turn, calls } = setup('imagegen')
   const media = register('imagegen')
   media.source = 'builtin'
-  media.def.filter = true
-  cfg.pluginFilters = { imagegen: { expression: 'session.userId !== "blocked"' } }
+  set({ field: 'userId', op: 'neq', value: 'blocked' })
   const mixed = turn({ ...where, actors: () => ['alice', 'blocked'] })
   assert.equal(mixed.get('aura-tool-base_imagegen'), undefined)
   assert.doesNotMatch(mixed.get(loader).description, /imagegen/)
   const allowed = turn()
   assert.equal((await allowed.load('imagegen')).ok, true)
   const draw = allowed.get('aura-tool-act_imagegen')
-  cfg.pluginFilters.imagegen.expression = 'session.userId !== "alice"'
+  set({ field: 'userId', op: 'neq', value: 'alice' })
   assert.equal((await draw.execute({ input: 'hello' })).ok, false)
   assert.equal(calls(), 0)
 })
@@ -154,7 +155,7 @@ test('插件实例、跨账号会话、不同发言人和重新授权均不共�
 })
 
 test('工具说明过期后仍可按准确名称调用，权限变化、热重载、换人均使旧句柄失效', async () => {
-  const { turn, where, cfg, register, calls } = setup()
+  const { turn, where, set, register, calls } = setup()
   const name = 'aura-tool-act_one'
   const first = turn()
   await first.load('one')
@@ -168,9 +169,9 @@ test('工具说明过期后仍可按准确名称调用，权限变化、热重�
   assert.equal(expired.get(name), undefined)
   for (const args of [{}, { input: 1 }, { input: 'ok', typo: 1 }])
     assert.match((await tool.execute(args)).message, /load_tools/)
-  cfg.pluginFilters = { one: { expression: 'session.userId !== "alice"' } }
+  set({ field: 'userId', op: 'neq', value: 'alice' })
   assert.equal((await tool.execute({ input: '拒绝' })).ok, false)
-  delete cfg.pluginFilters
+  set()
   register('one')
   assert.equal((await tool.execute({ input: '旧插件' })).ok, false)
   const updated = direct()

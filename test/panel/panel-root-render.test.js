@@ -94,6 +94,14 @@ function loadPanel(tab = 'overview', archived = [], failures = []) {
         return { ok: false, status, json: async () => null }
       }
       const payload = {
+        '/modules/tree': {
+          ok: true, revision: 4, rootId: 'root',
+          groups: [
+            { id: 'root', label: '全局设置', parentId: null, enabled: true, order: 0 },
+            { id: 'work', label: '工作机器人', parentId: 'root', enabled: false, order: 0 },
+            { id: 'sub', label: '海外功能', parentId: 'work', enabled: true, order: 0 },
+          ], instances: [],
+        },
         '/panel/bootstrap': minimalBoot,
         '/panel/state': minimalSt,
         '/panel/config': { ok: true, config: minimalSt.config },
@@ -379,11 +387,12 @@ test('侧栏收纳最后一个入口后隐藏空分组，移出后恢复原位�
   const groups = (tree) => findAll(tree, (n) => n.props?.['data-group'])
   const names = (tree) => groups(tree).map((n) => n.props['data-group'])
   const original = await readyPanel('overview')
-  const platform = groups(original).find((n) => n.props['data-group'] === '平台')
+  assert.ok(!names(original).includes('平台'))
+  const platform = groups(original).find((n) => n.props['data-group'] === '服务')
   const ids = findAll(platform, (n) => n.props?.['data-tab']).map((n) => n.props['data-tab'])
   assert.ok(ids.length > 0)
   const hidden = await readyPanel('overview', ids)
-  assert.deepEqual(names(hidden), names(original).filter((name) => name !== '平台'))
+  assert.deepEqual(names(hidden), names(original).filter((name) => name !== '服务'))
   const count = find(hidden, (n) => n.props?.className === 'v2-archive-count')
   assert.equal(text(count), String(ids.length))
   assert.deepEqual(names(await readyPanel('overview', ids.slice(1))), names(original))
@@ -430,11 +439,50 @@ test('从管理功能或概览进入工具调试均选中管理功能，不在�
 
 test('全局设置底部并列展示数据重置和版本回退，关于页不提供回退入口', async () => {
   const global = await readyPanel('global')
+  assert.doesNotMatch(text(global), /管理分组/)
+  assert.ok(find(global, n => n.props?.['aria-label'] === '添加配置' && n.type === 'button'))
   const actions = find(global, (node) => node.props?.className === 'ab-maintenance')
   assert.ok(actions)
   assert.match(text(actions), /重置全部数据[\s\S]*回退到 V1 版本/)
   assert.match(text(actions), /V2 新增的记忆和设置不会同步到 V1/)
   assert.doesNotMatch(text(await readyPanel('about')), /回退到 V1 版本/)
+})
+
+test('分组详情有独立路由、启停与添加，折叠仅由箭头控制，暂停后保留子项开关', async () => {
+  const panel = loadPanel('folder:sub')
+  panel.render()
+  await flush()
+  panel.render()
+  await flush()
+  const { tree } = panel.render()
+  const page = find(tree, n => n.props?.['data-page'] === 'folder:sub')
+  assert.ok(page)
+  assert.match(text(page), /海外功能.*上级分组已停用.*本组注册信息/s)
+  assert.doesNotMatch(text(page), /过滤器设置|分组名称|移动到/)
+  const link = find(tree, n => n.props?.['data-tab'] === 'folder:sub')
+  assert.equal(link.props['aria-current'], 'page')
+  assert.equal(link.props['aria-expanded'], undefined)
+  assert.equal(typeof link.props.onContextMenu, 'function')
+  assert.ok(find(tree, n => n.props?.['aria-label'] === '折叠 海外功能'))
+  for (const label of ['停用分组', '重命名分组', '复制分组', '删除分组', '添加配置', '重载分组']) {
+    const button = find(page, n => n.props?.['aria-label'] === label)
+    assert.ok(button && find(button, n => n.type === 'svg'), label)
+    if (label === '重载分组') assert.equal(button.props.disabled, true)
+  }
+  assert.ok(!find(tree, n => n.props?.className === 'v2-canvas-action'))
+})
+
+test('根目录和失效的分组链接都不会显示可修改根目录的工具栏', async () => {
+  for (const id of ['root', 'missing']) {
+    const panel = loadPanel('folder:' + id)
+    panel.render()
+    await flush()
+    panel.render()
+    await flush()
+    const page = panel.render().tree
+    assert.ok(text(page).includes('返回全局设置'))
+    assert.ok(!find(page, n => n.props?.['aria-label'] === '停用分组'))
+  }
 })
 
 test('关键页面在外壳内渲染各自的正文', async () => {
@@ -452,7 +500,7 @@ test('关键页面在外壳内渲染各自的正文', async () => {
     connect: '聊天会话放在哪',
     group: '群聊通用设置',
     character: '新建人格',
-    model: '按聊天选模型 / 思考强度',
+    model: '群聊默认模型',
   })) {
     const tree = await readyPanel(tab)
     assert.ok(text(tree).includes(expected), tab + ' 应渲染 ' + expected)

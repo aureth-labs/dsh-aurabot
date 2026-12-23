@@ -5,7 +5,6 @@ import { setPath, timeAgo } from '../../../../client/core/ui/format.ts'
 import { ModOff, modOn } from '../../../../client/core/nav.ts'
 import { Btn, Card, Row, useField } from '../../../../client/core/ui/ui.ts'
 import {
-  botMoodKey,
   buildBotMoodRows,
   readStoredMoodBotKey,
   writeStoredMoodBotKey,
@@ -159,7 +158,7 @@ function EmotionEditor({ value, onChange, disabled }) {
   )
 }
 
-function Mood({ st, draft, setDraft, toast, activeBotScope = null }) {
+function Mood({ st, draft, setDraft, toast }) {
   const f = useField(draft, setDraft)
 
   const [styles, setStyles] = useState({})
@@ -169,19 +168,7 @@ function Mood({ st, draft, setDraft, toast, activeBotScope = null }) {
   }, [modOn(st, 'memory')])
   const moodEnabled = modOn(st, 'mood')
   const [fetchedMoodBots, setFetchedMoodBots] = useState(null)
-  const [selectedBotKey, setSelectedBotKey] = useState(() =>
-    activeBotScope?.platform && activeBotScope?.botId
-      ? botMoodKey(activeBotScope.platform, activeBotScope.botId)
-      : readStoredMoodBotKey(),
-  )
-
-  useEffect(() => {
-    if (activeBotScope?.platform && activeBotScope?.botId) {
-      const key = botMoodKey(activeBotScope.platform, activeBotScope.botId)
-      setSelectedBotKey(key)
-      writeStoredMoodBotKey(key)
-    }
-  }, [activeBotScope?.platform, activeBotScope?.botId])
+  const [selectedBotKey, setSelectedBotKey] = useState(readStoredMoodBotKey)
 
   useEffect(() => {
     if (!moodEnabled) return

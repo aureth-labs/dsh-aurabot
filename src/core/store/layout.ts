@@ -1,3 +1,4 @@
+import { clearInstanceDataIndex } from './instance-data.ts'
 import {
   existsSync,
   lstatSync,
@@ -36,6 +37,7 @@ const paths: Record<string, string> = {
   modules: 'data/modules',
   'modules-data': 'data/plugins',
   'module-homes': 'data/homes',
+  instances: 'data/instances',
   'owned-sessions.jsonl': 'mappings/owned-sessions.jsonl',
   'sessions.json': 'mappings/sessions.json',
 }
@@ -136,6 +138,7 @@ export function prepareStorage() {
   directory(root)
   const marker = join(root, 'config/.layout-v2')
   active.delete(root)
+  clearInstanceDataIndex(root)
   for (const folder of folders) directory(join(root, folder))
   directory(join(root, 'data/framework'))
 

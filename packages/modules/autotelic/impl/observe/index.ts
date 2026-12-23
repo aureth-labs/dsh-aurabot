@@ -258,6 +258,7 @@ export function createChatCollector({
     } catch {
       return { scanned, written, corrections }
     }
+    const scopes = new Map<string, string>()
     for (const day of dayList.slice(-days)) {
       let entries = []
       try {
@@ -271,12 +272,16 @@ export function createChatCollector({
         const text = String(e.text || '').trim()
         if (!text) continue
         scanned += 1
-        const key = `${e.chatId}|${e.t}|${e.who}`
+        const room = JSON.stringify([e.chatId, e.selfId, e.personaId])
+        const key = `${room}|${e.t}|${e.who}`
         if (!markSeen(key)) continue
         const isGroup = isSharedRoom(e.chatId) || String(e.chatId).startsWith('group:')
         const isOwnerPriv = sameRoomKind(e.chatId, 'private', ownerId)
         if (!isOwnerPriv && !isGroup) continue
 
+        if (!scopes.has(room)) scopes.set(room, identity.scopeId?.(e.chatId, e))
+        const scopeId = scopes.get(room)
+        if (identity.scopeId && !scopeId) continue
         if (isOwnerPriv && observe.observeCorrection(text)) {
           corrections += 1
           written += 1
@@ -290,7 +295,7 @@ export function createChatCollector({
         const r = observe.append({
           source: 'chat',
           chatId: e.chatId,
-          scopeId: identity.scopeId?.(e.chatId),
+          scopeId,
           tag,
           text,
           salience: salienceOf(text),

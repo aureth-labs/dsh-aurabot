@@ -1,3 +1,5 @@
+import { hitEdge, type GroupOrder } from './group-order.ts'
+import { signalUnsaved } from './use-groups.ts'
 import { useEffect, useRef, useState } from './ui/react.ts'
 import {
   appendToBottom,
@@ -9,7 +11,25 @@ import {
   writeOrder,
 } from './nav-order.ts'
 
-export function useNavOrdering(root, defaults) {
+export function useNavOrdering(root, defaults, canvas?, index?: GroupOrder, expand?: (id: string) => void) {
+  const latest = useRef(null)
+  latest.current = { canvas, index, expand }
+  const blocked = (id: string) => {
+    const { canvas, index } = latest.current
+    if (!index || canvas.busy) return true
+    if (!index.dirtySubtree(id, canvas.dirty)) return false
+    signalUnsaved(id)
+    announce('请先保存或撤销未保存的更改')
+    return true
+  }
+  const place = async (id, target, edge, revision) => {
+    if (blocked(id)) return
+    const { canvas, index } = latest.current
+    const change = index.move(id, target, edge)
+    if (!change) return
+    const result = await canvas.apply(change, revision)
+    if (result) announce('已移动到' + index.nodes.get(change.groupId).label)
+  }
   const [order, setOrder] = useState(readOrder)
   const [drag, setDrag] = useState(null)
   const [announcement, announce] = useState('')
@@ -48,6 +68,24 @@ export function useNavOrdering(root, defaults) {
       const top = (g.y - bounds.top) / scale - g.offset
       g.ghost.style.top = Math.max(0, Math.min(nav.clientHeight - g.ghost.offsetHeight, top)) + 'px'
       const hit = document.elementFromPoint(g.x, g.y)
+      if (g.scope === 'canvas') {
+        const row = hit?.closest<HTMLElement>('[data-canvas-id]')
+        const target = row && nav.contains(row) ? row.dataset.canvasId : undefined
+        const rect = row?.getBoundingClientRect()
+        const edge = target && hitEdge(g.index, target, (g.y - rect.top) / rect.height)
+        if (target === g.over && edge === g.edge) return
+        g.over = target
+        g.edge = edge
+        const valid = !!target && !!g.index.move(g.id, target, edge)
+        clearTimeout(g.expandTimer)
+        if (valid && edge === 'inside' && row.querySelector('.v2-folder-toggle[aria-expanded="false"]')) {
+          g.expandTimer = setTimeout(() => {
+            if (gesture.current === g && g.over === target) latest.current.expand?.(target)
+          }, 550)
+        }
+        setDrag({ scope: g.scope, id: g.id, over: target, valid, edge })
+        return
+      }
       const row = hit?.closest(
         g.scope === 'groups' ? '[data-order-scope="groups"]' : '[data-order-key]',
       ) as HTMLElement
@@ -102,9 +140,14 @@ export function useNavOrdering(root, defaults) {
       gesture.current = null
       cancelAnimationFrame(frame)
       frame = 0
+      clearTimeout(g.expandTimer)
       g.ghost.remove()
       setDrag(null)
       if (e.type !== 'pointerup' || !g.over || g.over === g.id) return
+      if (g.scope === 'canvas') {
+        void place(g.id, g.over, g.edge, g.index.revision)
+        return
+      }
       commit(moveEntry(g.base, g.scope, g.id, g.scope, g.over, g.ids))
       announce('已移到第 ' + (g.ids.indexOf(g.over) + 1) + ' 位')
     }
@@ -116,6 +159,7 @@ export function useNavOrdering(root, defaults) {
     return () => {
       cancelTimer()
       cancelAnimationFrame(frame)
+      clearTimeout(gesture.current?.expandTimer)
       gesture.current?.ghost.remove()
       gesture.current = null
       document.removeEventListener('pointermove', move)
@@ -128,6 +172,7 @@ export function useNavOrdering(root, defaults) {
 
   const bindings = (scope, id) => ({
     'data-order-key': JSON.stringify([scope, id]),
+    'data-canvas-id': scope === 'canvas' ? id : undefined,
     'data-order-id': id,
     'data-order-scope': scope,
     onPointerDown: (e) => {
@@ -145,7 +190,11 @@ export function useNavOrdering(root, defaults) {
         cancelTimer()
         const nav = root.current
         if (!nav?.contains(el)) return
-        const button = el.querySelector('button'),
+        if (scope === 'canvas' && blocked(id)) {
+          blockClick.current = true
+          return
+        }
+        const button = el.querySelector('.v2-folder-link') || el.querySelector('button'),
           rect = button.getBoundingClientRect(),
           box = nav.getBoundingClientRect()
         const scaleX = box.width / nav.offsetWidth,
@@ -160,6 +209,9 @@ export function useNavOrdering(root, defaults) {
           top: (rect.top - box.top) / scaleY + 'px',
         })
         nav.append(ghost)
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+          ghost.animate?.([{ transform: 'scale(.96)' }, { transform: 'scale(1.035)' }, { transform: 'scale(1)' }],
+            { duration: 190, easing: 'ease-out' })
         blockClick.current = true
         if (touch) navigator.vibrate?.(10)
         gesture.current = {
@@ -172,7 +224,8 @@ export function useNavOrdering(root, defaults) {
           area: nav.querySelector('.v2-nav-scroll'),
           offset: (y - rect.top) / scaleY,
           over: id,
-          ids: ordered(order, scope, defaults[scope]),
+          index: latest.current.index,
+          ids: scope === 'canvas' ? [] : ordered(order, scope, defaults[scope]),
           base: order,
         }
         setDrag({ scope, id, over: id, valid: true })
@@ -189,6 +242,8 @@ export function useNavOrdering(root, defaults) {
           startFn: start,
           timer: setTimeout(start, touch ? 360 : 260),
         }
+      } else if (!touch && scope === 'canvas') {
+        pending.current = { x, y, pointer, triggerOnMove: true, startFn: start }
       } else pending.current = { x, y, pointer, timer: setTimeout(start, touch ? 400 : 250) }
     },
     onClickCapture: (e) => {
@@ -202,6 +257,15 @@ export function useNavOrdering(root, defaults) {
       if (!e.altKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return
       e.preventDefault()
       e.stopPropagation()
+      if (scope === 'canvas') {
+        const ids = [...root.current.querySelectorAll('[data-canvas-id]')]
+          .filter(row => row.dataset.canvasList === e.currentTarget.dataset.canvasList)
+          .map(row => row.dataset.canvasId)
+        const up = e.key === 'ArrowUp'
+        const target = ids[ids.indexOf(id) + (up ? -1 : 1)]
+        if (target) void place(id, target, up ? 'before' : 'after', index.revision)
+        return
+      }
       const ids = ordered(order, scope, defaults[scope]),
         i = ids.indexOf(id) + (e.key === 'ArrowUp' ? -1 : 1)
       if (ids[i]) {
@@ -211,7 +275,7 @@ export function useNavOrdering(root, defaults) {
     },
     'data-lifted': (drag?.scope === scope && drag.id === id) || undefined,
     'data-insert':
-      drag?.scope === scope && drag.over === id && drag.id !== id ? drag.edge : undefined,
+      drag?.scope === scope && drag.over === id && drag.valid && drag.id !== id ? drag.edge : undefined,
   })
   return { order, drag, bindings, reset, moveToBottom, announcement }
 }

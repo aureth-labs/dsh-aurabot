@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { groupActivity } from '../../packages/modules/memory/activity.ts'
-import { canReadGroup } from '../../src/chat/memory-sharing.ts'
+import { canReadGroup, sharingPolicy } from '../../src/chat/memory-sharing.ts'
 import { roomKey } from '../../src/core/bot/room.ts'
 
 const bot = { platform: 'qq', botId: 'instance' }
@@ -9,17 +9,18 @@ const target = (id, type = 'group') => ({ ...bot, type, id })
 const owner = roomKey(target('owner', 'private'))
 const A = target('A'), B = target('B'), C = target('C'), D = target('D')
 function setup() {
-  const cfg = {
+  const choices = new Map()
+  const cfg = sharingPolicy({
     persona: { current: 'fish' },
     owners: [{ ...bot, userId: 'owner' }, { ...bot, userId: 'admin', role: 4 }],
     inboundAccess: { groups: [A, B, C, D], privateUsers: [], blockedUsers: [] },
     memory: { sharing: 'owner' },
-  }
+  }, { matchingPersonas: target => choices.get(target.id) ?? ['fish'] })
   const account = { selfId: 'one', status: 'online' }
   let time = new Date(2026, 10, 18, 23, 50).getTime()
   const service = groupActivity(() => cfg, () => account, () => time)
   const brief = (group = '') => service.brief(owner, account.selfId, 'fish', group)
-  return { cfg, service, brief, account, advance: ms => time += ms }
+  return { choices, cfg, service, brief, account, advance: ms => time += ms }
 }
 
 test('群动态按消息去重、跨午夜、统计去重人数，撤回与掉线不误报', () => {
@@ -44,7 +45,7 @@ test('群动态按消息去重、跨午夜、统计去重人数，撤回与掉�
 })
 
 test('策略在读取时核对来源、目标、账号和分群人格，不向管理员或其他会话展示', () => {
-  const { cfg, service, account, brief } = setup()
+  const { choices, cfg, service, account, brief } = setup()
   for (const t of [A, B, C, D, target('unlisted'), target('u', 'private')])
     service.record(t, 'one', '1', 'u', false, t.id + '名称')
   assert.match(brief('B'), /B名称/)
@@ -61,7 +62,7 @@ test('策略在读取时核对来源、目标、账号和分群人格，不向�
   account.selfId = 'two'
   assert.doesNotMatch(brief(), /B名称|技术开发|1条\/1人/)
   account.selfId = 'one'
-  cfg.runtimeProfiles = [{ persona: 'cat', bindings: [{ ...bot, groupId: 'D' }] }]
+  choices.set('D', ['cat'])
   service.record(D, 'one', '2', 'v')
   assert.equal(brief('D'), '')
   assert.equal(canReadGroup(cfg, owner, roomKey(D), 'one', 'cat'), false)

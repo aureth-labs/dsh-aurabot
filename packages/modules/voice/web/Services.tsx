@@ -33,7 +33,7 @@ export const VOICE_SERVICES = {
   minimax: 'MiniMax',
   cosyvoice: 'CosyVoice',
   gptsovits: 'GPT-SoVITS',
-  http: '自定义服务',
+  http: '旧版 HTTP 接口',
 }
 
 function FishBalance() {
@@ -522,8 +522,6 @@ export function VoiceServiceFields({ id, st, draft, setDraft, toast, reload, go 
   if (id === 'volcano')
     return (
       <VolcanoVoice
-        key={st.activeBotScope?.key || 'volcano'}
-        bot={st.activeBotScope?.key}
         draft={draft}
         setDraft={setDraft}
       />
@@ -746,16 +744,6 @@ export function VoiceServiceFields({ id, st, draft, setDraft, toast, reload, go 
         </Row>
       </details>,
     ]
-  if (id === 'http')
-    return (
-      <div className="ab-note ab-flex" style={{ gap: 10, flexWrap: 'wrap' }}>
-        <span>其他 HTTP 接口与本地脚本统一在「自定义服务」中配置。</span>
-        {go ? (
-          <Btn small kind="primary" onClick={() => go('local')}>
-            前往自定义服务 →
-          </Btn>
-        ) : null}
-      </div>
-    )
+  if (id === 'http') return <p className="ab-note">旧接口继续按已保存的配置运行。新增供应商请在所在分组添加语音插件。</p>
   return null
 }

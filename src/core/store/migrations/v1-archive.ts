@@ -60,7 +60,7 @@ export async function v1Inventory() {
     ? all.filter(
         (name) =>
           !top.includes(name) &&
-          !/^(v2|v1-backups|\.backup|\.git)$/i.test(name) &&
+          !/^(v2|canvas|v1-backups|\.backup|\.git)$/i.test(name) &&
           !/^\.(v2[-.]|v1-clear-)/i.test(name) &&
           !(previous && ['config', 'logs', 'data', 'mappings'].includes(name)),
       )

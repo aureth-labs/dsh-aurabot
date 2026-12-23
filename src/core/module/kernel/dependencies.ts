@@ -9,16 +9,18 @@ export function trackDependencies(
   stop: (key: string, options: { quiet: boolean }) => unknown,
   sync: (ids: Set<string>) => Promise<void>,
   report: (error: unknown) => void,
+  owns: (key: string) => boolean,
 ) {
   let scheduled = false
   const ready = (key: string) => {
     const error = errors.get(key)?.service
-    return error && services.has(error.service) === error.readyWhenPresent
+    return error && owns(key) && services.has(error.service) === error.readyWhenPresent
   }
   const off = services.onChange((name, present) => {
     if (!present) {
       for (const [key, rec] of [...live]) {
         if (
+          !owns(key) ||
           !dependencyEntries(rec.def.inject).some(([id, meta]) => id === name && meta.required) ||
           live.get(key) !== rec
         )

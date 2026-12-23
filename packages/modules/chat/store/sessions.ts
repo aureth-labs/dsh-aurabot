@@ -15,10 +15,13 @@ import { dataDir, ensureDir, writeJson } from '../../../../src/core/store/index.
 import { retryFileBusy } from '../../../../src/core/store/atomic.ts'
 import { acquireStoreLock } from '../../../../src/core/store/sqlite-lock.ts'
 import { dataOwner, personaDataRoots, personaNow } from '../../../../src/persona/personas.ts'
-import { rememberSessions, type HarnessBinding } from '../session/ownership.ts'
+import { mappedIds, rememberSessions, type HarnessBinding } from '../session/ownership.ts'
 
 export interface CreateSessionStoreOptions {
   getConfig: () => Record<string, any>
+  acceptHistory?: (room: string, row: { userId?: string }) => boolean
+  instance?: string
+  instanceUuid?: string
   scope?: { platform: string; botId: string }
 }
 
@@ -79,9 +82,11 @@ function importSessions(cfg, file: string, state: SessionMap) {
 
 const cutoffCache = new Map<string, Record<string, number>>()
 
-export function createSessionStore({ getConfig, scope }: CreateSessionStoreOptions) {
+export function createSessionStore({ getConfig, scope, instance, instanceUuid, acceptHistory }: CreateSessionStoreOptions) {
   const pnow = () => personaNow(getConfig())
-  const mapFile = () => dataDir('sessions.json')
+  // 主配置保留 V1 导入映射。副本从独立的空映射开始，不接管旧会话。
+  const file = instance ? dataDir('modules-data', 'chat', 'instances', instance, 'sessions.json') : undefined
+  const mapFile = () => file ?? dataDir('sessions.json')
   let checked = ''
   // 锁只覆盖同步的读、修改和替换。模型调用、宿主 API 和归档都在锁外等待。
   const updateMap = (edit: (state: SessionMap) => boolean) => {
@@ -94,7 +99,7 @@ export function createSessionStore({ getConfig, scope }: CreateSessionStoreOptio
     try {
       const state = readMap(file)
       const migrated =
-        checked !== file && !state.accountRooms && importSessions(getConfig(), file, state)
+        !instance && checked !== file && !state.accountRooms && importSessions(getConfig(), file, state)
       const changed = edit(state)
       if (typeof changed !== 'boolean') throw Error('会话映射更新必须同步返回是否有改动')
       if (changed || migrated) {
@@ -111,9 +116,18 @@ export function createSessionStore({ getConfig, scope }: CreateSessionStoreOptio
   const map = () => {
     const file = mapFile()
     const state = readMap(file)
-    if (checked !== file && !state.accountRooms) return updateMap(() => false)
+    if (!instance && checked !== file && !state.accountRooms) return updateMap(() => false)
     checked = file
     return state
+  }
+  // 宿主可能询问完全无关的会话。先查映射，避免为所有机器人创建聊天引擎。
+  function accountForSession(sessionId: string) {
+    const key = sessionKey(sessionId)
+    for (const [room, entry] of Object.entries(map().chats)) {
+      if (mappedIds(entry).some(id => sessionKey(id) === key))
+        return entry.account || scopeOfRoom(room)
+    }
+    return null
   }
   const chatDir = () => dataDir('chatlog')
   const sessionAccounts = new Map<string, string>()
@@ -146,6 +160,7 @@ export function createSessionStore({ getConfig, scope }: CreateSessionStoreOptio
   // 每个 hub 只管理本实例的聊天；写入时重读整个映射，避免覆盖其它机器人的改动。
   function archiveNamespace(selfId?: string) {
     const key = [scope?.platform, scope?.botId, selfId, pnow(), privacyScope(getConfig())]
+    if (instance) key.push(instanceUuid || instance)
     return 'account:' + createHash('sha256').update(JSON.stringify(key)).digest('hex')
   }
   let rejected: Map<string, RejectionRecord> | undefined
@@ -186,13 +201,15 @@ export function createSessionStore({ getConfig, scope }: CreateSessionStoreOptio
   }
   function filterHistory(chatId, messages) {
     return messages.filter(
-      (message) => message && !excluded(chatId, message.id) && historyVisible(chatId, message.userId, message.createdAt),
+      (message) => message && !excluded(chatId, message.id) && historyVisible(chatId, message.userId, message.createdAt) &&
+        (!acceptHistory || acceptHistory(chatId, message)),
     )
   }
 
   return {
     pnow, archiveNamespace, rejection, excluded, rejectInput, accepted,
     mapFile,
+    accountForSession,
     map,
     updateMap,
     chatDir,

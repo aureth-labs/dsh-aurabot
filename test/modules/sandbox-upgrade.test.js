@@ -1,3 +1,4 @@
+import { canvasTree } from '../../src/core/config/state/files.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -192,7 +193,11 @@ test('正式宿主升级旧沙盒后保留开关、群聊、私聊和附件，�
   await validateOnline()
 
   const disableRes = await call('/save', { modules: { [id]: { enabled: false } } })
-  assert.equal(disableRes.ok, false)
+  assert.equal(disableRes.ok, true)
+  assert.equal(app.getConfig().modules[id].enabled, false)
+  assert.equal(app.modules.has(id), false)
+  assert.ok((await call('/save', { modules: { [id]: { enabled: true } } })).ok)
+  await ready(true)
   assert.equal(app.getConfig().modules[id].enabled, true)
   assert.equal(app.modules.has(id), true)
   fixture.dispose()
@@ -204,4 +209,40 @@ test('正式宿主升级旧沙盒后保留开关、群聊、私聊和附件，�
   assert.equal(app.getConfig().ext[id].token, token)
   url = await ready(true)
   await validateOnline()
+
+  // 分组暂停释放在线机器人，不修改子项开关。解除暂停沿用原账号与配置。
+  const initial = canvasTree()
+  const nested = await app.modules.changeGroup({ type: 'add', parentId: initial.rootId, label: '暂停测试' }, initial.revision)
+  const group = nested.groups.find(row => row.label === '暂停测试')
+  const sandbox = initial.instances.find(row => row.moduleId === id)
+  const moved = await app.modules.changeGroup({ type: 'move', id: sandbox.id, groupId: group.id }, nested.revision)
+  url = await ready(true)
+  await validateOnline()
+  const preview = app.modules.cloneGroup({ id: group.id, revision: moved.revision, preview: true })
+  assert.ok(preview.skipped.some(item => item.id === sandbox.id))
+  const copy = app.modules.cloneGroup({ id: group.id, revision: moved.revision })
+  assert.equal(copy.instances, 0)
+  assert.equal(canvasTree().groups.find(item => item.id === copy.groupId).enabled, false)
+  assert.equal(canvasTree().instances.filter(item => item.moduleId === id).length, 1)
+  assert.equal(localBots().length, 1)
+  assert.equal(app.getConfig().ext[id].token, token)
+  const frozen = await app.modules.changeGroup({ type: 'update', id: group.id, enabled: false }, copy.revision)
+  assert.equal(app.modules.has(id), false)
+  assert.equal(app.getConfig().modules[id].enabled, true)
+  assert.equal(localBots().length, 0)
+  await app.modules.changeGroup({ type: 'update', id: group.id, enabled: true }, frozen.revision)
+  url = await ready(true)
+  await validateOnline()
+
+  // 离线维护要求启停状态优先于沙盒和核心模块的首次默认值。
+  fixture.dispose()
+  const before = canvasTree()
+  const row = before.instances.find(instance => instance.moduleId === id)
+  canvasTree({ type: 'disable', id: row.id }, before.revision)
+  await boot()
+  assert.equal(app.getConfig().modules[id].enabled, false)
+  assert.equal(app.modules.has(id), false)
+  assert.equal(localBots().length, 0)
+  assert.equal(app.getConfig().ext[id].token, token)
+  assert.equal(canvasTree().instances.find(instance => instance.moduleId === id).id, row.id)
 })

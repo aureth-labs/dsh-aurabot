@@ -1,6 +1,5 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { supportsPluginFilter } from '../filter.ts'
 import { dependencyEntries } from '../dependency-declaration.ts'
 import { withAuraToolPrefix } from '../../../tools/index.ts'
 import type { ModuleDef, ModuleRecord, ModuleError, UserModule } from '../loader.ts'
@@ -8,6 +7,8 @@ import { rendererInfo } from './renderers.ts'
 import type { BotLike } from '../../../types/adapter/bot.ts'
 
 interface CatalogOptions {
+  configured?: (id: string) => boolean
+  configError?: (key: string) => string | undefined
   bots?: () => readonly BotLike[]
   instanceOf?: (platform: string, id: string) => string | undefined
   installedDefinition: (id: string, source?: UserModule) => ModuleDef
@@ -28,13 +29,16 @@ interface CatalogOptions {
     enabled?: boolean
     baseEnabled?: boolean
     baseDisabled?: boolean
+    configured?: boolean
     useBuiltin?: boolean
     forkedFrom?: string
     removed?: boolean
   }
   isCoreModule?: (id: string) => boolean
   revision: () => number
+  publishedName?: (rec: ModuleRecord, name: string) => string
   registeredToolNames?: (rec: ModuleRecord, builder: unknown) => ReadonlySet<string> | undefined
+  servicesOf?: (id: string) => string[]
   commandsOf: (id: string) => string[]
 }
 
@@ -57,15 +61,19 @@ export function createModuleCatalog({
   isCoreModule = () => false,
   revision,
   commandsOf,
+  servicesOf = () => [],
   bots,
   instanceOf,
   registeredToolNames,
+  publishedName = (_, name) => name,
+  configured = () => true,
+  configError,
 }: CatalogOptions) {
   function health(id: string, kind?: string) {
     const state = serviceState?.(id) ?? (kind === 'service' ? 'untested' : undefined)
     const startupError = !live.has(id) && errors.get(id)?.message
     return {
-      configError: errors.get(id)?.invalidConfig ? startupError : undefined,
+      configError: configError?.(id) ?? (errors.get(id)?.invalidConfig ? startupError : undefined),
       serviceState: state && startupError ? 'failed' : state,
       serviceError: startupError || serviceError?.(id) || undefined,
     }
@@ -92,7 +100,7 @@ export function createModuleCatalog({
       ...[...new Set([...users.keys(), ...moduleIds])].filter((id) => !builtinDefs.has(id)).sort(),
     ]
     return ids
-      .filter((id) => !modCfg(id).removed)
+      .filter((id) => configured(id) && !modCfg(id).removed)
       .map((id) => {
         const b = builtinDefs.get(id)
         const u = users.get(id)
@@ -125,13 +133,13 @@ export function createModuleCatalog({
           sidebarIcon: def.sidebarIcon || u?.manifest?.sidebarIcon,
           navigationKind: (b ? def.kind : u?.manifest?.kind) || 'plugin',
           ...health(id, def.kind),
-          reusable: Boolean(def.reusable),
-          botScoped: def.botScoped !== false,
-          supportsFilter: def.kind !== 'adapter' && supportsPluginFilter(Boolean(b), def.filter),
+          reusable: def.reusable === true,
+          scoped: def.scoped === true,
           databaseBackend:
             typeof def.openDatabaseBackend === 'function' || id === 'shangxueink/database-jsonl',
           builtin: Boolean(b),
           locked: isCoreModule(id),
+          configured: m.configured !== false,
           builtinVersion: b?.version || '',
           hasUser: Boolean(u),
           localDevelopment: Boolean(u?.localDevelopment),
@@ -150,6 +158,7 @@ export function createModuleCatalog({
               error: errors.get(item.key)?.message || '',
               errors: item.errors,
               tools: toolNames(item),
+              services: servicesOf(item.key),
               commands: commandsOf(item.key),
               renderers: rendererInfo(item, connected, instanceOf),
               routes: [...routes]
@@ -187,6 +196,7 @@ export function createModuleCatalog({
           conflictWith: err?.conflictWith,
           errors: rec ? rec.errors : [],
           tools: rec ? toolNames(rec) : [],
+          services: rec ? servicesOf(id) : [],
           commands: commandsOf(id),
           renderers: rec && rendererInfo(rec, connected, instanceOf),
           routes: [...routes]
@@ -258,7 +268,7 @@ export function createModuleCatalog({
         for (const t of [].concat(r || [])) if (t?.name) names.add(withAuraToolPrefix(t.name))
       } catch (error) {}
     }
-    return [...names]
+    return [...names].map(name => publishedName(rec, name))
   }
 
   function summarizeModules() {
@@ -271,7 +281,7 @@ export function createModuleCatalog({
       ...liveIds,
     ])
     const modules = [...ids]
-      .filter((id) => !modCfg(id).removed)
+      .filter((id) => configured(id) && !modCfg(id).removed)
       .sort()
       .map((id) => {
         const b = builtinDefs.get(id)
@@ -304,12 +314,14 @@ export function createModuleCatalog({
           sidebarIcon: def.sidebarIcon || u?.manifest?.sidebarIcon,
           navigationKind: (b ? def.kind : u?.manifest?.kind) || 'plugin',
           ...health(id, def.kind),
-          reusable: Boolean(def.reusable),
-          botScoped: def.botScoped !== false,
+          reusable: def.reusable === true,
+          scoped: def.scoped === true,
           databaseBackend:
             typeof def.openDatabaseBackend === 'function' || id === 'shangxueink/database-jsonl',
           enabled,
+          baseDisabled: Boolean(m.baseDisabled),
           locked: isCoreModule(id),
+          configured: m.configured !== false,
           running: rec ? rec.source : null,
           instanceCount: instanceRecs.length,
           platforms: Array.isArray(def.platforms) ? def.platforms.map(String) : [],

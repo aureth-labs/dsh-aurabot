@@ -90,23 +90,18 @@ function setup(
 const types = (s) => s.calls.flatMap((c) => c.params.message || []).map((x) => x.type)
 const send = (s, args) => s.tool.execute({ target: 'group:9#qq/adapter-onebot', ...args })
 
-test('发送消息仅在当前账号能合成并投递语音时提供 voice 参数，文字始终可用', () => {
-  const tts = { speak() {}, configured: (chatId) => chatId === 'private:1#qq/adapter-onebot' }
-  function parameters(voice, enabled = true, capable = true) {
+test('发送消息按聊天路径上的语音渲染器和适配器能力提供 voice 参数，文字始终可用', () => {
+  function parameters(hasRenderer, capable = true) {
     const tools = chatToolsFor({
-      config: normalize({ voice: { enabled } }),
-      services: { voice },
-      bot: { supports: (type) => type !== 'voice' || capable },
+      config: normalize({ voice: { enabled: false } }),
+      renderer: { has: tag => hasRenderer && tag === 'voice' },
+      services: { voice: { speak() {} } },
+      bot: { supports: type => type !== 'voice' || capable },
     })
-    return tools.find((tool) => tool.name === 'aura-tool-send_message').parameters.properties
+    return tools.find(tool => tool.name === 'aura-tool-send_message').parameters.properties
   }
-  assert.ok(parameters(tts).voice)
-  for (const properties of [
-    parameters(undefined),
-    parameters(tts, false),
-    parameters(tts, true, false),
-    parameters({ ...tts, configured: () => false }),
-  ]) {
+  assert.ok(parameters(true).voice)
+  for (const properties of [parameters(false), parameters(true, false)]) {
     assert.ok(properties.text)
     assert.equal(properties.voice, undefined)
     assert.doesNotMatch(properties.text.description, /voice/)

@@ -1,6 +1,6 @@
+import { backgroundTurn } from '../../../../src/core/module/context/chat-policy.ts'
 import { createHash } from 'node:crypto'
 import { privacyScope } from '../../../../src/chat/memory-sharing.ts'
-import { activeProfile } from '../../../../src/core/service/profile-scope.ts'
 import { scopeOfRoom } from '../../../../src/core/bot/room.ts'
 import { requireModel } from '../../../../src/core/llm/availability.ts'
 import { openHarnessSession } from './reset-guard.ts'
@@ -23,6 +23,7 @@ import { createSessionModels } from './models.ts'
 import type { createSessionStore } from '../store/sessions.ts'
 
 export function createSessionManager({
+  instanceUuid = '',
   dsh,
   resolveBot,
   scope,
@@ -101,7 +102,9 @@ export function createSessionManager({
   }
 
   const systemChatId = (name, taskKey = '') => {
-    const suffix = String(taskKey || '')
+    const namespace = backgroundTurn.getStore()?.namespace
+    const suffix = namespace ? createHash('sha256').update(JSON.stringify([namespace, taskKey])).digest('hex').slice(0, 32)
+      : String(taskKey || '')
       .trim()
       .replace(/[^\w:-]/g, '')
       .slice(0, 32)
@@ -357,7 +360,6 @@ export function createSessionManager({
       entry.level === level,
     )
     const prevMode = (entry && entry.mode) || 'live'
-    const profilePersona = activeProfile()?.persona || ''
     const priorPersona = entry?.personas?.[mode]?.id || entry?.personaId
     const switched = !!entry && (entry.privacy !== privacy || entry.account?.selfId !== account.selfId || priorPersona !== pnow())
     const remembered = sameLevel && !switched
@@ -415,7 +417,6 @@ export function createSessionManager({
           account,
           updatedAt: Date.now(),
           privacy,
-          profilePersona,
           personaId: persona.id,
           personas: { ...(sameLevel && !switched ? rec.personas : {}), [mode]: persona },
           sessionId: sid,
@@ -458,8 +459,9 @@ export function createSessionManager({
   }
 
   const { targetModel, resolveTarget, keyOf, applyModel } = createSessionModels({
+    instanceUuid,
+    accountFor,
     dsh,
-    resolveBot,
     getConfig,
     availableModels,
     hooks,

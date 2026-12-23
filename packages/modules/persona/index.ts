@@ -1,3 +1,4 @@
+import { Schema } from '../../../src/core/config/shape/schema.ts'
 import { boundPersona } from '../../../src/persona/bindings.ts'
 import {
   composePersonaBody,
@@ -93,17 +94,23 @@ export async function loadPersonaReferenceImages(opts: {
   }
 }
 
+export const scoped = true
+export const reusable = true
+export const Config = Schema.object({
+  personaId: Schema.string().title('人格卡 ID').description('留空时沿用上级人格或默认绑定'),
+})
 export const name = '人格'
-export const usage = '选择或编辑人格卡，设置机器人在对话中使用的名字和人格内容。'
-export const botScoped = false
+export const usage = '选择或编辑人格卡，设置机器人在对话中使用的名字和人格内容。停用后不注入该人格的提示词。'
 export function apply(ctx: PluginContext) {
+  const selected = ctx.config?.personaId?.trim()
+  ctx.chat.providePolicy({ personaId: selected || null })
   ctx.prompt.section('appearance',
     '【人设参考图】严禁调用文件读取、搜索或终端工具去查看你自己的人格设定文件或本地人设图；仅当你确实需要核对自己的外貌设定（例如对方发图询问画里是不是你或询问外貌细节）时，才按需调用 aura-tool-persona_view_reference_images（未提供时先加载 persona） 读取当前人格参考图，普通闲聊和表情包不要调用。',
   )
   const teach = createPersonaTeaching(ctx)
   ctx.prompt.section('supplement', (where) => {
     if (!['group', 'private'].includes(where.target?.type)) return ''
-    const id = personaScope.getStore() || boundPersona(ctx.root.config, where.target)
+    const id = where.personaId || personaScope.getStore() || boundPersona(ctx.root.config, where.target)
     const group = where.target.type === 'group' ? readPersonaSupplement(String(id), where.target) : ''
     return [
       group && '【本群人格补全】\n' + renderPersonaText(group),
@@ -114,7 +121,7 @@ export function apply(ctx: PluginContext) {
   const service: PersonaService = {
     current(target) {
       const config = ctx.root.config
-      const card = currentPersona(target ? boundPersona(config, target) : personaNow(config))
+      const card = currentPersona(ctx.config?.personaId?.trim() || (target ? boundPersona(config, target) : personaNow(config)))
       return card
         ? { id: card.id, name: card.name, body: renderPersonaText(composePersonaBody(card, target)) }
         : { id: '', name: 'AuraBot', body: '' }
@@ -136,7 +143,7 @@ export function apply(ctx: PluginContext) {
           },
           required: ['action'],
           execute: async ({ action, messageId }) => {
-            const active = currentPersona(boundPersona(ctx.root.config, where.target))
+            const active = currentPersona(where.personaId || boundPersona(ctx.root.config, where.target))
             if (!active) return { ok: false, message: '未找到当前人格卡' }
             if (action === 'teach') {
               return teach(
@@ -144,6 +151,7 @@ export function apply(ctx: PluginContext) {
                 where.sourceMessage ? where : where.session,
                 String(messageId || ''),
                 where.selfId || where.session?.selfId,
+                where.personaId,
               )
             }
             if (action !== 'get') return { ok: false, message: '仅支持 get 或 teach。' }
@@ -192,7 +200,7 @@ export function apply(ctx: PluginContext) {
           },
           execute: async ({ limit }) => {
             const config = ctx.root.config
-            const personaId = where.target ? boundPersona(config, where.target) : personaNow(config)
+            const personaId = where.personaId || (where.target ? boundPersona(config, where.target) : personaNow(config))
             const active = currentPersona(personaId)
             if (!active) return { ok: false, message: '未找到当前可用的人格卡' }
             return loadPersonaReferenceImages({

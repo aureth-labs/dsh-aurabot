@@ -1,6 +1,5 @@
 import { timeZoneId } from '../../support/time/time-zone.ts'
 import { normalizeVolcanoCloneModel } from '../shape/volcano.ts'
-import { profileError } from '../runtime-profiles.ts'
 import { normalizeRanges } from '../../bot/adapter-range.ts'
 import { isPluginImageProvider } from '../shape/imagegen.ts'
 import { LEGACY_SATORI_PLATFORMS } from './satori-platform.ts'
@@ -15,9 +14,7 @@ import type { RawPools } from './key-pool.ts'
 import { normalizeMemberFilter } from '../../../chat/inbound/filter/member-filter.ts'
 import { normalizeChatEfforts } from '../chat-effort.ts'
 import { normalizeChatModels } from '../chat-model.ts'
-import { normalizeBotOverrides } from '../bot-overrides.ts'
 import { normalizeCommandOverrides } from '../../pipeline/overrides.ts'
-import { normalizePluginFilters } from '../../module/filter.ts'
 import { inputWaitLimit, normalizeInputWait, normalizeRoomSettings } from '../../../chat/policy/room-settings.ts'
 import { DEFAULT_GROUP_POLICY } from '../../../chat/policy/rules/group.ts'
 import { LEVELS } from '../../../chat/policy/rules/access.ts'
@@ -140,17 +137,7 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
     enabled: bool(c.conversationContext?.enabled, false),
   }
   if (!isObj(c.persona)) c.persona = structuredClone(DEFAULTS.persona)
-  c.persona.bindings = Array.isArray(c.persona.bindings)
-    ? c.persona.bindings.filter(
-        (row) =>
-          row &&
-          typeof row.platform === 'string' &&
-          row.platform &&
-          typeof row.persona === 'string' &&
-          /^[a-zA-Z0-9_-]{1,40}$/.test(row.persona) &&
-          typeof row.botId === 'string' && row.botId.trim() && !row.type && !row.id,
-      )
-    : []
+  delete (c.persona as RawConfig).bindings
   c.owners = ownersOf(raw || {})
   c.approvalNotify = bool(c.approvalNotify, true)
   c.notice = normalizeNotice(raw?.notice)
@@ -951,8 +938,8 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
   br.forceOverwrite = bool(br.forceOverwrite, false)
   if (!isObj(c.modules)) c.modules = {}
   c.modules[sandboxAdapterId] = {
-    ...(isObj(c.modules[sandboxAdapterId]) ? c.modules[sandboxAdapterId] : {}),
     enabled: true,
+    ...(isObj(c.modules[sandboxAdapterId]) ? c.modules[sandboxAdapterId] : {}),
   }
   for (const [id, m] of Object.entries(c.modules)) {
     if (!isObj(m)) {
@@ -978,7 +965,7 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
       if (LEGACY_SATORI_PLATFORMS.includes(String(settings.platform))) settings.platform = 'satori'
       const platform = String(settings.platform || inherited)
       if (!['satori', 'qq'].includes(platform)) return
-      for (const row of [...c.owners, ...(c.persona.bindings || [])]) {
+      for (const row of c.owners) {
         if (
           row.botId === botId &&
           (LEGACY_SATORI_PLATFORMS.includes(row.platform) ||
@@ -1009,19 +996,23 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
     delete outbound.keywords
   }
   for (const k of Object.keys(c.ext)) if (!isObj(c.ext[k])) delete c.ext[k]
-  c.botOverrides = normalizeBotOverrides(c.botOverrides)
   c.commands = normalizeCommandOverrides(c.commands)
-  c.runtimeProfiles ??= []
-  const invalidProfile = profileError(c.runtimeProfiles)
-  if (invalidProfile) throw Error(invalidProfile)
+  delete (c as RawConfig).botOverrides
+  delete (c as RawConfig).runtimeProfiles
+  delete c.ext['group-roles']
+  delete c.modules['group-roles']
   c.adapterRanges = normalizeRanges(c.adapterRanges)
-  c.pluginFilters = normalizePluginFilters(c.pluginFilters)
+  delete (c as RawConfig).pluginFilters
   delete (c as RawConfig).toolLoading
   c.safeMode = bool(c.safeMode, false)
   c.bridge.dshTools = bool(c.bridge.dshTools, false)
   c.bridge.http = bool(c.bridge.http, false)
   c.bridge.token = String(c.bridge.token || '')
   if (!['whitelist', 'owner'].includes(c.bridge.allowTargets)) c.bridge.allowTargets = 'whitelist'
+  if (raw?.canvasInitialized === true) {
+    for (const id of Object.keys(c.modules))
+      if (!Object.hasOwn(isObj(raw.modules) ? raw.modules : {}, id)) delete c.modules[id]
+  }
   c.chatRooms = normalizeRoomSettings(c.chatRooms)
   return c
 }

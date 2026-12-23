@@ -14,7 +14,6 @@ import {
   type BotMoodRow,
   type BotOwnerOption,
 } from '../../core/ui/bot-mood.ts'
-import { boundPersona } from '../../../src/persona/bindings.ts'
 import { resetAccount, resetAccounts, resetTargets } from '../../core/ui/reset-accounts.ts'
 import { confirmAction } from '../../core/ui/dialog.ts'
 import { useState, useEffect, useRef, Fragment } from '../../core/ui/react.ts'
@@ -23,7 +22,6 @@ import { timeAgo } from '../../core/ui/format.ts'
 import { modOn } from '../../core/nav.ts'
 import { LogLine } from '../../core/log.ts'
 import { Btn, Card, Empty, Select, Switch } from '../../core/ui/ui.ts'
-import { avatarSrc } from '../workspace/client.ts'
 import { ManageTools } from '../manage/Panel.tsx'
 import { UsageSummary } from './usage.ts'
 import { ModelAvailability } from '../../core/ui/ModelAvailability.tsx'
@@ -120,7 +118,7 @@ function UpdateNotes({ st, toast }) {
             {upd.releases && <a href={upd.releases} target="_blank" rel="noopener noreferrer">查看变更 ↗</a>}
           </div>}
           <div className="ab-flex ab-version-actions">
-            <span>{source ? '本地源码' : upd.channel === 'development' ? '开发版通道' : upd.channel === 'stable' ? '稳定版通道' : '更新检查'}
+            <span>{source ? '本地源码' : upd.channel === 'development' ? '开发版通道' : upd.channel === 'canvas' ? 'Canvas 实验版' : upd.channel === 'stable' ? '稳定版通道' : '更新检查'}
               {upd.message && ' · ' + upd.message}</span>
             <Btn small kind="ghost" disabled={checking || installing || installed} onClick={() => refresh(true)}>
               {checking ? '检查中…' : '检查更新'}
@@ -485,11 +483,7 @@ function stageSlides(st) {
   )
   if (!rows.length) return [{ key: 'default', persona: fallback, row: null }]
   return rows.map((row) => {
-    const target = { platform: row.platform, botId: row.instanceId, type: 'group' as const, id: '' }
-    let persona = boundPersona(cfg, target)
-    if (persona === fallback && row.id && row.id !== row.instanceId)
-      persona = boundPersona(cfg, { ...target, botId: row.id })
-    return { key: JSON.stringify([row.instanceId, row.platform, row.id]), persona, row }
+    return { key: JSON.stringify([row.instanceId, row.platform, row.id]), persona: fallback, row }
   })
 }
 
@@ -612,7 +606,9 @@ function Stage({ st, version, go, runState, toggleRuntime }) {
 
   const ownPortrait = !row?.avatar && (slide.persona === cfg.persona?.current || !slide.persona)
   const fallback = '/aurabot/api/avatar?default=1'
-  const portrait = row?.avatar || (ownPortrait ? avatarSrc(st) : fallback)
+  const portrait = row?.avatar || (slide.persona
+    ? '/aurabot/api/persona/look/image?id=' + encodeURIComponent(slide.persona)
+    : fallback)
   const rows = slides.map((item) => item.row).filter(Boolean)
   const online = rows.filter((item) => item.stage === 'connected').length
   return (

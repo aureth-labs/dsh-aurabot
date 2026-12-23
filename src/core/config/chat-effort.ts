@@ -3,8 +3,20 @@ export const effortId = (value) => typeof value === 'string' && /^[^\s\p{C}]{1,8
 export const chatKey = /^(private|group|channel):[^#]+#[^/]+\/.+$/
 export const modelKey = ({ provider, model }) => JSON.stringify([provider, model])
 
+// 只在宿主内部传递归属，不能将账号或实例标识作为模型参数发给供应商。
+const effortScope = Symbol('effortScope')
+export function bindEffortScope<T extends object>(selection: T, chatUuid: string, selfId: string, service: string) {
+  if (chatUuid && selfId) Object.defineProperty(selection, effortScope, { value: [chatUuid, selfId, service] })
+  return selection
+}
+
+export function effortKey(selection) {
+  const scope = selection[effortScope]
+  return scope ? JSON.stringify([selection.provider, selection.model, ...scope]) : modelKey(selection)
+}
+
 export function chatEffortFor(cfg, chatId, model) {
-  return model ? cfg.chatEfforts?.[chatId]?.[modelKey(model)] : undefined
+  return model ? cfg.chatEfforts?.[chatId]?.[effortKey(model)] : undefined
 }
 
 export function normalizeChatEfforts(raw) {
@@ -24,7 +36,7 @@ export function normalizeChatEfforts(raw) {
 export function saveEffort(cfg, chatId, model, effort, setConfig) {
   const chatEfforts = { ...cfg.chatEfforts }
   const models = { ...chatEfforts[chatId] }
-  const key = modelKey(model)
+  const key = effortKey(model)
   if (effort) models[key] = effort
   else delete models[key]
   if (Object.keys(models).length) chatEfforts[chatId] = models

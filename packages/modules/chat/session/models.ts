@@ -1,16 +1,18 @@
-import { roomKey, roomOf } from '../../../../src/core/bot/room.ts'
+import { roomKey } from '../../../../src/core/bot/room.ts'
 import { defaultModel, pickReasoningEffort } from '../../../../src/core/llm/index.ts'
 import { resolveChatModel } from '../../../../src/core/config/chat-model.ts'
-import { chatEffortFor } from '../../../../src/core/config/chat-effort.ts'
+import { chatPolicy } from '../../../../src/core/module/context/chat-policy.ts'
+import { bindEffortScope, chatEffortFor } from '../../../../src/core/config/chat-effort.ts'
 
 export function createSessionModels({
+  instanceUuid = '',
+  accountFor = undefined,
   dsh,
   getConfig,
   availableModels,
   hooks,
   controller,
   log,
-  resolveBot,
 }) {
   function targetModel(sessionChat) {
     const target = sessionChat?.roomTarget
@@ -32,11 +34,9 @@ export function createSessionModels({
       : null
 
     try {
-      const room = target || roomOf(chat?.chatId)
-      const account = resolveBot?.(room?.botId || chat?.botId, room?.platform || chat?.platform)
       const r = resolveChatModel(
         cfg,
-        { ...chat, platform: account?.platform ?? chat?.platform, botId: account?.id ?? chat?.botId, selfId: account?.selfId ?? chat?.selfId },
+        chat,
         typeof availableModels === 'function' ? availableModels() : null,
       )
       if (r)
@@ -49,11 +49,15 @@ export function createSessionModels({
     if (hooks?.model && chat) {
       try {
         const r = hooks.model(sel, chat)
-        if (r && r.provider && r.model) sel = { reasoningEffort: '', ...r }
+        if (r && r.provider && r.model) sel = { ...r, reasoningEffort: r.reasoningEffort || cfg.model.reasoningEffort || '' }
       } catch (error) {}
     }
-    const effort = chatEffortFor(cfg, chat?.chatId, sel)
-    return sel && effort ? { ...sel, reasoningEffort: effort } : sel
+    if (!sel || !chat?.chatId) return sel
+    const account = accountFor?.(chat)
+    bindEffortScope(sel, instanceUuid, account?.selfId, chatPolicy.getStore()?.modelInstance ?? 'llm')
+    const effort = chatEffortFor(cfg, chat.chatId, sel)
+    if (effort) sel.reasoningEffort = effort
+    return sel
   }
 
   async function resolveTarget(chat, t = targetModel(chat)) {

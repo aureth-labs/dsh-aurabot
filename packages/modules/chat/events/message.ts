@@ -1,4 +1,5 @@
-import { bindProfile } from '../../../../src/core/service/profile-scope.ts'
+import { chatPolicy } from '../../../../src/core/module/context/chat-policy.ts'
+import { captureTarget } from '../../../../src/core/bot/target-scope.ts'
 import { isSandboxBot } from '../../../../src/core/config/owners.ts'
 import { toolSourceFields } from '../../../../src/core/llm/tool-source.ts'
 import { creationNotice, permits } from '../../../../src/core/config/permissions.ts'
@@ -10,10 +11,9 @@ import { mediaLimits } from '../../../../src/core/message/media/limits.ts'
 import { boundPersona } from '../../../../src/persona/bindings.ts'
 import {
   personaScope,
-  sessionGroupPolicy,
-  sessionWakeWords,
+  personaGroupPolicy,
+  personaWakeWords,
 } from '../../../../src/persona/personas.ts'
-import { configForBot } from '../../../../src/core/config/bot-overrides.ts'
 import { parseInbound } from './parse.ts'
 import {
   checkAllowed,
@@ -52,15 +52,15 @@ export function createIncomingMessages({
   const { info: quotedInfo, images: quoteImages } = quotes
   const { stats, logChat, refreshFriends, repliedToBot } = conversation
 
-  function onMessage(session, quoteDeleted = false) {
+  function onMessage(session, quoteDeleted = false, requested = consumeTurnRequest(session)) {
     const personaId =
       personaScope.getStore() ||
       (session.target ? boundPersona(getConfig(), session.target, session.userId) : '') ||
       pnow()
     const receivedAt = Date.now()
     const run = () =>
-      personaScope.run(personaId, () => onPersonaMessage(session, quoteDeleted, receivedAt))
-    const scoped = bindProfile(getConfig(), session.target)
+      personaScope.run(personaId, () => onPersonaMessage(session, quoteDeleted, receivedAt, requested))
+    const scoped = captureTarget(session.target).run
     const dispatch = () => scoped(() =>
       session.target ? chatSettingsScope.run(chatSettingsKey(session.target), run) : run())
 
@@ -73,7 +73,7 @@ export function createIncomingMessages({
     })
   }
 
-  async function onPersonaMessage(session, quoteDeleted: boolean, receivedAt: number) {
+  async function onPersonaMessage(session, quoteDeleted: boolean, receivedAt: number, requested: boolean) {
     if (isDisposed()) return
     const account = currentMedia()
     const self = String(session.bot?.selfId || '')
@@ -124,7 +124,7 @@ export function createIncomingMessages({
     let groupEntry = null
     if (allowed.allowed && msg.kind === 'group') {
       const buf = groupBuf.get(msg.chatId) || []
-      const voiceCfg = configForBot(cfg, 'voice', msg.chatId)
+      const voiceCfg = cfg.voice
       const entryText = msg.text || (!voiceCfg.asr && msg.records.length ? '[发来一条语音]' : '')
       groupEntry = {
         t: now,
@@ -274,7 +274,7 @@ export function createIncomingMessages({
       msg.kind === 'group' &&
       groupResponseMode(getConfig(), msg.groupId, msg) === 'chat' &&
       groupEntry &&
-      configForBot(cfg, 'voice', msg.chatId).asr &&
+      cfg.voice.asr &&
       msg.records.length
     ) {
       groupEntry.voicePromise = transcribe(msg)
@@ -330,8 +330,8 @@ export function createIncomingMessages({
     }
     let mode = 'must'
     if (msg.kind === 'group') {
-      const effectiveWakeWords = sessionWakeWords(cfg, session.target, msg.userId)
-      const personaGroup = sessionGroupPolicy(cfg, session.target, msg.userId)
+      const effectiveWakeWords = personaWakeWords(cfg, pnow())
+      const personaGroup = personaGroupPolicy(cfg, pnow())
       const basePolicy = policyFor(
         { ...cfg.group, ...personaGroup, wakeWords: effectiveWakeWords },
         cfg.group.overrides,
@@ -366,7 +366,7 @@ export function createIncomingMessages({
         await logIncoming()
         return
       }
-      const pluginCall = consumeTurnRequest(session) && pace !== 'quiet' && !msg.atOthers
+      const pluginCall = requested && pace !== 'quiet' && !msg.atOthers
       const pol = {
         ...pol0,
         wakeWords: triggers.name === false ? [] : pol0.wakeWords,
@@ -378,6 +378,7 @@ export function createIncomingMessages({
         msg.botId,
         personaScope.getStore() || pnow(),
         msg.chatId,
+        chatPolicy.getStore()?.signature,
       ])
       const pending = turnGuard.pending.get(msg.chatId)
       const batches = [pending, ...(pending?.following || []), turnGuard.busyTurns.get(msg.chatId)]
@@ -498,7 +499,7 @@ export function createIncomingMessages({
     if (msg.kind === 'private') void maybeReact(msg)
     let text = msg.text
     const voiceText =
-      configForBot(cfg, 'voice', msg.chatId).asr && msg.records.length
+      cfg.voice.asr && msg.records.length
         ? groupEntry?.voicePromise
           ? await groupEntry.voicePromise
           : await transcribe(msg)
@@ -607,6 +608,7 @@ export function createIncomingMessages({
         kind: msg.kind,
         userId: msg.userId,
         groupId: msg.groupId,
+        ...(session.guildId && { guildId: session.guildId }),
         nickname: msg.nickname,
         ...(session.replyTo && { replyTo: session.replyTo }),
       },

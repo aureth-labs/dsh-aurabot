@@ -134,6 +134,7 @@ const toolFeatures: Record<string, Feature> = {
   generate_video: 'media',
   song_cover: 'media',
   grant_user_authority: 'grants',
+  inspect_tool_config: 'management',
   group_settings: 'management',
   set_chat_activity: 'management',
   set_chat_effort: 'management',

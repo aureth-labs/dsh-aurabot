@@ -1,8 +1,8 @@
+import { canvasTree } from '../../../../src/core/config/state/files.ts'
+import { indexTree } from '../../../../src/core/config/canvas/tree.ts'
 import { oneBotAccountId } from '../../../../src/core/config/state/onebot.ts'
-import { pruneBotOverridesForAdapter } from '../../../../src/core/config/bot-overrides.ts'
 import { type OwnerPairing } from '../../../../src/core/bot/owner-pairing.ts'
 import { discoverSatoriLogins, satoriEndpoints } from '../../../adapters/satori/src/client.ts'
-import { listPersonas } from '../../../../src/persona/personas.ts'
 import { randomUUID } from 'node:crypto'
 import { rmSync } from 'node:fs'
 import { accountFile, readSession, writeSession } from '../../../modules/bilibili/session.ts'
@@ -42,6 +42,16 @@ function record(value: unknown): Data {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Data) : {}
 }
 const fail = (message: string) => ({ ok: false, message })
+
+// 扫码可能跨越多次配置变更。连接只能落到发起引导的那一份配置，不能在根补建新账号。
+function reservedSlot(value: unknown, moduleId: string) {
+  const { id, groupId } = record(value)
+  const tree = canvasTree()
+  const entry = tree.instances.find(row => row.id === id && row.moduleId === moduleId && row.groupId === groupId)
+  if (!entry || !indexTree(tree).active.has(entry.id)) return
+  return entry
+}
+const expiredSlot = () => fail('目标配置已变更或所在分组已关闭，请返回原分组重新接入。')
 export function registerConnectionRoutes({
   pairing,
   http,
@@ -223,10 +233,11 @@ export function registerConnectionRoutes({
   })
   http.route('/panel/qq-notrainmeow/inject', async (req) => {
     if (req.method !== 'POST') return fail('请使用 POST')
-    const { pid, requestId } = record(await http.readBody(req))
+    const { pid, requestId, reserved } = record(await http.readBody(req))
     const numericPid = Number(pid)
     if (!Number.isFinite(numericPid) || numericPid <= 0) return fail('无效的 QQ 进程 PID')
     try {
+      if (reserved !== undefined && !reservedSlot(reserved, 'adapter-onebot')) return expiredSlot()
       const injected = await nrm.inject(numericPid)
       const connected = (await connectAccount({
         adapterId: 'adapter-onebot',
@@ -234,7 +245,7 @@ export function registerConnectionRoutes({
         phase: 'connect',
         newAccount: true,
         revise: true,
-        requestId,
+        requestId, reserved,
         settings: {
           selfId: injected.uin,
           connectionMode: 'notrainmeow',
@@ -270,8 +281,9 @@ export function registerConnectionRoutes({
   for (const { path, adapterId, platform, scans } of scanRoutes)
     http.route(path, async (req) => {
       if (req.method !== 'POST') return fail('请使用 POST')
-      const { action, ticket, requestId } = await http.readBody(req)
+      const { action, ticket, requestId, reserved } = await http.readBody(req)
       if (action === 'start') {
+        if (reserved !== undefined && !reservedSlot(reserved, adapterId)) return expiredSlot()
         const onConnected = (scanTicket: string) =>
           connectAccount({
             adapterId,
@@ -279,7 +291,7 @@ export function registerConnectionRoutes({
             phase: 'connect',
             newAccount: true,
             revise: true,
-            requestId,
+            requestId, reserved,
             scanTicket,
           })
         return {
@@ -409,38 +421,18 @@ export function registerConnectionRoutes({
       scope.botId &&
       botIds.has(scope.botId) &&
       (scope.botId === instance || platforms.has(scope.platform))
-    const bots = { ...cfg.chatModels?.bots }
-    const pendingBots = { ...cfg.chatModels?.pendingBots }
-    delete pendingBots[instance]
-    for (const key of Object.keys(bots)) {
-      if (!key.startsWith('[')) continue
-      try {
-        const [platform, botId] = JSON.parse(key)
-        if (removedScope({ platform, botId })) delete bots[key]
-      } catch {}
-    }
-    const botOverrides = pruneBotOverridesForAdapter(cfg.botOverrides, {
-      adapterInstance: instance,
-      matchesScope: removedScope,
-    })
     const adapterRanges = { ...cfg.adapterRanges }
     delete adapterRanges[instance]
+    const ext = { ...cfg.ext, [id]: settings }
+    if (baseDisabled && !remaining.length) {
+      delete modules[id]
+      delete ext[id]
+    }
     setConfig({
       ...cfg,
       modules,
       adapterRanges,
-      runtimeProfiles: (cfg.runtimeProfiles || []).map(profile => ({
-        ...profile, bindings: profile.bindings.filter(binding => !removedScope(binding)),
-      })),
-      botOverrides,
-      chatModels: { ...cfg.chatModels, bots, pendingBots },
-      ext: { ...cfg.ext, [id]: settings },
-      ...(cfg.persona && {
-        persona: {
-          ...cfg.persona,
-          bindings: (cfg.persona.bindings || []).filter((row) => !removedScope(row)),
-        },
-      }),
+      ext,
       ...(cfg.inboundAccess && {
         inboundAccess: {
           ...cfg.inboundAccess,
@@ -508,22 +500,10 @@ export function registerConnectionRoutes({
       body.phase !== undefined &&
       (body.newAccount !== true ||
         !requestId ||
-        !['connect', 'persona'].includes(String(body.phase)))
+        body.phase !== 'connect')
     )
       return fail('接入步骤无效')
-    let setupModel: { provider: string; model: string } | undefined
-    if (body.setupModel !== undefined) {
-      const { provider, model } = record(body.setupModel)
-      if (
-        body.newAccount !== true ||
-        typeof provider !== 'string' ||
-        typeof model !== 'string' ||
-        Boolean(provider) !== Boolean(model) ||
-        [provider, model].some((v) => v.length > 512 || /[\p{Cc}]/u.test(v))
-      )
-        return fail('所选模型无效')
-      setupModel = { provider, model }
-    }
+    if (body.setupModel !== undefined) return fail('请在分组中配置模型')
     if (body.newAccount === true) {
       if (adapter.id === sandboxAdapterId) return fail('请在聊天沙盒的插件设置中管理本地机器人')
       if (
@@ -531,12 +511,7 @@ export function registerConnectionRoutes({
         (!Array.isArray(body.ownerIds) || body.ownerIds.length > 0)
       )
         return fail('请在机器人上线后通过私聊绑定主人')
-      if (
-        body.phase !== 'connect' &&
-        (typeof body.persona !== 'string' ||
-          !listPersonas().some((card) => card.id === body.persona))
-      )
-        return fail('请选择可用的角色卡')
+      if (body.persona !== undefined) return fail('请在分组中配置人格')
     }
     if (instance && (!adapter.reusable || !INSTANCE_RE.test(instance)))
       return fail('此适配器不支持该实例名')
@@ -555,7 +530,6 @@ export function registerConnectionRoutes({
     )
       return fail('请通过扫码设置哔哩哔哩登录账号')
     if (
-      body.phase !== 'persona' &&
       body.newAccount === true &&
       id === 'adapter-onebot' &&
       !body.scanTicket &&
@@ -564,7 +538,7 @@ export function registerConnectionRoutes({
       return fail('请填写用于核对网关的机器人 QQ 号')
     const keys = new Set(adapter.fields.map((f) => f.key))
     if (id === 'adapter-onebot' && keys.has('connectionMode') &&
-        body.newAccount && body.phase !== 'persona' && !input.connectionMode)
+        body.newAccount && !input.connectionMode)
       input.connectionMode = 'external'
     if (Object.keys(input).some((key) => !keys.has(key))) return fail('含有适配器未声明的配置项')
     if (keys.has('platform')) input.platform = platform
@@ -572,9 +546,11 @@ export function registerConnectionRoutes({
     const rows = Array.isArray(old.instances) ? old.instances.map(record) : []
     const baseTaken =
       !cfg.modules[id]?.baseDisabled &&
-      (adapterRegistry.connections().some((r) => r.instance === id) ||
+      (cfg.modules[id]?.instanceBotIds?.includes(id) ||
+        adapterRegistry.connections().some((r) => r.instance === id) ||
         adapter.fields.some((f) => Object.hasOwn(old, f.key)) ||
         cfg.modules[id]?.enabled === true)
+    if (body.reserved !== undefined && (body.newAccount !== true || !requestId || instance)) return expiredSlot()
     let revising = false
     if (body.newAccount === true && typeof requestId === 'string') {
       const prior = rows.find(
@@ -586,19 +562,23 @@ export function registerConnectionRoutes({
           : prior
             ? instanceKey(id, String(prior.id))
             : ''
-      if (body.phase === 'persona' && replay && body.instanceKey === replay) {
-        const savedPlatform = record(prior?.config || old).platform
-        if (savedPlatform && savedPlatform !== platform) return fail('接入平台已改变')
-        const botId = oneBotAccountId(replay, cfg.modules[id]?.legacyOneBotInstances)
-        const bindings = cfg.persona.bindings.filter(
-          (b) => !(b.platform === platform && b.botId === botId && !b.type),
-        )
-        bindings.push({ platform, botId, persona: String(body.persona) })
-        if (!isDeepStrictEqual(bindings, cfg.persona.bindings))
-          setConfig({ ...cfg, persona: { ...cfg.persona, bindings } })
-        return { ok: true, instance: replay, platform }
+      if (body.reserved !== undefined) {
+        const slot = reservedSlot(body.reserved, id)
+        if (!slot) return expiredSlot()
+        const key = slot.instance ? instanceKey(id, slot.instance) : id
+        if (replay && replay !== key) return expiredSlot()
+        if (!replay) {
+          const entry = slot.instance ? rows.find(r => r.id === slot.instance) : undefined
+          const existing = slot.instance ? record(entry?.config) : old
+          if (slot.enabled !== false || (slot.instance && !entry) ||
+              !cfg.modules[id]?.instanceBotIds?.includes(key) ||
+              adapter.fields.some(f => Object.hasOwn(existing, f.key) &&
+                !isDeepStrictEqual(existing[f.key], f.default)) ||
+              cfg.owners.some(owner => owner.botId === key)) return expiredSlot()
+          instance = slot.instance
+          revising = true
+        }
       }
-      if (body.phase === 'persona') return fail('接入会话已改变，请返回连接参数重新确认')
       if (replay && !body.revise) return { ok: true, instance: replay, platform }
       if (replay) {
         if (
@@ -679,23 +659,9 @@ export function registerConnectionRoutes({
     const key = instance ? instanceKey(id, instance) : id
     if (body.newAccount === true) {
       next.setupGuideDismissed = true
-      if (setupModel) {
-        if (setupModel.model) next.chatModels.pendingBots[key] = setupModel
-        else delete next.chatModels.pendingBots[key]
-      }
       next.modules[id].instanceBotIds = [
         ...new Set([...(cfg.modules[id]?.instanceBotIds || []), key]),
       ]
-      const botId = oneBotAccountId(key, cfg.modules[id]?.legacyOneBotInstances)
-      if (body.phase !== 'connect') {
-        const bindings = (cfg.persona.bindings || []).filter(
-          (b) => !(b.platform === platform && b.botId === botId && !b.type),
-        )
-        next.persona = {
-          ...next.persona,
-          bindings: [...bindings, { platform, botId, persona: String(body.persona) }],
-        }
-      }
     }
     const file = sessionCookie && accountFile(String(input.selfId))
     const previousCookie = file && readSession(file)

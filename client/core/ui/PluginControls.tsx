@@ -1,11 +1,11 @@
 import React from './react.ts'
-import { confirmRemoval } from './dialog.ts'
-import { pluginEnabled, pluginTab } from '../nav.ts'
+import { ActionIcon } from './ActionIcon.tsx'
+import { askText, confirmRemoval } from './dialog.ts'
+import { pluginTab } from '../nav.ts'
 import { useState } from './react.ts'
-import { Btn, Select, Switch } from './ui.ts'
+import { Btn, Select } from './ui.ts'
 import { ScriptTakeover, scriptSlots, useLocalScripts } from './script-takeover.ts'
 import { post } from '../api/api.ts'
-import type { BotScopeOption } from '../../tabs/system/BotScopeBar.tsx'
 
 export function ConflictNotice({ mod, go }) {
   if (!mod?.conflictWith) return null
@@ -23,39 +23,32 @@ export function ConflictNotice({ mod, go }) {
 }
 
 export function PluginControls({
-  mod,
+  mod, canvas, rename, title,
   instance,
   probeService,
   st,
-  draft = undefined,
-  setDraft,
   toast,
   onModuleChange,
   reload,
   go,
-  changePlugin,
-  botScopeOptions = undefined,
-  botScopeKey = '',
-  onSelectBotScope = undefined,
-  onAddBotScope = undefined,
-  onRemoveBotScope = undefined,
+  connect,
+  copyConfiguration,
+  removeConfiguration,
 }: {
   mod: any
+  canvas: any
+  rename: any
+  title: string
   instance?: string
   probeService?: any
   st: any
-  draft?: any
-  setDraft?: any
   toast: any
   onModuleChange: any
   reload: any
   go: any
-  changePlugin: any
-  botScopeOptions?: BotScopeOption[]
-  botScopeKey?: string
-  onSelectBotScope?: (key: string) => void
-  onAddBotScope?: (opt: BotScopeOption) => void
-  onRemoveBotScope?: (key: string) => void
+  connect?: () => void
+  copyConfiguration?: any
+  removeConfiguration?: any
 }) {
   const [busy, setBusy] = useState(false)
   const [account, setAccount] = useState('')
@@ -83,27 +76,23 @@ export function PluginControls({
   }
   const slot = scriptSlots[mod.id]
   const scripts = useLocalScripts(Boolean(slot), st.config?.local)
-  const reusableAdapter = Boolean(mod.reusable && mod.kind === 'adapter')
-  const savedInstances = Array.isArray(st.config?.ext?.[mod.id]?.instances)
-    ? st.config.ext[mod.id].instances
-    : []
-  const savedInstance = instance ? savedInstances.find((row) => row.id === instance) : null
-  const switchOn = reusableAdapter
-    ? instance
-      ? pluginEnabled(mod) && savedInstance?.enabled !== false
-      : pluginEnabled(mod) && mod.baseEnabled !== false
-    : pluginEnabled(mod)
-  const switchLabel = reusableAdapter
-    ? instance || savedInstances.length > 0
-      ? '启用此实例'
-      : '插件总开关'
-    : instance
-      ? '整个插件'
-      : '插件总开关'
-  const toggle = async (enabled) => {
+  const actions = canvas.pluginActions({ ...mod, instance })
+  const toggle = async () => {
+    setBusy(true)
+    try { await actions.toggle() } finally { setBusy(false) }
+  }
+  const editName = async () => {
+    const value = await askText('侧栏显示名称', title)
+    if (value !== null) rename(instance ? mod.id + '@' + instance : mod.id, value.trim() || null)
+  }
+  const canUninstall = !instance && mod.hasUser && !mod.localDevelopment && !mod.locked &&
+    !(mod.builtin && mod.kind === 'adapter')
+  const canCopy = mod.reusable && copyConfiguration
+  const canRemove = !mod.locked && removeConfiguration
+  async function edit(action) {
     setBusy(true)
     try {
-      await changePlugin(mod, enabled, instance || '')
+      await action({ ...mod, instance })
     } catch (error) {
       toast(error.message, 'err')
     } finally {
@@ -131,8 +120,9 @@ export function PluginControls({
     }
   }
   return (
-    <div className="ab-plugin-controls">
+    <div className="ab-plugin-controls ab-action-strip">
       <ConflictNotice mod={mod} go={go} />
+      {connect && <ActionIcon icon="connect" label="接入机器人" onClick={connect} />}
       {mod.serviceState && mod.running && mod.id === 'stickers' && accounts.length > 1 && (
         <Select
           ariaLabel="测试表情的账号"
@@ -152,8 +142,8 @@ export function PluginControls({
         />
       )}
       {service?.serviceState && (
-        <Btn
-          kind="secondary"
+        <ActionIcon icon="test" label={service.serviceState === 'testing' ? '正在检测…' :
+          service.serviceState === 'ready' ? '重新测试服务' : '测试服务'}
           disabled={
             busy ||
             !service.running ||
@@ -162,60 +152,21 @@ export function PluginControls({
           }
           title="调用已保存配置的服务。生成测试内容可能消耗额度。"
           onClick={probe}
-        >
-          {service.serviceState === 'testing'
-            ? '正在检测…'
-            : service.serviceState === 'ready'
-              ? '重新测试服务'
-              : '测试服务'}
-        </Btn>
+        />
       )}
       <ScriptTakeover script={scripts.find((item) => item.slot === slot)} />
-      {mod.locked ? null : (
-        <label>
-          {switchLabel}
-          <Switch
-            on={switchOn}
-            disabled={busy}
-            title={
-              reusableAdapter
-                ? '仅启停当前适配器实例，不影响其他账号'
-                : mod.serviceState
-                  ? '手动开启时会实际测试服务，可能消耗额度'
-                  : instance
-                    ? '同时启停此插件的所有实例'
-                    : '插件总开关'
-            }
-            onChange={toggle}
-          />
-        </label>
-      )}
-      {mod.hasUser && !mod.localDevelopment && !mod.locked && !(mod.builtin && mod.kind === 'adapter') && (
-        <details
-          className="ab-plugin-more"
-          onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.currentTarget.open = false
-              e.currentTarget.querySelector('summary')?.focus()
-            }
-          }}
-        >
-          <summary aria-label="更多插件操作" title="更多插件操作">
-            <span className="ab-more-label">更多</span>
-            <span className="ab-more-icon" aria-hidden>
-              •••
-            </span>
-          </summary>
-          <div className="ab-reset-options">
-            <Btn small kind="danger" disabled={busy} onClick={uninstall}>
-              {mod.builtin ? '卸载副本' : '卸载'}
-            </Btn>
-          </div>
-        </details>
-      )}
+      {(!mod.locked || instance) && <ActionIcon icon="power" aria-pressed={actions.on}
+        label={actions.on ? '停用插件' : '启用插件'} disabled={busy || canvas.busy} onClick={toggle}
+        title={(actions.on ? '停用插件' : '启用插件') + (!actions.on && mod.serviceState ? '，将测试服务，可能消耗额度' : '')} />}
+      {actions.row && !mod.locked && <ActionIcon icon="refresh" label="重载配置"
+        disabled={busy || canvas.busy || !actions.running} onClick={actions.reload} />}
+      <ActionIcon icon="rename" label="重命名插件" onClick={editName} />
+      {canCopy && <ActionIcon icon="copy" label="复制配置" disabled={busy || canvas.busy} onClick={() => edit(copyConfiguration)} />}
+      {canCopy && <ActionIcon icon="instances" label="管理多份配置" onClick={actions.manage} />}
+      {canRemove && <ActionIcon icon="remove" label="删除此配置" disabled={busy || canvas.busy}
+        onClick={() => edit(removeConfiguration)} />}
+      {canUninstall && <ActionIcon icon="uninstall" label={mod.builtin ? '卸载副本' : '卸载'}
+        disabled={busy || canvas.busy} onClick={uninstall} />}
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import { validTarget, targetSchema, type BotSelection, type ChannelSelection } from './targets.ts'
 import { alternativeConfigured } from './required.ts'
 import Schemastery from '@deepseek-ai/schemastery'
 
@@ -94,10 +95,12 @@ declare global {
       visibleWhen?: string
       requiredUnless?: string[]
       path?: PathOptions
-      dynamic?: DynamicOptions & { source: string }
+      dynamic?: { refresh?: string; dependencies?: string[]; allowCustom?: boolean; source: string }
     }
 
     interface Static {
+      bot(): Schemastery<BotSelection>
+      channel(): Schemastery<ChannelSelection>
       path(options?: PathOptions): Schemastery<string>
       dynamic<T extends string | number | boolean = string>(
         name: string,
@@ -205,6 +208,15 @@ function installExtensions() {
     }
     return [data]
   })
+
+  for (const kind of ['bot', 'channel'] as const) {
+    Schemastery.extend(kind, (data, _schema, options) => {
+      if (validTarget(kind, data)) return [data]
+      throw new Schemastery.ValidationError(kind === 'bot' ? '请选择有效的机器人' : '请选择有效的频道', options)
+    })
+  }
+  Schemastery.bot = () => new Schemastery<BotSelection>({ type: 'bot' })
+  Schemastery.channel = () => new Schemastery<ChannelSelection>({ type: 'channel' })
 
   Schemastery.extend('dynamic', (data, _schema, options) => {
     if (['string', 'number', 'boolean'].includes(typeof data)) return [data]
@@ -370,7 +382,7 @@ function fieldTypeOf(schema: AnySchema): FieldType {
   ) {
     return schema.type
   }
-  if (schema.type === 'dynamic') return 'select'
+  if (['dynamic', 'bot', 'channel'].includes(schema.type)) return 'select'
   if (schema.type === 'string' && schema.meta?.role === 'textarea') return 'textarea'
   return 'text'
 }
@@ -410,6 +422,7 @@ export function schemaToField(schema: AnySchema, key: string): SettingsField {
   }
   if (hasExplicitDefault(schema) && !containsSecret(schema))
     field.default = cloneValue(schema.meta.default)
+  if (schema.type === 'bot' || schema.type === 'channel') field.dynamic = { source: 'aurabot.' + schema.type }
   if (schema.meta?.dynamic) field.dynamic = { ...schema.meta.dynamic }
   if (schema.meta?.collapse) field.collapsed = true
   if (schema.meta?.disabled) field.disabled = true
@@ -483,6 +496,8 @@ export function schemaToJSONSchema(schema: AnySchema): Record<string, any> {
     out.type = 'string'
   } else if (schema.type === 'transform' && schema.inner) {
     Object.assign(out, schemaToJSONSchema(schema.inner))
+  } else if (schema.type === 'bot' || schema.type === 'channel') {
+    Object.assign(out, targetSchema(schema.type === 'channel'))
   } else if (schema.type === 'dynamic') {
     out.type = ['string', 'number', 'boolean']
   } else if (schema.type === 'number') {
@@ -550,6 +565,10 @@ export function validateSchema<T = unknown>(
       }
       return { ok: true, value: input as T }
     }
+    case 'bot':
+    case 'channel':
+      return validTarget(schema.type, input) ? { ok: true, value: input as T } :
+        { ok: false, error: schema.type === 'bot' ? '请选择有效的机器人' : '请选择有效的频道' }
     case 'dynamic': {
       try {
         const [val] = Schema.resolve(input, schema, {}, true)

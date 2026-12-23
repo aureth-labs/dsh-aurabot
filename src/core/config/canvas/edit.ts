@@ -1,0 +1,62 @@
+import { randomUUID } from 'node:crypto'
+import { indexTree, type CanvasTree } from './tree.ts'
+
+export type TreeEdit =
+  | { type: 'add'; parentId: string; label: string }
+  | { type: 'update'; id: string; label?: string; enabled?: boolean }
+  | { type: 'disable'; id: string }
+  | { type: 'remove'; id: string }
+  | { type: 'move'; id: string; groupId: string; before?: string }
+
+export function editTree(current: CanvasTree, change: TreeEdit, dirty?: ReadonlySet<string>): CanvasTree {
+  const next = structuredClone(current)
+  const { nodes, children } = indexTree(next)
+  if (change.type === 'add') {
+    const items = children.get(change.parentId)
+    if (!items) throw Error('找不到所属分组')
+    next.groups.push({
+      id: randomUUID(),
+      parentId: change.parentId,
+      enabled: true,
+      label: change.label.trim(),
+      order: (items.at(-1)?.order ?? -1) + 1,
+    })
+  } else {
+    if (change.id === current.rootId) throw Error('禁止修改根分组')
+    const node = nodes.get(change.id)
+    if (!node) throw Error('找不到分组或插件实例')
+    // 拖动整个分组也不能绕过未保存保护。改名无需重启子树。
+    if (dirty?.size && (change.type !== 'update' || change.enabled !== undefined)) {
+      const affected = [node]
+      for (const item of affected) {
+        if (dirty.has(item.id)) throw Error('请先处理未保存的配置：' + item.id)
+        for (const child of children.get(item.id) ?? []) affected.push(child)
+      }
+    }
+    if (change.type === 'disable') {
+      node.enabled = false
+    } else if (change.type === 'move') {
+      const destination = children.get(change.groupId)
+      if (!destination) throw Error('找不到目标分组')
+      if ('parentId' in node) node.parentId = change.groupId
+      else node.groupId = change.groupId
+      const items = destination.filter(item => item.id !== node.id)
+      const slot = change.before === undefined ? items.length :
+        items.findIndex(item => item.id === change.before)
+      if (slot < 0) throw Error('插入位置无效')
+      items.splice(slot, 0, node)
+      items.forEach((item, order) => { item.order = order })
+    } else {
+      if (!('parentId' in node)) throw Error('只能操作分组')
+      if (change.type === 'remove') {
+        if (children.get(node.id)!.length) throw Error('请先移出分组中的所有项目')
+        next.groups = next.groups.filter(group => group.id !== node.id)
+      } else if (change.type === 'update') {
+        if (change.label !== undefined) node.label = change.label.trim()
+        if (change.enabled !== undefined) node.enabled = change.enabled
+      } else throw Error('无效的分组操作')
+    }
+  }
+  indexTree(next)
+  return next
+}

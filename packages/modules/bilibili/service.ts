@@ -10,7 +10,7 @@ export type BilibiliProvider = Omit<ReturnType<typeof createBilibiliService>, 'f
 export function createBilibiliService(
   ctx: Pick<
     PluginContext,
-    'signal' | 'emit' | 'parallel' | 'setTimeout' | 'root' | 'dataDir' | 'logger' | 'profileId'
+    'signal' | 'emit' | 'parallel' | 'setTimeout' | 'root' | 'dataDir' | 'logger' | 'instanceId' | 'instanceUuid'
   >,
   directory?: string,
   requestHttp?: (url: string | URL, init?: RequestInit) => Promise<Response>,
@@ -71,7 +71,7 @@ export function createBilibiliService(
   function client(uid: string) {
     ctx.signal.throwIfAborted()
     const cookie = credentials(uid)
-    const key = JSON.stringify([uid, ctx.profileId])
+    const key = uid
     const previous = sessions.get(key)
     if (previous?.cookie === cookie) return previous.pending
     previous?.stop.abort()
@@ -94,6 +94,7 @@ export function createBilibiliService(
     return api.feed(baseline, offset)
   })
   const service: BilibiliService = {
+    instanceId: ctx.instanceUuid ?? ctx.instanceId,
     accounts: () => listAccounts(directory),
     account(uid) {
       return {

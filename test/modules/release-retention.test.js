@@ -59,7 +59,7 @@ test('V2 beta retention compares minor, patch and build numbers across all 2.x v
   ]
   assert.deepEqual(obsoleteBetas(rows, latest).map(r => r.id), [44, 45, 46, 47])
   assert.deepEqual(obsoleteBetas([...rows, row('v2.10.1-beta.1')], latest), [])
-  for (const protectedTag of ['v2.10.0', 'v2.10.0-candy.1', 'v1.3.4', 'v2-latest']) {
+  for (const protectedTag of ['v2.10.0', 'v2.10.0-candy.1', 'v1.3.4', 'v2.0.0-canvas.1', 'v2-latest']) {
     assert.deepEqual(obsoleteBetas(rows, protectedTag), [])
   }
 })

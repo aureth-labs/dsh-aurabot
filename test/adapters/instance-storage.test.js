@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { tempV2Dir } from '../helpers/v2-data.js'
 import { cleanupDir } from '../helpers/cleanup.js'
+import { stickerPanel } from '../../packages/modules/stickers/panel.ts'
 import { stickerLibraries, libraryDir } from '../../packages/modules/stickers/library.ts'
 import { normalize } from '../../src/core/config/state/normalize.ts'
 import { readSettings, writeSettings, backupSettings } from '../../src/core/config/state/files.ts'
@@ -35,7 +36,7 @@ test('两个相同配置落盘，换号和切模式不改变实例 UUID、人格
       connectionMode: 'notrainmeow',
       instances: ids.map(id => ({ id, enabled: true, config: { selfId: '100', wsToken: 'fixture' } })),
     } },
-    persona: { bindings: keys.map((botId, i) => ({ botId, platform: 'qq', persona: 'card' + i })) },
+    persona: { current: 'root-card', bindings: keys.map((botId, i) => ({ botId, platform: 'qq', persona: 'card' + i })) },
     adapterRanges: Object.fromEntries(keys.map((key, i) => [key, {
       mode: 'allow', channels: [String(123 + i)], private: false,
     }])),
@@ -54,7 +55,7 @@ test('两个相同配置落盘，换号和切模式不改变实例 UUID、人格
   for (const [i, id] of ids.entries()) {
     assert.equal(mapping.find(row => row.instance === id).uuid, id)
     for (const type of ['private', 'group'])
-      assert.equal(boundPersona(after, { platform: 'qq', botId: keys[i], type, id: 'same' }), 'card' + i)
+      assert.equal(boundPersona(after, { platform: 'qq', botId: keys[i], type, id: 'same' }), 'root-card')
   }
 })
 
@@ -81,6 +82,21 @@ test('旧外置表情库仅由对应实例接管，换号不重建，旧内置�
   assert.ok(existsSync(join(path(bot.id), 'fixture.txt')))
   assert.equal(libs.pick(bot.id, 'qq', '100'), undefined)
   for (const store of libs.stores()) store.dispose()
+})
+
+test('旧表情库页面的请求不能误删当前实例的素材', async () => {
+  const handlers = new Map()
+  const register = (route, fn) => handlers.set(route, fn)
+  let removed = 0
+  stickerPanel({ server: { get: register, post: register, query: req => req, body: async () => ({ md5: 'old' }) } }, {
+    pick: () => ({ id: 'b' }),
+    of: () => ({ remove: () => ++removed }),
+  })
+  const remove = handlers.get('/sticker/delete')
+  await assert.rejects(remove({ profileId: 'old-profile' }), /重新选择/)
+  assert.equal(removed, 0)
+  await remove({ platform: 'qq', botId: 'b' })
+  assert.equal(removed, 1)
 })
 
 test('拒绝批次在重启后仍被过滤，新会话成功只清计数，迟到回执不能断开新会话', t => {

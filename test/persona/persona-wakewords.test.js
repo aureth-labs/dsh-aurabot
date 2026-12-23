@@ -13,6 +13,8 @@ import {
 import {
   listPersonas,
   personaWakeWords,
+  personaNow,
+  personaScope,
   readPersona,
   savePersona,
   seedPersonas,
@@ -51,7 +53,7 @@ function makeIncomingHarness(getConfig) {
     log: { info() {}, warn() {}, debug() {}, error() {} },
     isDisposed: () => false,
     store: {
-      pnow: () => getConfig().persona.current,
+      pnow: () => personaNow(getConfig()),
       isBeforeMemoryReset: () => false,
     },
     activity: { selfId: '' },
@@ -315,7 +317,7 @@ test('切换默认人格只识别当前人格唤醒词，无 wakeWords 的人格
   assert.equal(enqueued.length, 2)
 })
 
-test('群聊按实际绑定人格解析唤醒词，两个 bot 绑定同一人格共享唤醒词但运行状态隔离', async (t) => {
+test('分组人格决定唤醒词，两个账号共享人格时各自记录消息，旧绑定无效', async (t) => {
   withTempDataDir(t)
   savePersona('alpha', { name: '阿法', wakeWords: ['阿法'], body: '你是阿法。' })
   savePersona('beta', { name: '贝塔', wakeWords: ['贝塔'], body: '你是贝塔。' })
@@ -346,10 +348,10 @@ test('群聊按实际绑定人格解析唤醒词，两个 bot 绑定同一人格
 
   const targetA = targetOfBot({ platform: 'qq', id: 'bot-a' }, 'group', '9001')
   const targetB = targetOfBot({ platform: 'qq', id: 'bot-b' }, 'group', '9001')
-  assert.deepEqual(sessionWakeWords(cfg, targetA, '20002'), ['贝塔'])
-  assert.deepEqual(sessionWakeWords(cfg, targetB, '20002'), ['贝塔'])
-
-  const { onMessage, enqueued, groups } = makeIncomingHarness(() => cfg)
+  assert.deepEqual(sessionWakeWords(cfg, targetA, '20002'), ['阿法'])
+  assert.deepEqual(sessionWakeWords(cfg, targetB, '20002'), ['阿法'])
+  const { onMessage: receive, enqueued, groups } = makeIncomingHarness(() => cfg)
+  const onMessage = session => personaScope.run('beta', () => receive(session))
 
   await onMessage(
     makeGroupSession({ botId: 'bot-a', selfId: '10001', groupId: '9001', text: '阿法 你好' }),

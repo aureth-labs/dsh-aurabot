@@ -289,7 +289,7 @@ test('静态系统规则只注入一次 Markdown 正文，保留段落并支持�
   }
 })
 
-test('面板里关掉可选内置模块可启停，内置核心模块锁定不可关闭', async () => {
+test('面板可以关闭与重新启用人格和表情包，沙盒也有独立开关', async () => {
   await fake.call('/save', {
     modules: {
       song: { enabled: false },
@@ -298,11 +298,13 @@ test('面板里关掉可选内置模块可启停，内置核心模块锁定不�
     },
   })
   assert.equal((await mod('song')).running, null)
-  assert.equal((await mod('stickers')).running, 'builtin')
-  assert.equal((await mod('stickers')).locked, true)
+  for (const id of ['stickers', 'persona']) {
+    assert.equal((await mod(id)).running, null)
+    assert.equal((await mod(id)).locked, false)
+  }
+  assert.equal((await mod('adapter-sandbox')).locked, false)
+  await fake.call('/save', { modules: { stickers: { enabled: true }, persona: { enabled: true } } })
   assert.equal((await mod('persona')).running, 'builtin')
-  assert.equal((await mod('persona')).locked, true)
-  assert.equal((await mod('adapter-sandbox')).locked, true)
   await fake.call('/save', { modules: { song: { enabled: true } } })
   assert.equal((await mod('song')).running, 'builtin')
 })

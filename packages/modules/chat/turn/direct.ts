@@ -1,4 +1,5 @@
-import { bindProfile } from '../../../../src/core/service/profile-scope.ts'
+import { backgroundTurn } from '../../../../src/core/module/context/chat-policy.ts'
+import { captureTarget } from '../../../../src/core/bot/target-scope.ts'
 import { isSessionBackoff } from '../../../../src/chat/session-backoff.ts'
 import { inRange } from '../../../../src/core/bot/adapter-range.ts'
 import { createHash } from 'node:crypto'
@@ -90,12 +91,14 @@ export function createDirectTurns({
   ) {
     assertActive()
     const id = String(chatId || '')
+    const backgroundScope = !review && backgroundTurn.getStore()
     const tgt = targetOf(id)
 
     if (!review && isSandboxRoom(id)) return { ok: false, reason: 'disabled' }
     if (!tgt || (!review && (revisit ? !noTools || kind !== 'revisit' : tgt.kind !== 'private')))
       return { ok: false, reason: 'unsupported-chat' }
     const allowed = () =>
+      (!backgroundScope || (backgroundScope.room === id && backgroundScope.current())) &&
       inRange(getConfig().adapterRanges?.[targetForRoom(id)?.botId], tgt.kind, tgt.id) &&
       (!review || (review.current() && !isMuted?.(id) && turnGuard.groupChatAllowed(id))) &&
       (!revisit || (revisit.current() && !isMuted?.(id) && turnGuard.groupChatAllowed(id)))
@@ -107,7 +110,7 @@ export function createDirectTurns({
     if (noTools) {
       const target = targetForRoom(id)
       if (!target) return { ok: false, reason: 'unsupported-chat' }
-      const persona = boundPersona(getConfig(), target)
+      const persona = backgroundScope?.persona || boundPersona(getConfig(), target)
       const before = arrival(id)
       const key = proactiveKey(id, persona, kind)
       try {
@@ -134,7 +137,7 @@ export function createDirectTurns({
           arrival(id) !== before ||
           isBusy(id) ||
           running.has(id) ||
-          boundPersona(getConfig(), target) !== persona
+          !allowed() || (!backgroundScope && boundPersona(getConfig(), target) !== persona)
         )
           return { ok: false, reason: 'busy' }
         if (suppressDelivery) return { ok: true, raw, silent: !raw }
@@ -177,10 +180,11 @@ export function createDirectTurns({
 
     await agentFor(chat)
     assertActive()
-    if (review && !allowed()) return { ok: false, reason: 'disabled' }
+    if ((review || backgroundScope) && !allowed()) return { ok: false, reason: 'disabled' }
     if (review && turnGuard.pending.has(id)) return { ok: false, reason: 'busy' }
 
     if (isBusy(id) || running.has(id)) return { ok: false, reason: 'busy' }
+    review?.claim()
     let timer = null
     let finished = false
     const ended = Promise.withResolvers<{
@@ -214,17 +218,16 @@ export function createDirectTurns({
     )
     timer.unref?.()
 
-    turnToken = { signature: turnSignature(id), review: review?.id }
-    review?.claim()
+    turnToken = { signature: turnSignature(id), review: review?.id, backgroundValid: backgroundScope?.current }
     busyTurns.set(id, turnToken)
     busySessions.delete(id)
     clearRunning(id)
     busy.set(id, Date.now())
     void pushToSession(chat, [{ type: 'text', text: String(prompt) }], '', {
       queryText: userText || '',
-      ...(review && {
+      ...((review || backgroundScope) && {
         assertAuthorized: () => { if (!allowed()) throw Error('原任务会话或授权已失效') },
-        archiveMessages: [],
+        ...(review && { archiveMessages: [] }),
       }),
       turnToken,
       suppressDelivery,
@@ -332,10 +335,10 @@ export function createDirectTurns({
 
   return {
     proactiveCooldown,
-    runTurnInChat: (id, prompt, opts?: RunTurnInChatOptions) => bindProfile(getConfig(), id)(() => runTurn(id, prompt, opts)),
-    runTaskReview: (id, prompt, review: Review) => bindProfile(getConfig(), id)(() => runTurn(id, prompt, {}, review)),
+    runTurnInChat: (id, prompt, opts?: RunTurnInChatOptions) => captureTarget(id).run(() => runTurn(id, prompt, opts)),
+    runTaskReview: (id, prompt, review: Review) => captureTarget(id).run(() => runTurn(id, prompt, {}, review)),
     receiveOwnerMessage: (...args: Parameters<typeof receiveOwnerMessage>) =>
-      bindProfile(getConfig(), args[0])(() => receiveOwnerMessage(...args)),
+      captureTarget(args[0]).run(() => receiveOwnerMessage(...args)),
     dispose: () => {
       for (const cancel of activeTurns) cancel()
     },

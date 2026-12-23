@@ -47,6 +47,7 @@ export function createPurposeScheduler(ctx: PluginContext, deps: Dependencies) {
     {
       engine: ReturnType<typeof bindEngine>
       persona: string
+      identity?: string
       self: string
       engineBot: BotLike
       friend: boolean
@@ -95,13 +96,15 @@ export function createPurposeScheduler(ctx: PluginContext, deps: Dependencies) {
     return owners.map((target) => {
       const bot = ctx.bots.get(target.botId, target.platform)
       const key = targetKey(target)
-      const persona = boundPersona(ctx.root.config, target)
+      const scope = ctx.chat.backgroundScope?.(target)
+      const persona = scope?.persona ?? boundPersona(ctx.root.config, target)
       let entry = engines.get(key)
       if (
         !entry ||
         entry.self !== bot.selfId ||
         entry.engineBot !== bot ||
         entry.friend !== !masterKeys.has(key) ||
+        entry.identity !== scope?.identity ||
         entry.persona !== persona
       ) {
         const channel = openOwnerChannel(
@@ -120,7 +123,7 @@ export function createPurposeScheduler(ctx: PluginContext, deps: Dependencies) {
           persona,
         )
         engine.setEnginePolicySource(policySource)
-        entry = { self: bot.selfId, friend: !masterKeys.has(key), engineBot: bot, engine, persona }
+        entry = { identity: scope?.identity, self: bot.selfId, friend: !masterKeys.has(key), engineBot: bot, engine, persona }
         disarm(key)
         engines.set(key, entry)
         arm(key)

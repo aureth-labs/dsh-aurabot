@@ -72,31 +72,6 @@ function moduleEffectiveDefaults(mod: any): Record<string, unknown> {
   return defs
 }
 
-function normalizeBotOverrides(
-  raw: Record<string, any> | undefined,
-): Record<string, any> | undefined {
-  if (!raw || typeof raw !== 'object') return undefined
-  const out: Record<string, any> = {}
-  for (const [pluginId, pluginMap] of Object.entries(raw)) {
-    if (!pluginMap || typeof pluginMap !== 'object') continue
-    const cleanPlugin: Record<string, any> = {}
-    for (const [botKey, entry] of Object.entries(pluginMap as Record<string, any>)) {
-      if (!entry || typeof entry !== 'object') continue
-      const cfg =
-        (entry as any).config && typeof (entry as any).config === 'object'
-          ? (entry as any).config
-          : {}
-      const cleanCfg: Record<string, unknown> = {}
-      for (const [k, v] of Object.entries(cfg)) {
-        if (v !== undefined) cleanCfg[k] = v
-      }
-      if (Object.keys(cleanCfg).length) cleanPlugin[botKey] = { ...entry, config: cleanCfg }
-    }
-    if (Object.keys(cleanPlugin).length) out[pluginId] = cleanPlugin
-  }
-  return Object.keys(out).length ? out : undefined
-}
-
 function stripMatchingDefaults(value: unknown, baseline: unknown, defaults: unknown): unknown {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value
   if (!defaults || typeof defaults !== 'object' || Array.isArray(defaults)) return value
@@ -147,12 +122,9 @@ export function canonicalizeConfig(
     if (Object.keys(cleanExt).length) next.ext = cleanExt
     else delete next.ext
   }
-  const cleanOverrides = normalizeBotOverrides(next.botOverrides)
-  if (cleanOverrides) next.botOverrides = cleanOverrides
-  else delete next.botOverrides
   if (rootDefaults && baseline) {
     for (const [k, defVal] of Object.entries(rootDefaults)) {
-      if (k === 'ext' || k === 'botOverrides') continue
+      if (k === 'ext') continue
       if (Object.hasOwn(next, k)) {
         if (!Object.hasOwn(baseline, k) && settingsEqual(next[k], defVal)) delete next[k]
         else next[k] = stripMatchingDefaults(next[k], baseline[k], defVal)

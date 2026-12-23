@@ -1,5 +1,6 @@
+import { accountState } from '../../../src/core/module/context/bot-scope.ts'
 import { join } from 'node:path'
-import { configForBot, resolveBotRef, type BotRef } from '../../../src/core/config/bot-overrides.ts'
+import { resolveBotRef, type BotRef } from '../../../src/core/bot/ref.ts'
 import { boundPersona } from '../../../src/persona/bindings.ts'
 import { listPersonas, personaDataDir, personaNow } from '../../../src/persona/personas.ts'
 import { createMood } from './state.ts'
@@ -14,6 +15,7 @@ export const description = '她的心情：会随聊天起伏，影响表情 / �
 export const tab = 'mood'
 
 export function apply(ctx, config) {
+  const accountResources = accountState(ctx)
   const fallbackStore = new Map<string, ReturnType<typeof createMood>>()
   const defaultBotRef = (): BotRef => {
     const list = ctx.bots?.list?.() || []
@@ -37,13 +39,13 @@ export function apply(ctx, config) {
         : personaNow(cfg)
       return personaDataDir(cfg, personaId, 'mood.json')
     }
-    if (typeof ctx.forBot === 'function') {
-      return ctx.forBot(
+    if (accountResources) {
+      return accountResources.forBot(
         target,
         (scope) =>
           createMood({
             getConfig: () => ctx.root.config,
-            getMoodConfig: () => scope.config,
+            getMoodConfig: () => ctx.root.config.mood,
             filePath: () => join(scope.dataDir(), 'mood.json'),
             legacyFilePath,
             dsh: ctx.harness,
@@ -62,7 +64,7 @@ export function apply(ctx, config) {
           : undefined
       inst = createMood({
         getConfig: () => ctx.root.config,
-        getMoodConfig: () => configForBot(ctx.root.config, 'mood', target),
+        getMoodConfig: () => ctx.root.config.mood,
         ...(dir ? { filePath: () => join(dir, 'mood.json'), legacyFilePath } : {}),
         dsh: ctx.harness,
         log: ctx.logger,
@@ -126,8 +128,8 @@ export function apply(ctx, config) {
         adapterEnabled: prev ? prev.adapterEnabled : true,
       })
     }
-    if (typeof ctx.botScopes === 'function') {
-      for (const scope of ctx.botScopes()) {
+    if (accountResources) {
+      for (const scope of accountResources.botScopes()) {
         if (scope.platform === '_default') continue
         if (!seen.has(scope.key)) {
           seen.set(scope.key, {

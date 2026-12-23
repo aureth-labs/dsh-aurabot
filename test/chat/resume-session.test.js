@@ -10,6 +10,7 @@ import { tempV2Dir } from '../helpers/v2-data.js'
 import { cleanupDir } from '../helpers/cleanup.js'
 
 test('私聊后台续办使用原 session，拒绝伪造来源、跨会话和空白消息', async t => {
+  const { canvasTree } = await import('../../src/core/config/state/files.ts')
   const root = tempV2Dir(join(tmpdir(), 'aura-resume-'))
   const previous = process.env.AURABOT_DATA_DIR
   process.env.AURABOT_DATA_DIR = root
@@ -50,13 +51,20 @@ test('私聊后台续办使用原 session，拒绝伪造来源、跨会话和空
     enabled: true, setupDone: true,
     owners: [{ platform: 'qq', botId: 'adapter-onebot', userId: owner }],
     inboundAccess: { privateUsers: [{ platform: 'qq', botId: 'adapter-onebot', id: owner }] },
-    modules: { 'resume-probe': { enabled: true }, 'adapter-onebot': { enabled: true, instanceBotIds: ['adapter-onebot'] } },
-    ext: { 'adapter-onebot': { selfId, httpEnabled: true, httpUrl: mock.httpUrl,
+    modules: { filter: { enabled: true }, 'resume-probe': { enabled: true }, 'adapter-onebot': { enabled: true, instanceBotIds: ['adapter-onebot'] } },
+    ext: { filter: { rule: { field: 'userId', op: 'eq', value: owner } }, 'adapter-onebot': { selfId, httpEnabled: true, httpUrl: mock.httpUrl,
       wsUrl: mock.wsUrl, httpToken: mock.token, wsToken: mock.token } },
     chat: { inputWait: { mode: 'off' } },
   }))
   const host = (await import('../../packages/app/index.ts')).apply(fake.ctx)
   await host.ready
+  const change = edit => host.modules.changeGroup(edit, canvasTree().revision)
+  await change({ type: 'add', label: '续办组', parentId: canvasTree().rootId })
+  const groupId = canvasTree().groups.find(g => g.label === '续办组').id
+  for (const moduleId of ['filter', 'resume-probe']) {
+    const row = canvasTree().instances.find(item => item.moduleId === moduleId)
+    await change({ type: 'move', id: row.id, groupId })
+  }
   await fake.call('/bots/reconnect', { instance: 'adapter-onebot' })
   async function until(fn) {
     for (let i = 0; i < 220; i++) {
@@ -88,4 +96,10 @@ test('私聊后台续办使用原 session，拒绝伪造来源、跨会话和空
   assert.ok(seen[0].toolNames.includes('aura-tool-task'))
   assert.match(JSON.stringify(seen[0].tasks), /没有对应的任务/)
   assert.doesNotMatch(JSON.stringify(seen[0].tasks), /无法核验|缺少可核验|没有可核验|未确认|不能委派/)
+  await until(() => !host.hub.busy())
+  const cfg = host.getConfig()
+  host.setConfig({ ...cfg, ext: { ...cfg.ext, filter: { rule: { field: 'userId', op: 'neq', value: owner } } } })
+  const rejected = await invoke({ room })
+  assert.equal(rejected.reason, 'invalid-session', JSON.stringify(rejected))
+  assert.equal(seen.length, 1)
 })

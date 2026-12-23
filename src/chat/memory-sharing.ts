@@ -1,9 +1,13 @@
 import { inRange, type AdapterRange } from '../core/bot/adapter-range.ts'
-import { boundPersona } from '../persona/bindings.ts'
+import type { Target } from '../types/core/target.ts'
 import { roomOf, targetOfRoom } from '../core/bot/room.ts'
 import { isOwnerRoom, type Owner } from '../core/config/owners.ts'
 import { listMembership, type InboundAccess } from './inbound/filter/global-access.ts'
-export type SharingPolicy = Parameters<typeof boundPersona>[0] & {
+type PersonaResolver = (target: Target, selfId: string, sender?: string) => string[]
+const routes = Symbol('memoryPersonaRoutes')
+export type SharingPolicy = {
+  [routes]?: PersonaResolver
+  persona?: { current?: string }
   adapterRanges?: Record<string, AdapterRange>
   owners?: Owner[]
   inboundAccess?: InboundAccess
@@ -11,6 +15,21 @@ export type SharingPolicy = Parameters<typeof boundPersona>[0] & {
   group?: { ownerBrief?: { enabled?: boolean; groups?: string[] } }
   debug?: boolean
 }
+// 查询只存在于本次读取的视图中，不能写入配置或备份。
+export function sharingPolicy<T extends SharingPolicy>(cfg: T, chat?: { matchingPersonas?: PersonaResolver }): T {
+  const resolve = chat?.matchingPersonas
+  return resolve ? { ...cfg, [routes]: resolve } : cfg
+}
+
+export function groupPersonas(cfg: SharingPolicy, target: Target, self: string, sender = '') {
+  return cfg[routes]?.(target, self, sender) ?? [cfg.persona?.current || 'dafeiyu']
+}
+
+function matches(cfg: SharingPolicy, target: Target, self: string, persona: string) {
+  return cfg[routes] ? groupPersonas(cfg, target, self).includes(persona) :
+    !cfg.persona?.current || cfg.persona.current === persona
+}
+
 export function authorizedGroup(
   cfg: SharingPolicy,
   platform: string,
@@ -46,7 +65,7 @@ export function sharedGroup(cfg: SharingPolicy, source: string, selfId: string, 
   return !!target && target.type !== 'private' && !!selfId && !!persona && !cfg.debug &&
     cfg.memory?.enabled !== false && sharingMode(cfg) !== 'off' &&
     authorizedGroup(cfg, target.platform, target.botId, target.id) &&
-    (boundPersona(cfg, target) || persona) === persona
+    matches(cfg, target, selfId, persona)
 }
 
 export function canReadGroup(cfg: SharingPolicy, destination: string, source: string,
@@ -55,12 +74,11 @@ export function canReadGroup(cfg: SharingPolicy, destination: string, source: st
   const from = targetOfRoom(source)
   return !!to && !!from && receivesGroupMemory(cfg, destination) &&
     to.platform === from.platform && to.botId === from.botId &&
-    (boundPersona(cfg, to) || persona) === persona &&
+    matches(cfg, to, selfId, persona) &&
     sharedGroup(cfg, source, selfId, persona)
 }
 
 export function privacyScope(cfg: SharingPolicy) {
   return JSON.stringify([cfg.owners, cfg.memory?.enabled, sharingMode(cfg), cfg.memory?.sharedGroups,
-    cfg.memory?.chatImpression, cfg.adapterRanges, cfg.inboundAccess, cfg.persona?.current, cfg.persona?.bindings,
-    (cfg.runtimeProfiles || []).filter(p => p.persona).map(p => [p.persona, p.bindings]), cfg.debug])
+    cfg.memory?.chatImpression, cfg.adapterRanges, cfg.inboundAccess, cfg.persona?.current, cfg.debug])
 }

@@ -7,11 +7,12 @@ export function stickerPanel(ctx, libraries: ReturnType<typeof stickerLibraries>
   const http = ctx.server
   const account = (req) => {
     const q = http.query(req)
+    if (q.profileId) throw Error('表情库已按机器人实例管理，请刷新后重新选择。')
     const bot = libraries.pick(q.botId, q.platform, q.selfId)
     if (!bot) throw Error('请选择表情库所属的机器人，账号变化后请重新选择。')
     return bot
   }
-  const select = (req) => libraries.of(account(req), http.query(req).profileId)
+  const select = (req) => libraries.of(account(req))
   ctx.server.get('/stickers', async (req) => {
     const q = http.query(req)
     const limit = Math.min(200, Math.max(1, Math.trunc(Number(q.limit) || 40)))

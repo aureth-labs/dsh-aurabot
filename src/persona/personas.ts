@@ -177,6 +177,12 @@ export function seedPersonas(refreshDefault = false) {
         const images = readdirSync(srcFolder)
           .filter((file) => BUNDLED_IMAGE_RE.test(file))
           .sort((left, right) => left.localeCompare(right))
+        if (id === 'dafeiyu') {
+          const avatar = join(ROOT, 'data', 'assets', 'dafeiyu.jpg')
+          if (existsSync(avatar)) {
+            try { saveLookImage(id, readFileSync(avatar), { append: true }) } catch {}
+          }
+        }
         for (const imageFile of images) {
           try {
             saveLookImage(id, readFileSync(join(srcFolder, imageFile)), { append: true })

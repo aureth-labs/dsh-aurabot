@@ -11,7 +11,7 @@ import {
   writeArchived,
   writeOrder,
 } from '../../core/nav-order.ts'
-import { automaticArchive, pagePlugin, settingsGroupOfTab } from '../../core/Navigation.tsx'
+import { automaticArchive, instanceTab, pagePlugin, settingsGroupOfTab } from '../../core/Navigation.tsx'
 import { navIcon } from '../../core/ui/icons.ts'
 import { confirmAction } from '../../core/ui/dialog.ts'
 import { Btn, Card } from '../../core/ui/ui.ts'
@@ -30,7 +30,7 @@ const WORKBENCH_IDS = new Set([
   'about',
 ])
 
-export function ArchiveBox({ navTabs = [], st, go, markTab, toast }: any) {
+export function ArchiveBox({ canvas, navTabs = [], st, go, markTab, toast }: any) {
   const [archived, setArchived] = useState(readArchived)
   const [kept, setKept] = useState(readKeptVisible)
   const mods = st?.modules || []
@@ -74,27 +74,30 @@ export function ArchiveBox({ navTabs = [], st, go, markTab, toast }: any) {
 
   const satoriId = 'ext:server-satori'
   const satoriVisible = byId.has(satoriId) && !archivedSet.has(satoriId)
+  const managed = new Set(canvas?.tree?.instances.map(instanceTab))
   const unarchive = (group: string, id: string) => {
     const nextArchived = archived.filter((item) => item !== id)
     setArchived(nextArchived)
     writeArchived(nextArchived, [id])
-    const nextOrder = appendToBottom(readOrder(), group, id, defaults[group] || [])
-    setOrder(nextOrder)
-    writeOrder(nextOrder)
+    if (!managed.has(id)) {
+      const nextOrder = appendToBottom(readOrder(), group, id, defaults[group] || [])
+      setOrder(nextOrder)
+      writeOrder(nextOrder)
+    }
     const label = byId.get(id)?.navLabel || byId.get(id)?.label || id
-    toast?.(`已将「${label}」移回「${group}」分组底部`, 'ok')
+    toast?.(`已将「${label}」恢复到侧栏`, 'ok')
   }
 
   const unarchiveAll = async () => {
     if (!total) return
     const confirmed = await confirmAction(
-      `确定将收纳箱中的全部 ${total} 个插件入口移回各自原分组的底部吗？`,
+      `确定将收纳箱中的全部 ${total} 个插件入口恢复到侧栏吗？`,
     )
     if (!confirmed) return
     let nextOrder = readOrder()
     for (const { group, ids } of grouped) {
       for (const id of ids) {
-        nextOrder = appendToBottom(nextOrder, group, id, defaults[group] || [])
+        if (!managed.has(id)) nextOrder = appendToBottom(nextOrder, group, id, defaults[group] || [])
       }
     }
     setArchived([])
@@ -104,7 +107,7 @@ export function ArchiveBox({ navTabs = [], st, go, markTab, toast }: any) {
     )
     setOrder(nextOrder)
     writeOrder(nextOrder)
-    toast?.('已将全部归档入口移回原分组底部', 'ok')
+    toast?.('已将全部归档入口恢复到侧栏', 'ok')
   }
 
   const toggleGroup = (group: string) => {
@@ -117,7 +120,7 @@ export function ArchiveBox({ navTabs = [], st, go, markTab, toast }: any) {
     <div className="ab-grid">
       <Card
         title="收纳箱"
-        desc="聊天沙盒、图片预处理、数据库和 HTTP 请求默认收纳，Satori 服务端未启用时默认收纳。环境服务通过本地检查后自动收纳，检测失败时重新显示。手动移出的入口会保留在侧栏。收纳只影响当前浏览器的显示，点击名称即可打开配置。"
+        desc="聊天沙盒、图片预处理、数据库和 Clash 默认收纳，Satori 服务端未启用时默认收纳。环境服务通过本地检查后自动收纳，检测失败时重新显示。手动移出的入口会保留在侧栏。收纳只影响当前浏览器的显示，点击名称即可打开配置。"
         right={
           <div className="ab-flex" style={{ flexWrap: 'wrap' }}>
             {disabled.length > 0 && (
@@ -188,7 +191,7 @@ export function ArchiveBox({ navTabs = [], st, go, markTab, toast }: any) {
                             </button>
                             <Btn
                               small
-                              title="移出收纳箱（放回原分组底部）"
+                              title="移出收纳箱，恢复到侧栏"
                               onClick={() => unarchive(group, id)}
                             >
                               <span

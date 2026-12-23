@@ -1,11 +1,15 @@
+import { compileCondition } from '../shape/condition.ts'
+import { planClone, copySettings, copyVoiceSettings, type CloneDefinition, type CloneRequest } from '../canvas/clone.ts'
+import { bindInstanceData, verifyInstanceOwner } from '../../store/instance-data.ts'
 import { acquireStoreLock } from '../../store/sqlite-lock.ts'
-import { writeAtomicText } from '../../store/atomic.ts'
+import { regularFile, parse, atomic, child } from './disk.ts'
+import type { AddInstance } from '../canvas/types.ts'
+import { bindInstances, indexTree, packageName, UUID, checkBindings, checkReuse, type CanvasTree, type ReusablePolicy } from '../canvas/tree.ts'
+import { joinRecord, splitRecord } from '../canvas/record.ts'
+import { editTree, type TreeEdit } from '../canvas/edit.ts'
+import { loadTree, persistTree, planTree } from '../canvas/storage.ts'
 import {
   existsSync,
-  lstatSync,
-  realpathSync,
-  mkdirSync,
-  readFileSync,
   readdirSync,
   renameSync,
   unlinkSync,
@@ -19,17 +23,9 @@ import { migrateSandbox } from './sandbox.ts'
 import { legacyOneBot, oneBotModule } from './onebot.ts'
 import { migrateOneBot } from './migrate-onebot.ts'
 import { sectionsByPlugin } from '../plugin-sections.ts'
-import { layoutPath, storageRoot } from '../../store/layout.ts'
+import { layoutPath, organized, storageRoot } from '../../store/layout.ts'
 
 type Parts = Record<string, any>
-function regularFile(path: string) {
-  const stat = lstatSync(path, { throwIfNoEntry: false })
-  if (stat && (!stat.isFile() || stat.nlink !== 1)) throw Error('配置路径不是独立文件：' + path)
-}
-function parse(path: string) {
-  regularFile(path)
-  return JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''))
-}
 function migrateLocalPath(_key: string, value: unknown) {
   if (typeof value !== 'string' || !isAbsolute(value)) return value
   const path = relative(storageRoot(), value)
@@ -46,17 +42,25 @@ function migrateLocalPath(_key: string, value: unknown) {
     return value
   return join(storageRoot(), layoutPath(rel.join('/')))
 }
-function atomic(path: string, value: any) {
-  writeAtomicText(path, JSON.stringify(value, null, 2) + '\n', { mode: 0o600, flush: true })
+// 副本独立落盘。读回和并发写入基线必须从相同的记录重建，不能依赖已删除的主配置。
+function copiesPart(id: string, instances: Parts[]) {
+  return {
+    id,
+    state: { enabled: instances.some(row => row.enabled !== false), baseDisabled: true,
+      baseEnabled: false, copiesOnly: true },
+    settings: { instances },
+    sections: {},
+  }
 }
 function split(cfg: Parts): Parts {
-  const { ext = {}, modules = {}, botOverrides = {}, ...global } = cfg
+  const { ext = {}, modules = {}, ...global } = cfg
+  delete global.botOverrides
+  delete global.runtimeProfiles
   const parts: Parts = Object.create(null)
   parts.global = global
   for (const id of new Set([
     ...Object.keys(ext),
     ...Object.keys(modules),
-    ...Object.keys(botOverrides),
     ...Object.keys(sectionsByPlugin),
   ])) {
     const sections: Parts = {}
@@ -65,21 +69,21 @@ function split(cfg: Parts): Parts {
         sections[key] = global[key]
         delete global[key]
       }
-    const hasOverrides =
-      Object.hasOwn(botOverrides, id) &&
-      botOverrides[id] &&
-      Object.keys(botOverrides[id]).length > 0
+    if (modules[id]?.copiesOnly && modules[id]?.baseDisabled && ext[id]?.instances?.length) {
+      parts['plugin-' + encodeURIComponent(id)] = copiesPart(id, ext[id].instances)
+      continue
+    }
+    // 规范化产生的默认字段不能把未添加或已删除的插件重新注册为实例。
+    if (cfg.canvasInitialized && !Object.hasOwn(modules, id) && !Object.hasOwn(ext, id)) continue
     if (
       Object.keys(sections).length ||
       Object.hasOwn(ext, id) ||
-      Object.hasOwn(modules, id) ||
-      hasOverrides
+      Object.hasOwn(modules, id)
     )
       parts['plugin-' + encodeURIComponent(id)] = {
         id,
         ...(Object.hasOwn(modules, id) && { state: modules[id] }),
         ...(Object.hasOwn(ext, id) && { settings: ext[id] }),
-        ...(hasOverrides && { botOverrides: botOverrides[id] }),
         sections,
       }
   }
@@ -90,7 +94,6 @@ function combine(parts: Parts) {
     ...parts.global,
     ext: Object.create(null),
     modules: Object.create(null),
-    botOverrides: Object.create(null),
   }
   for (const [key, part] of Object.entries(parts)) {
     if (key === 'global') continue
@@ -98,19 +101,11 @@ function combine(parts: Parts) {
     Object.assign(cfg, part.sections)
     if (part.settings !== undefined) cfg.ext[part.id] = part.settings
     if (part.state !== undefined) cfg.modules[part.id] = part.state
-    if (part.botOverrides !== undefined) cfg.botOverrides[part.id] = part.botOverrides
   }
   return cfg
 }
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 type Entry = { packageName?: string; id: string; instance: string; uuid: string }
 const keyOf = (id: string, instance = '') => JSON.stringify([id, instance])
-function child(dir: string, name: string) {
-  const path = join(dir, name)
-  mkdirSync(path, { recursive: true })
-  if (relative(path, realpathSync.native(path))) throw Error('配置目录不能是链接：' + path)
-  return path
-}
 function checked(entries: Entry[]): Map<string, Entry> {
   const result = new Map<string, Entry>()
   const ids = new Set<string>()
@@ -120,6 +115,7 @@ function checked(entries: Entry[]): Map<string, Entry> {
     const key = keyOf(entry.id, entry.instance)
     if (
       typeof entry.instance !== 'string' ||
+      typeof entry.uuid !== 'string' ||
       !UUID.test(entry.uuid) ||
       result.has(key) ||
       ids.has(entry.uuid)
@@ -133,10 +129,11 @@ function checked(entries: Entry[]): Map<string, Entry> {
 function transaction<T>(
   operation: (
     dir: string,
-    apply: (changes: Parts, preferred?: Entry[]) => void,
+    apply: (changes: Parts, preferred?: Entry[], legacy?: string[], tree?: CanvasTree) => void,
     read: () => Parts,
     mapping: () => Entry[],
   ) => T,
+  reusable?: ReusablePolicy,
 ): T {
   const root = storageRoot()
   const dir = child(root, 'config')
@@ -152,9 +149,21 @@ function transaction<T>(
     }
     return path
   }
-  const file = ({ id, uuid }: Entry) => {
-    const [scope, name] = pluginPackage(id).split('/')
-    return instanceFile(child(child(dir, scope), name), uuid)
+  const file = ({ uuid }: Entry) => {
+    if (!UUID.test(uuid)) throw Error('插件实例映射无效')
+    return join(child(child(dir, 'instances'), uuid), 'config.json')
+  }
+  // 只接收映射明确指向的原位置。若两边已有内容，禁止猜测和覆盖。
+  function relocate(entry: Entry) {
+    const [scope, name] = pluginPackage(entry.id).split('/')
+    if (!existsSync(join(dir, scope, name))) return
+    const parent = child(child(dir, scope), name)
+    const old = instanceFile(parent, entry.uuid)
+    if (!existsSync(old)) return
+    regularFile(old)
+    const destination = file(entry)
+    if (existsSync(destination)) throw Error('插件存在两份实例配置：' + entry.uuid)
+    renameSync(old, destination)
   }
   const legacyFile = (name: string) => {
     if (name !== 'global' && !/^plugin-[\w.%@-]+$/.test(name)) throw Error('无效的配置文件名')
@@ -178,10 +187,12 @@ function transaction<T>(
         renameSync(journal, join(dir, '.rejected-' + randomUUID() + '.json'))
         return
       }
+      if (job.tree) persistTree(dir, job.tree, [...entries.values()])
       for (const [key, value] of Object.entries(job.put)) write(file(entries.get(key)!), value)
       if ('global' in job) write(legacyFile('global'), job.global)
       atomic(index, [...entries.values()])
-      for (const old of checked(job.retired).values()) write(file(old), null)
+      const retained = new Set([...entries.values()].map(row => row.uuid))
+      for (const old of checked(job.retired).values()) if (!retained.has(old.uuid)) write(file(old), null)
       for (const name of job.legacy) write(legacyFile(name), null)
     } else {
       for (const [name, value] of Object.entries(job)) write(legacyFile(name), value)
@@ -190,6 +201,15 @@ function transaction<T>(
   }
   try {
     if (existsSync(journal)) replay(parse(journal), true)
+    if (!existsSync(index) && existsSync(join(dir, 'root.json'))) {
+      const tree = loadTree(dir)!
+      if (tree.instances.every(row => typeof row.moduleId === 'string')) {
+        const recovered = tree.instances.map(row => ({ id: row.moduleId, instance: row.instance, uuid: row.id }))
+        const validated = [...checked(recovered).values()]
+        checkBindings(tree, validated)
+        atomic(index, validated)
+      }
+    }
     if (!existsSync(index) && readdirSync(dir).some((name) => name.startsWith('@'))) {
       const recovered: Entry[] = []
       for (const scope of readdirSync(dir).filter((n) => /^@[a-z0-9._-]+$/i.test(n))) {
@@ -225,8 +245,12 @@ function transaction<T>(
       atomic(index, recovered)
     }
     let entries = checked(existsSync(index) ? parse(index) : [])
-    function apply(changes: Parts, preferred: Entry[] = [], legacy: string[] = []) {
-      if (!Object.keys(changes).length) return
+    let treeState = loadTree(dir, [...entries.values()])
+    let descriptors = new Map(treeState?.instances.map(row => [row.id, row]))
+    const convert = entries.size && (!treeState || treeState.instances.some(row => !row.moduleId))
+    if (convert) for (const entry of entries.values()) relocate(entry)
+    function apply(changes: Parts, preferred: Entry[] = [], legacy: string[] = [], tree?: CanvasTree) {
+      if (!Object.keys(changes).length && !tree) return
       const imported = checked(preferred)
       const used = new Set([...entries.values()].map((e) => e.uuid))
       const renamed = new Set<string>()
@@ -247,17 +271,28 @@ function transaction<T>(
       }
       const next = new Map(entries)
       const put: Parts = Object.create(null)
+      const switches = new Map<string, ReturnType<typeof splitRecord>['switches']>()
       const keep = (id: string, instance: string, value: any) => {
         const key = keyOf(id, instance)
         const candidate = imported.get(key)
         const entry =
-          (candidate && renamed.has(candidate.uuid) ? candidate : entries.get(key)) ||
+          (candidate && (tree || renamed.has(candidate.uuid)) ? candidate : entries.get(key)) ||
           (candidate && !used.has(candidate.uuid)
             ? candidate
-            : { id, instance, uuid: UUID.test(instance) && !used.has(instance) ? instance : randomUUID() })
+            : {
+                id, instance,
+                uuid: UUID.test(instance) && !used.has(instance) &&
+                  !existsSync(join(root, 'data', 'instances', instance)) &&
+                  !existsSync(join(dir, 'instances', instance)) ? instance : randomUUID(),
+              })
         used.add(entry.uuid)
         next.set(key, entry)
-        if (entries.get(key)?.uuid !== entry.uuid || !isDeepStrictEqual(parse(file(entry)), value)) put[key] = value
+        const record = splitRecord(value, instance)
+        const old = descriptors.get(entry.uuid)
+        if (tree || !old || old.enabled !== record.switches.enabled || old.label !== record.switches.label)
+          switches.set(entry.uuid, record.switches)
+        if (entries.get(key)?.uuid !== entry.uuid || !isDeepStrictEqual(parse(file(entry)), record.body))
+          put[key] = record.body
         return entry.uuid
       }
       for (const [name, value] of Object.entries(changes)) {
@@ -280,19 +315,52 @@ function transaction<T>(
           })
           delete main.settings.instances
         }
-        keep(id, '', main)
+        // 删除主配置时，副本仍按原 UUID 存储，不保留一个占位的主实例。
+        if (!main.state?.copiesOnly) keep(id, '', main)
+      }
+      const members = [...checked([...next.values()]).values()]
+      const changed = tree || switches.size || !treeState || treeState.instances.some(row => !row.moduleId) ||
+        entries.size !== next.size || members.some(row => entries.get(keyOf(row.id, row.instance))?.uuid !== row.uuid)
+      if (changed && reusable) {
+        const added = new Set(members.filter(row =>
+          !entries.has(keyOf(row.id, row.instance))).map(row => packageName(row.id)))
+        checkReuse(members.filter(row => added.has(packageName(row.id))), reusable)
+      }
+      if (changed && organized(root)) {
+        for (const row of members)
+          if (entries.get(keyOf(row.id, row.instance))?.uuid !== row.uuid)
+            verifyInstanceOwner(root, row.id, row.uuid)
+      }
+      const retained = new Set(members.map(row => row.uuid))
+      const updated = changed ? planTree(dir, [...entries.values()], members, tree) : undefined
+      if (updated) {
+        for (const row of updated.instances) {
+          const values = switches.get(row.id)
+          if (!values) continue
+          if (tree && (row.enabled !== values.enabled || row.label !== values.label))
+            throw Error('备份与实例开关或名称不一致：' + row.id)
+          delete row.enabled
+          delete row.label
+          Object.assign(row, values)
+        }
+        checkBindings(updated, members)
       }
       const job = {
         format: 3,
-        entries: [...next.values()],
+        entries: members,
+        tree: updated,
         put,
-        retired: [...entries].filter(([key, e]) => next.get(key)?.uuid !== e.uuid).map(([, e]) => e),
+        retired: [...entries.values()].filter(row => !retained.has(row.uuid)),
         legacy,
         ...(Object.hasOwn(changes, 'global') && { global: changes.global }),
       }
       atomic(journal, job)
       replay(job)
       entries = next
+      if (updated) {
+        treeState = updated
+        descriptors = new Map(updated.instances.map(row => [row.id, row]))
+      }
     }
     const legacy = readdirSync(dir)
       .filter((name) => name.startsWith('plugin-') && name.endsWith('.json'))
@@ -308,28 +376,44 @@ function transaction<T>(
         changes.global = JSON.parse(JSON.stringify(parse(legacyFile('global'))), migrateLocalPath)
       apply(changes, [], legacy)
     }
+    function readRecord(entry: Entry) {
+      const raw = parse(file(entry))
+      const row = descriptors.get(entry.uuid)
+      return row?.moduleId ? joinRecord(raw, row) : raw
+    }
     const read = () => {
       const parts: Parts = Object.create(null)
       if (existsSync(legacyFile('global'))) parts.global = parse(legacyFile('global'))
       const byUuid = new Map([...entries.values()].map((e) => [e.uuid, e]))
       for (const entry of entries.values()) {
         if (entry.instance) continue
-        const main = parse(file(entry))
+        const main = readRecord(entry)
         if (main.id !== entry.id) throw Error('插件配置与映射不符')
         if (main.instanceFiles) {
           main.settings.instances = main.instanceFiles.map((ref) => {
             if (Object.hasOwn(ref, 'inline')) return ref.inline
             const item = byUuid.get(ref.uuid)
             if (!item?.instance || item.id !== entry.id) throw Error('插件实例配置与映射不符')
-            return parse(file(item))
+            return readRecord(item)
           })
           delete main.instanceFiles
         }
         parts['plugin-' + encodeURIComponent(entry.id)] = main
       }
+      for (const { id, instance } of entries.values()) {
+        if (!instance || entries.has(keyOf(id))) continue
+        const name = 'plugin-' + encodeURIComponent(id)
+        const part = parts[name] ??= copiesPart(id, [])
+        const item = readRecord(entries.get(keyOf(id, instance))!)
+        part.settings.instances.push(item)
+        if (item.enabled !== false) part.state.enabled = true
+      }
       return parts
     }
-    return operation(dir, apply, read, () => [...entries.values()])
+    if (convert) apply(read())
+    const result = operation(dir, apply, read, () => [...entries.values()])
+    if (organized(root)) bindInstanceData(root, [...entries.values()])
+    return result
   } finally {
     lock.close()
   }
@@ -341,30 +425,201 @@ function delta(old: Parts, next: Parts) {
   }
   return changes
 }
+// 所有分组改动与配置写入共用同一事务和崩溃恢复日志。
+function treeSnapshot(change?: TreeEdit, revision?: number, dirty?: ReadonlySet<string>) {
+  return transaction((dir, apply, _read, mapping) => {
+    const entries = mapping()
+    const stored = loadTree(dir, entries)
+    if (stored && !change) return { tree: stored, entries }
+    const current = stored ?? planTree(dir, entries, entries)
+    if (change && revision !== current.revision) throw Error('分组已更新，请刷新后再操作')
+    const next = change ? editTree(current, change, dirty) : current
+    apply({}, [], [], next)
+    return { tree: loadTree(dir, entries)!, entries }
+  })
+}
+
+export function canvasTree(change?: TreeEdit, revision?: number, dirty?: ReadonlySet<string>): CanvasTree {
+  return treeSnapshot(change, revision, dirty).tree
+}
+
+// 新配置直接写入目标组。禁止先在根启用再移动，尤其不能让局部过滤器短暂影响全局。
+export function addCanvasInstance(request: AddInstance, reusable: ReusablePolicy) {
+  return transaction((dir, apply, read, mapping) => {
+    const entries = mapping()
+    const current = loadTree(dir, entries)
+    if (!current || request.revision !== current.revision) throw Error('分组已更新，请刷新后再操作')
+    const children = indexTree(current).children.get(request.groupId)
+    if (!children) throw Error('找不到目标分组')
+    const id = request.moduleId
+    const key = 'plugin-' + encodeURIComponent(id)
+    const existing = read()[key]
+    const uuid = randomUUID()
+    const instance = existing ? uuid : ''
+    const entry = { id, uuid, instance }
+    const tree = bindInstances(current, [...entries, entry])
+    const row = tree.instances.find(item => item.id === uuid)!
+    row.groupId = request.groupId
+    row.order = (children.at(-1)?.order ?? -1) + 1
+    row.enabled = false
+    const part = existing ?? { id, state: { enabled: false }, settings: {}, sections: {} }
+    if (existing) {
+      const settings = part.settings ??= {}
+      const rows = settings.instances ??= []
+      if (!Array.isArray(rows)) throw Error('实例配置格式无效')
+      rows.push({ id: instance, enabled: false, detached: true, config: {} })
+    }
+    if (request.adapter) {
+      const state = part.state ??= {}
+      if (!existing) state.baseEnabled = false
+      state.instanceBotIds = [...new Set([...(state.instanceBotIds ?? []), instance ? id + '@' + instance : id])]
+    }
+    apply({ [key]: part }, [entry], [], tree)
+    return { uuid, raw: combine(read()) }
+  }, reusable)
+}
+
+// 主体、所有副配置及新分组在同一笔事务中写入。预览不返回配置值，也不保存 UUID。
+export function cloneCanvasGroup(request: CloneRequest, catalog: ReadonlyMap<string, CloneDefinition>) {
+  return transaction((dir, apply, read, mapping) => {
+    const entries = mapping()
+    const current = loadTree(dir, entries)
+    if (!current) throw Error('找不到分组配置')
+    const { tree, ids, copies, summary } = planClone(current, request, catalog)
+    if (request.preview) return { summary }
+    const stored = read()
+    const changes: Parts = Object.create(null)
+    const preferred: Entry[] = []
+    for (const { source, copy } of copies) {
+      const id = source.moduleId
+      const key = 'plugin-' + encodeURIComponent(id)
+      const part = changes[key] ??= structuredClone(stored[key])
+      const settings = part.settings ??= {}
+      const rows = settings.instances ??= []
+      if (!Array.isArray(rows)) throw Error('实例配置格式无效：' + id)
+      rows.push({
+        id: copy.id,
+        label: copy.label,
+        enabled: false,
+        detached: true,
+        config: id === 'voice'
+          ? copyVoiceSettings(part.sections?.voice ?? {}, stored[key].settings ?? {}, source.instance)
+          : copySettings(stored[key].settings ?? {}, source.instance, catalog.get(id)!.fields, ids, id === 'filter'),
+      })
+      if (catalog.get(id)!.adapter) {
+        const state = part.state ??= {}
+        const botId = id + '@' + copy.id
+        state.instanceBotIds = [...(state.instanceBotIds ?? []), botId]
+        const oldKey = source.instance ? id + '@' + source.instance : id
+        const range = stored.global?.adapterRanges?.[oldKey]
+        if (range) {
+          const global = changes.global ??= structuredClone(stored.global)
+          global.adapterRanges[botId] = structuredClone(range)
+        }
+      }
+      preferred.push({ id, instance: copy.id, uuid: copy.id })
+    }
+    apply(changes, preferred, [], tree)
+    if (!request.single) summary.groupId = ids.get(request.id)
+    summary.revision++
+    return { summary, raw: combine(read()) }
+  }, id => catalog.get(id)?.reusable)
+}
+
+// 只返回导航所需的标识与位置，不能透传导入档案中的任意额外字段。
+export function canvasCatalog() {
+  const { tree, entries } = treeSnapshot()
+  const binding = new Map(entries.map(row => [row.uuid, row]))
+  return {
+    rootId: tree.rootId,
+    revision: tree.revision,
+    groups: tree.groups.map(({ id, parentId, label, enabled, order }) =>
+      ({ id, parentId, label, enabled, order })),
+    packages: tree.packages.map(({ id, name }) => ({ id, name })),
+    instances: tree.instances.map(({ id, groupId, packageId, order, enabled, label }) => {
+      const row = binding.get(id)!
+      return { id, groupId, packageId, order, enabled, label, moduleId: row.id, instance: row.instance }
+    }),
+  }
+}
+
+// 还原前用和配置写入相同的拆分规则核对每个实例。这里不创建目录或导入插件。
+export function validateCanvasBackup(saved: Parts, reusable?: ReusablePolicy) {
+  const { $canvas, $pluginInstances, ...config } = saved
+  const entries = checked($pluginInstances)
+  const members = [...entries.values()]
+  const { nodes, active } = checkBindings($canvas, members)
+  if (reusable) checkReuse(members, id => reusable(id) ?? true)
+  const known = new Set(members.map(entry => entry.uuid))
+  const verify = (id: string, instance: string, value: Parts) => {
+    const key = keyOf(id, instance)
+    const entry = entries.get(key)
+    if (!entry) throw Error('备份配置缺少实例映射：' + key)
+    entries.delete(key)
+    const node = nodes.get(entry.uuid)!
+    const { switches } = splitRecord(value, instance)
+    if (node.enabled !== switches.enabled || node.label !== switches.label)
+      throw Error('备份与实例开关或名称不一致：' + entry.uuid)
+    if (id !== 'filter' || !active.has(entry.uuid)) return
+    const master = config.modules?.filter
+    if (!master?.enabled || master.removed) return
+    if (instance ? value.enabled === false : master.baseDisabled || master.baseEnabled === false) return
+    compileCondition(instance ? value.config?.rule : value.settings?.rule, known)
+  }
+  for (const [name, value] of Object.entries(split(config))) {
+    if (name === 'global') continue
+    if (!value.state?.copiesOnly) verify(value.id, '', value)
+    const rows = value.settings?.instances
+    if (!Array.isArray(rows)) continue
+    const seen = new Set<string>()
+    for (const item of rows) {
+      const key = item?.id ?? item?.name
+      if (typeof key !== 'string' || !key || seen.has(key)) {
+        if (value.id === 'filter') throw Error('过滤器实例标识缺失或重复')
+        continue
+      }
+      seen.add(key)
+      verify(value.id, key, item)
+    }
+  }
+  if (entries.size) throw Error('备份中缺少插件实例配置')
+  return members
+}
+
 export function backupSettings() {
   readSettings()
-  return transaction((_dir, _apply, read, mapping) => ({
-    ...combine(read()),
-    $pluginInstances: mapping(),
-  }))
+  return transaction((dir, apply, read, mapping) => {
+    const entries = mapping()
+    const stored = loadTree(dir, entries)
+    const tree = stored ?? planTree(dir, entries, entries)
+    if (!stored) apply({}, [], [], tree)
+    return { ...combine(read()), $pluginInstances: entries, $canvas: tree }
+  })
 }
-export function readSettings() {
+export function readSettings(
+  reusable?: ReusablePolicy,
+  defaults?: (raw: Parts) => ReadonlyMap<string, boolean>,
+) {
   return transaction((dir, apply, read, mapping) => {
     let parts = read()
     const legacy = join(dir, 'import.json')
     if (existsSync(legacy)) {
-      const { $pluginInstances = [], ...config } = JSON.parse(
+      const { $pluginInstances = [], $canvas, ...config } = JSON.parse(
         JSON.stringify(parse(legacy)),
         migrateLocalPath,
       )
       const next = split(config)
-      apply(delta(parts, next), $pluginInstances)
+      if ($canvas) {
+        validateCanvasBackup({ ...config, $pluginInstances, $canvas }, reusable)
+        // 即使配置内容相同，恢复也应取回备份里的 UUID 和分组位置。
+        apply({ ...delta(parts, next), ...next }, $pluginInstances, [], $canvas)
+      } else apply(delta(parts, next), $pluginInstances)
       unlinkSync(legacy)
       parts = next
     }
     const hasOneBot = Object.hasOwn(parts, 'plugin-' + legacyOneBot)
 
-    const config = combine(hasOneBot ? structuredClone(parts) : parts)
+    let config = combine(hasOneBot ? structuredClone(parts) : parts)
     const rename = new Map<string, string>()
     if (hasOneBot && migrateOneBot(config)) rename.set(legacyOneBot, oneBotModule)
     if (migrateSandbox(config)) rename.set('sandbox', sandboxAdapterId)
@@ -375,7 +630,26 @@ export function readSettings() {
         .map((entry) => ({ ...entry, id: rename.get(entry.id)! }))
       const next = split(config)
       apply(delta(parts, next), renamed)
-      return combine(next)
+      parts = next
+      config = combine(parts)
+    }
+    // 仅初始化一次。重启、备份恢复和目录扫描都不能补回用户删除的实例。
+    if (defaults && !config.canvasInitialized) {
+      config.canvasInitialized = true
+      const initial = defaults(config)
+      // 导入时已有独立配置（包括旧版密钥）的可选插件仍应保留，缺省不开启。
+      for (const id of Object.keys(sectionsByPlugin)) {
+        if (!config.modules[id] && parts['plugin-' + encodeURIComponent(id)] &&
+            !initial.has(id)) config.modules[id] = { enabled: false }
+      }
+      for (const [id, enabled] of initial) {
+        const state = config.modules[id]
+        if (state?.removed || typeof state?.enabled === 'boolean') continue
+        config.modules[id] = { ...state, enabled }
+      }
+      if (!config.ext.http && config.modules.http?.enabled)
+        config.ext.http = { mode: 'direct', githubProxy: true }
+      apply(delta(parts, split(config)))
     }
     return config
   })
@@ -397,7 +671,7 @@ function mergeChanges(previous: any, desired: any, stored: any, observed: any): 
   throw Error('配置已被其他进程修改，请刷新后再保存')
 }
 
-export function writeSettings(next: Parts, previous: Parts, observed: Parts = previous) {
+export function writeSettings(next: Parts, previous: Parts, observed: Parts = previous, reusable?: ReusablePolicy) {
   const target = split(JSON.parse(JSON.stringify(next)))
   const baseline = split(JSON.parse(JSON.stringify(previous)))
   const expected = observed === previous ? baseline : split(observed)
@@ -417,5 +691,5 @@ export function writeSettings(next: Parts, previous: Parts, observed: Parts = pr
     }
     apply(changes)
     return combine(stored)
-  })
+  }, reusable)
 }

@@ -33,6 +33,7 @@ export function createPersonaTeaching(ctx: PluginContext) {
     session: TeachingSession | undefined,
     messageId: string,
     selfId?: string,
+    selectedPersona?: string,
   ) {
     if (!messageId || messageId === '0')
       return { ok: false, message: '需要本轮教学原话的消息 ID。' }
@@ -48,7 +49,12 @@ export function createPersonaTeaching(ctx: PluginContext) {
         ok: false,
         message: '教学消息必须来自本轮的主人或权限 ≥ 4 的发言者。请使用其原始消息 ID。',
       }
-    const persona = () => currentPersona(boundPersona(ctx.root.config, target, first.userId))?.id
+    const persona = () => {
+      const id = selectedPersona || boundPersona(ctx.root.config, target, first.userId)
+      const card = currentPersona(id)
+      if (selectedPersona && card?.id !== selectedPersona) return undefined
+      return card?.id
+    }
     const personaId = persona()
     if (!personaId) return { ok: false, message: '未找到当前人格卡' }
     const key = JSON.stringify([

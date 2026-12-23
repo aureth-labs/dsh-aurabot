@@ -83,9 +83,17 @@ export function apply(ctx, config) {
       },
     },
   })
+  function scopeOf(room: string, row?) {
+    const cfg = ctx.root.config
+    const target = targetOfRoom(room)
+    if (!target || !hub.backgroundScope) return observationScope(cfg, room)
+    const scope = hub.backgroundScope(target)
+    if (!scope || (row && (row.selfId !== scope.selfId || row.personaId !== scope.persona))) return ''
+    return observationScope(cfg, room, scope.identity)
+  }
   const chatCollector = createChatCollector({
     hub,
-    identity: { owner: () => ctx.chat.owner(), scopeId: (room) => observationScope(ctx.root.config, room) },
+    identity: { owner: () => ctx.chat.owner(), scopeId: scopeOf },
     observe,
   })
 
@@ -310,9 +318,7 @@ export function apply(ctx, config) {
     const kept = observe
       .list({ since, limit: 100000 })
       .filter((r) => c.feedback.weightOf(r.tag) > 0)
-    const scopeOf = (room: string) => observationScope(ctx.root.config, room)
-    const cfg = ctx.root.config
-    const windows = observationWindows(kept, room => observationScope(cfg, room))
+    const windows = observationWindows(kept, scopeOf)
     if (!windows.length) return { outcome: 'skipped-no-observation' }
     const cursor = own('last-planned-observations.json')
     const prior = readJsonSafe(cursor, {})
@@ -519,24 +525,27 @@ export function apply(ctx, config) {
       .split(/[，。！？、；：,.!?;:\s（）()"「」''—…]+/)
       .map((s) => s.trim())
       .filter((s) => [...s].length >= 2)
+  function ownerMessages() {
+    if (!ctx.chat.owner()) return []
+    const allowed = new Map<string, boolean>()
+    try {
+      return hub.chatLogDays().slice(-2).flatMap(day => hub.chatLogOf(day)).filter(row => {
+        if (!row?.chatId || row.forgottenAt || row.who === 'bot' || isSandboxRoom(row.chatId)) return false
+        const key = JSON.stringify([row.chatId, row.selfId, row.personaId])
+        if (!allowed.has(key)) allowed.set(key, isOwnerRoom(ctx.root.config, row.chatId) && !!scopeOf(row.chatId, row))
+        return allowed.get(key)
+      })
+    } catch {
+      return []
+    }
+  }
   function scanOwnerReplies() {
     const c = ctxOf()
     const windows = c.feedback.snapshot().windows
     if (!windows.length) return
-    const ownerId = ctx.chat.owner()
-    if (!ownerId) return
-    let entries = []
-    try {
-      const days = hub.chatLogDays()
-      for (const day of days.slice(-2)) entries = entries.concat(hub.chatLogOf(day))
-    } catch {
-      return
-    }
+    const entries = ownerMessages()
     for (const w of windows) {
-      const replies = entries.filter(
-        (e) =>
-          !isSandboxRoom(e?.chatId) && isOwnerRoom(ctx.root.config, e?.chatId) && e.who !== 'bot' && (Number(e.t) || 0) >= w.at,
-      )
+      const replies = entries.filter(e => (Number(e.t) || 0) >= w.at)
       if (!replies.length) continue
 
       const kws = keywordsOf(w.text || '')
@@ -558,18 +567,7 @@ export function apply(ctx, config) {
     const park = c.feedback.snapshot().park || {}
     const tags = Object.keys(park)
     if (!tags.length) return
-    const ownerId = ctx.chat.owner()
-    if (!ownerId) return
-    let entries = []
-    try {
-      const days = hub.chatLogDays()
-      for (const day of days.slice(-2)) entries = entries.concat(hub.chatLogOf(day))
-    } catch {
-      return
-    }
-    const ownerMsgs = entries.filter(
-      (e) => !isSandboxRoom(e?.chatId) && isOwnerRoom(ctx.root.config, e?.chatId) && e.who !== 'bot',
-    )
+    const ownerMsgs = ownerMessages()
     for (const tag of tags) {
       const sinceAt = park[tag]?.at || 0
       const hit = ownerMsgs.find(

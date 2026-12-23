@@ -25,3 +25,21 @@ Canvas 首版将 Silk 编码放入 QQ 适配器。内置和外接 OneBot 自动�
 - [写第一个插件](https://aureth-labs.github.io/dsh-aurabot-qq-docs/dev/first-plugin)
 - [搭建开发环境](https://aureth-labs.github.io/dsh-aurabot-qq-docs/dev/develop-framework)
 - [看看贡献指南](https://aureth-labs.github.io/dsh-aurabot-qq-docs/dev/contributing)
+
+## 测试 Canvas 分组（开发版）
+
+首版 `2.0.0-canvas.1` 发布后，开发分支新增了分组管理。新版默认使用 `DSH_HOME/plugins-data/aurabot/canvas`，保留原来的 `v2` 档案。第一次看到空配置时，先核对档案路径。要继续使用原来试验时的配置，请先从旧档案导出 ZIP，再到新档案恢复。手工指定 `AURABOT_DATA_DIR` 时请留意，指向以 `v2` 结尾的完整目录会直接使用该目录。
+
+例如，只给游戏群增加一份语音功能，可以在「全局设置」右上角的加号菜单中选择「新建子分组」。点击侧栏的分组名称进入详情，再通过右上角的加号添加过滤器，选定机器人和频道，再加入语音和聊天配置。已有网关连接可继续使用。根聊天和子组聊天如果都匹配就都会回复，子组的语音渲染器只处理本组及下级插件发起的消息。只想听到一份回复时，请用过滤器让两份聊天配置的范围错开。
+
+详见 [配置和作用域说明](packages/sdk/API.md#canvas-更新与换机)。
+
+## Canvas 离线维护
+
+在框架源码目录使用以下命令。先核对输出的配置目录，使用自定义档案时请设置相应的 `DSH_HOME` 或 `AURABOT_DATA_DIR`。
+
+- `pnpm run doctor` 只读检查分组结构和配置 JSON，列出包、分组路径、开关、实例 UUID 与文件位置。结果反映磁盘上的配置，不代表插件运行状态。
+- 先关闭 AuraBot 并备份档案，再用 `pnpm run disable <实例UUID>` 停用出错的实例。也可以在停机后将对应 `config/instances/<实例UUID>/instance.json` 中的 `enabled` 改为 `false`。不要修改 UUID 或索引。
+- `pnpm run safe` 打开离线维护终端。使用 `check` 复查，`disable <实例UUID>` 停用，`exit` 退出。此模式不运行 DSH、插件、沙盒或定时任务。损坏的 JSON 仍需手工修复或从备份恢复，停用只改变开关。
+
+安装包内可用 Node 24 运行 `node scripts/maintenance.mjs doctor`、`node scripts/maintenance.mjs disable <实例UUID>` 和 `node scripts/maintenance.mjs safe`。

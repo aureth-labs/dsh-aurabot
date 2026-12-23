@@ -39,7 +39,8 @@ export function instanceSettings(
   for (const field of fields) if (field.key && field.type === 'password') delete base[field.key]
   const rows = Array.isArray(settings?.instances) ? settings.instances : []
   const own = rows.find((row) => isObj(row) && (row.id ?? row.name) === instance)
-  return mergePluginSettings(base, own?.config, fields)
+  // 分组副本是独立快照，绝不重新合入主实例的账号、服务地址或后续修改。
+  return mergePluginSettings(own?.detached === true ? {} : base, own?.config, fields)
 }
 
 function view(config: RawConfig, fields: readonly Field[]): RawConfig {
@@ -66,6 +67,7 @@ export function publicPluginSettings(ext: Record<string, RawConfig>, schemas: Pl
       form.instances = config.instances.filter(isObj).map((row) => ({
         id: row.id ?? row.name,
         label: row.label,
+        ...(row.detached === true && { detached: true }),
         enabled: row.enabled,
         config: view(isObj(row.config) ? row.config : {}, fields),
       }))
@@ -105,10 +107,12 @@ export function restorePluginSettings(
     const prior = new Map(
       (Array.isArray(old.instances) ? old.instances : [])
         .filter(isObj)
-        .map((row) => [row.id ?? row.name, row.config]),
+        .map((row) => [row.id ?? row.name, row]),
     )
     for (const row of config.instances.filter(isObj)) {
-      const original = prior.get(row.id ?? row.name)
+      const oldRow = prior.get(row.id ?? row.name)
+      if (oldRow?.detached === true) row.detached = true
+      const original = oldRow?.config
       row.config = {
         ...(isObj(original) ? original : {}),
         ...(isObj(row.config) ? row.config : {}),

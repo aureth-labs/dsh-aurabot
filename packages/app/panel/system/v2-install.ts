@@ -1,3 +1,4 @@
+import { isCanvas, sameFrameworkChannel } from '../../../../src/core/runtime/release-policy.ts'
 import { manualDownload } from '../../../../src/core/net/update-fetch.ts'
 import { randomUUID } from 'node:crypto'
 import { frameworkVersions } from '../../../../src/core/runtime/releases.ts'
@@ -73,7 +74,7 @@ export function registerV2Install({
     if (!owner(req)) throw Error('需要 DSH 所有者权限')
     const mirrors = getConfig().github
     try {
-      const rows = await frameworkVersions(undefined, mirrors)
+      const rows = await frameworkVersions(undefined, mirrors, currentVersion)
       if (!rows.length) throw Error('没有可校验的 V2 发行包')
       return { ok: true, versions: rows.map((r) => r.version) }
     } catch (error) {
@@ -129,6 +130,8 @@ export function registerV2Install({
       throw Error('请停止开发实例，在主框架根目录运行 pnpm run upgrade。')
     const body = await http.readBody(req)
     if (body.confirm !== true || typeof body.version !== 'string') throw Error('请确认所选版本')
+    if (!sameFrameworkChannel(currentVersion, body.version) || (isCanvas(currentVersion) && 'commit' in body))
+      throw Error('只能安装当前通道的发行包，不能在 Canvas 与其他 V2 通道之间切换')
     if (current?.task.busy || current?.task.restart || busy())
       throw Error('当前有任务正在执行，请稍后重试')
     const { task, completion } = start(body, false)
@@ -179,7 +182,7 @@ export function registerV2Install({
         task.manualUrl = manualDownload(mirrors, result.download)
         target = { ...result, version: result.latest, url: result.download }
       } else {
-        target = (await frameworkVersions(signal, mirrors)).find((r) => r.version === body.version)
+        target = (await frameworkVersions(signal, mirrors, currentVersion)).find((r) => r.version === body.version)
       }
       signal.throwIfAborted()
       if (!target) throw Error('目标版本缺少可校验的 V2 发行包，当前版本未修改')

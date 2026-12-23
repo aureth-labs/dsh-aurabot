@@ -136,6 +136,7 @@ test('制作队列固定账号和权限；面板、指令与工具共用片段�
   const ctx = {
     scope: { isActive: true },
     root: { config: cfg },
+    get config() { return cfg.ext.song },
     dataDir: () => root,
     logger: { info() {}, warn() {} },
     on: (event, f) => {
@@ -168,7 +169,6 @@ test('制作队列固定账号和权限；面板、指令与工具共用片段�
       await new Promise((r) => setTimeout(r, 5))
     assert.equal(studio.status().current, null)
   }
-  const { configForBot } = await import('../../src/core/config/bot-overrides.ts')
   const { withActiveBot } = await import('../../src/core/module/context/bot-scope.ts')
   const status = await routes.get('/song/status')()
   assert.equal(status.enabled, true)
@@ -177,10 +177,12 @@ test('制作队列固定账号和权限；面板、指令与工具共用片段�
   const group = { ...target, type: 'group', id: 'group' }
   const build = where => withActiveBot(where, () => tool({ target: where, chat: { userId: 'owner' } }))
   const key = JSON.stringify([target.platform, target.botId])
-  cfg.botOverrides.song = { [key]: { config: { enabled: false } } }
+  cfg.botOverrides = { song: { [key]: { config: { enabled: false } } } }
+  assert.equal(build(group).name, 'song_cover')
+  cfg.ext.song.enabled = false
   assert.deepEqual(build(group), [])
-  delete cfg.botOverrides.song
-  assert.equal(configForBot(cfg, 'song', target).maxVoiceSec, 300)
+  cfg.ext.song.enabled = true
+  assert.equal(cfg.ext.song.maxVoiceSec, 300)
   assert.equal(build(group).name, 'song_cover')
   const spec = build(target)
   assert.equal(spec.properties.start_sec.type, 'integer')

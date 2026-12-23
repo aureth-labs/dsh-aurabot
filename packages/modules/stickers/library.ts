@@ -1,5 +1,3 @@
-import { profilePartition } from '../../../src/core/config/runtime-profiles.ts'
-import { activeProfile } from '../../../src/core/service/profile-scope.ts'
 import { existsSync, renameSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import type { BotLike } from '../../../src/types/adapter/bot.ts'
@@ -37,20 +35,16 @@ export function stickerLibraries(ctx: PluginContext) {
     entries.delete(key)
   }
 
-  function of(bot: BotLike, requested?: string): StickerStore {
+  function of(bot: BotLike): StickerStore {
     if (!ctx.scope.isActive) throw Error('表情库已卸载')
     const self = String(bot.selfId || '')
-    const profile = activeProfile({ platform: bot.platform, botId: bot.id })
-    const partition = requested ?? (profilePartition(profile, 'stickers'))
-    if (requested && !ctx.root.config.runtimeProfiles?.some(p => p.id === requested && p.isolate.includes('stickers')
-      && p.bindings.some(b => b.platform === bot.platform && b.botId === bot.id))) throw Error('该表情库未绑定此账号')
-    const key = JSON.stringify(partition ? [bot.platform, bot.id, partition] : [bot.platform, bot.id])
+    const key = JSON.stringify([bot.platform, bot.id])
     const known = entries.get(key)
     if (known && known.bot === bot && known.self === self) return known.store
     drop(key)
-    const directory = ctx.dataDir('accounts', libraryDir(bot.platform, bot.id), ...(partition ? ['profiles', partition] : []))
+    const directory = ctx.dataDir('accounts', libraryDir(bot.platform, bot.id))
     // 仅接管本实例首次连接时匹配的旧表情库。不要搜索其他账号或旧托管实例。
-    if (!partition && self && !existsSync(directory)) {
+    if (self && !existsSync(directory)) {
       const old = ctx.dataDir('accounts', libraryDir(bot.platform, bot.id, self))
       if (existsSync(old)) renameSync(old, directory)
     }

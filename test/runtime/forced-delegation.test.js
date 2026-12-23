@@ -620,3 +620,20 @@ test('启动失败后允许手动重试，重启不自动重跑，原权限失�
   assert.ok((await s.run('resume', { id: r.id })).ok)
   await t.waitFor(() => assert.equal(s.calls.length, 2))
 })
+
+test('相同账号和会话换了聊天路径后不可查看或操作原任务与计划', async t => {
+  const s = setup(t)
+  s.ctx.route = 'work'
+  const id = await s.start()
+  const plan = await s.run('schedule', { goal: '查询进度', cron: '0 9 * * *' })
+  assert.ok(plan.ok, plan.message)
+  s.ctx.route = 'other'
+  assert.match((await s.run('status')).message, /没有对应的任务/)
+  assert.match((await s.run('schedules')).message, /没有定时操作/)
+  assert.equal((await s.run('cancel', { id })).ok, false)
+  assert.equal((await s.run('unschedule', { id: plan.id })).ok, false)
+  s.ctx.route = 'work'
+  assert.ok((await s.run('status')).message.includes(id))
+  assert.ok((await s.run('schedules')).message.includes(plan.id))
+  assert.equal((await s.run('cancel', { id })).ok, true)
+})

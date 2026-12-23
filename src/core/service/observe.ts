@@ -1,8 +1,9 @@
+import { isAsyncFunction } from 'node:util/types'
+
 const operations: Record<string, readonly string[]> = {
   generateImage: ['generate'],
   generateVideo: ['generate'],
-  tts: ['speak'],
-  voice: ['speak'],
+  tts: ['say', 'render'],
   asr: ['recognize', 'cloud'],
   sing: ['convertSpeech'],
   convertSpeech: ['convertSpeech'],
@@ -33,11 +34,19 @@ export function observeService<T extends object>(
   target: T,
   name: string,
   begin: () => Finish | undefined,
+  active?: () => boolean,
+  run: <R>(fn: () => R) => R = fn => fn(),
 ): T {
+  function stale(fn: Function) {
+    const error = Error('服务已停止或重新加载：' + name)
+    if (isAsyncFunction(fn)) return Promise.reject(error)
+    throw error
+  }
   const methods = new Map<PropertyKey, { original: Function; call: Function }>()
   function invoke(fn: Function, receiver: unknown, args: unknown[], method?: string) {
+    if (active && !active()) return stale(fn)
     const finish = begin()
-    if (!finish) return Reflect.apply(fn, receiver, args)
+    if (!finish) return run(() => Reflect.apply(fn, receiver, args))
     const reject = (error: unknown) => {
       finish('failed', error instanceof Error ? error.message : String(error))
       throw error
@@ -55,7 +64,7 @@ export function observeService<T extends object>(
       return value
     }
     try {
-      const result = Reflect.apply(fn, receiver, args)
+      const result = run(() => Reflect.apply(fn, receiver, args))
 
       if (result instanceof Promise) return result.then(settle, reject)
       if (!method || operations[name]?.includes(method) || result?.ok !== undefined) settle(result)
@@ -74,7 +83,13 @@ export function observeService<T extends object>(
       const cached = methods.get(key)
       if (cached?.original === value) return cached.call
       const track = operations[name] ? operations[name].includes(key) : !metadata.has(key)
-      const call = track ? (...args) => invoke(value, obj, args, key) : value.bind(obj)
+      const call = new Proxy(value, {
+        apply(fn, _self, args) {
+          if (track) return invoke(fn, obj, args, key)
+          if (active && !active()) return stale(fn)
+          return run(() => Reflect.apply(fn, obj, args))
+        },
+      })
       methods.set(key, { original: value, call })
       return call
     },

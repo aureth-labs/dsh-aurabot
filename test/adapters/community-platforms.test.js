@@ -492,7 +492,7 @@ test('Bilibili DM polling, filtering and sending work while comment feeds are ra
     h('voice', {}, [h.text('你好')]),
     h.image('data:image/png;base64,aW1hZ2U='),
   ])
-  assert.equal(outgoing[0].content, '你好')
-  assert.equal(outgoing[1].url, 'https://img/result.png')
+  assert.equal(outgoing.length, 1, '未注册语音渲染器时不发送 voice 包裹的文字')
+  assert.equal(outgoing[0].url, 'https://img/result.png')
   await assert.rejects(() => wrapped.sendMessage('group:123', 'test'), /UID/)
 })

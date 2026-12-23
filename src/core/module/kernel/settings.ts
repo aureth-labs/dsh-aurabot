@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { dataDir } from '../../store/index.ts'
 import { isDeepStrictEqual } from 'node:util'
 import { instanceSettings, mergePluginSettings } from '../../config/plugin-settings.ts'
-import type { BotOverrideEntry } from '../../config/bot-overrides.ts'
 import { isSchema, Schema, validateSchema } from '../../config/shape/schema.ts'
 import { isObj, type RawConfig } from '../../config/state/shared.ts'
 import type { ModuleDef } from '../loader.ts'
@@ -170,30 +169,6 @@ export function normalizePluginEdit(
     })
   }
   return result
-}
-
-export function normalizeBotOverrideEdit(
-  def: ModuleDef,
-  baseSettings: RawConfig,
-  entries: Record<string, BotOverrideEntry>,
-): Record<string, BotOverrideEntry> {
-  if (def.kind === 'adapter') {
-    throw new TypeError('适配器插件按实例复用，不支持按机器人覆盖配置')
-  }
-  if (!isSchema(def.config)) return entries
-  const fields = def.settings ?? []
-  const base = instanceSettings(baseSettings, fields)
-  const out: Record<string, BotOverrideEntry> = {}
-  for (const [key, entry] of Object.entries(entries)) {
-    if (!isObj(entry) || !isObj(entry.config)) continue
-    const candidate = mergePluginSettings(base, entry.config, fields)
-    const resolved = normalized(def, candidate, undefined, 'save')
-    out[key] = {
-      ...entry,
-      config: normalizedOverrides(entry.config, resolved),
-    }
-  }
-  return out
 }
 
 export function pluginSettings(

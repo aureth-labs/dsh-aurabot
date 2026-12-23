@@ -1,10 +1,11 @@
+import { DEFAULTS } from './shape/defaults.ts'
+import { voiceInstanceFields } from './shape/voice-instance.ts'
 import {
   publicPluginSettings,
   restorePluginSettings,
   type PluginFields,
 } from './plugin-settings.ts'
 import { imageOrigin } from './shape/imagegen.ts'
-import { publicBotOverrides, restoreBotOverrides } from './bot-overrides.ts'
 import { maskPools, restorePoolKeys } from './state/key-pool.ts'
 import type { RawPools } from './state/key-pool.ts'
 import { normalize } from './state/normalize.ts'
@@ -13,13 +14,54 @@ import { deepMerge, isObj } from './state/shared.ts'
 import type { AurabotConfig, ImageFallback } from './shape/defaults.ts'
 import type { RawConfig } from './state/shared.ts'
 
+// 只投影副本自身的音色设置，不从主语音读取密钥、账号池或自定义请求。
+function voiceSettingsById(items: unknown) {
+  const map = new Map<unknown, RawConfig>()
+  if (Array.isArray(items)) for (const row of items)
+    if (isObj(row) && isObj(row.config)) map.set(row.id ?? row.name, row.config)
+  return map
+}
+
+function voiceForm(config: RawConfig) {
+  const result: RawConfig = {}
+  for (const [name, , kind] of voiceInstanceFields) {
+    const path = name.split('.')
+    const target = parentOf(result, path, true)
+    const key = path.at(-1)
+    const value = getAt(config, path)
+    if (kind === 'secret') {
+      target[key] = ''
+      target[key + 'Set'] = Boolean(value)
+    } else target[key] = (typeof value === 'string' || typeof value === 'number') ? value : getAt(DEFAULTS.voice, path)
+  }
+  return result
+}
+
+function mergeVoiceForm(previous: RawConfig, form: RawConfig) {
+  const result = structuredClone(previous)
+  for (const [name, , kind] of voiceInstanceFields) {
+    const path = name.split('.')
+    const value = getAt(form, path)
+    if (kind === 'secret' && value === '') continue
+    if (value === null || typeof value === 'string' || typeof value === 'number')
+      parentOf(result, path, true)[path.at(-1)] = value ?? ''
+  }
+  return result
+}
+
 export function publicConfig(cfg, schemas: PluginFields = new Map()) {
   const c = structuredClone(cfg)
+  delete c.botOverrides
+  delete c.runtimeProfiles
   maskPools(c.voice?.keyPools)
 
   if (c.memory?.vector && cfg?.memory?.vector?.mode) c.memory.vector.mode = cfg.memory.vector.mode
   c.ext = publicPluginSettings(c.ext || {}, schemas)
-  c.botOverrides = publicBotOverrides(c.botOverrides, schemas)
+  const voices = cfg.ext?.voice?.instances
+  if (Array.isArray(voices) && Array.isArray(c.ext.voice?.instances)) {
+    const values = voiceSettingsById(voices)
+    for (const row of c.ext.voice.instances) row.config = voiceForm(values.get(row.id) ?? {})
+  }
   delete c.ownerAuthorization
 
   for (const path of allSecrets()) {
@@ -43,7 +85,13 @@ export function mergeFromPanel(
 ): AurabotConfig {
   const next = deepMerge<AurabotConfig>(current, incoming || {})
   restorePluginSettings(next.ext, current.ext, incoming?.ext, schemas)
-  restoreBotOverrides(next, current, incoming?.botOverrides, schemas)
+  const patches = isObj(incoming?.ext) && isObj(incoming.ext.voice) ? incoming.ext.voice.instances : null
+  if (Array.isArray(patches) && Array.isArray(next.ext?.voice?.instances)) {
+    const previous = voiceSettingsById(current.ext?.voice?.instances)
+    const forms = voiceSettingsById(patches)
+    for (const row of next.ext.voice.instances)
+      row.config = mergeVoiceForm(previous.get(row.id ?? row.name) ?? {}, forms.get(row.id ?? row.name) ?? {})
+  }
   const incomingVoice = isObj(incoming?.voice) ? incoming.voice : ({} as RawConfig)
   if (incomingVoice.keyPools) {
     next.voice.keyPools = { ...next.voice.keyPools }
@@ -114,21 +162,9 @@ export function mergeFromPanel(
   if (incomingGroup.overrides)
     next.group.overrides = incomingGroup.overrides as AurabotConfig['group']['overrides']
 
-  const incomingChatModels = isObj(incoming?.chatModels) ? incoming.chatModels : ({} as RawConfig)
-  if (isObj(incomingChatModels.rooms))
-    next.chatModels.rooms = incomingChatModels.rooms as AurabotConfig['chatModels']['rooms']
-  if (isObj(incomingChatModels.bots))
-    next.chatModels.bots = incomingChatModels.bots as AurabotConfig['chatModels']['bots']
-  if (incomingChatModels.privates)
-    next.chatModels.privates =
-      incomingChatModels.privates as AurabotConfig['chatModels']['privates']
-  if (incomingChatModels.groups)
-    next.chatModels.groups = incomingChatModels.groups as AurabotConfig['chatModels']['groups']
   if (isObj(incoming?.allow)) next.allow = { ...current.allow, ...incoming.allow }
   if (Array.isArray(incoming?.owners)) next.owners = incoming.owners as AurabotConfig['owners']
   if (isObj(incoming?.commands)) next.commands = incoming.commands as AurabotConfig['commands']
   if (isObj(incoming?.adapterRanges)) next.adapterRanges = incoming.adapterRanges as AurabotConfig['adapterRanges']
-  if (isObj(incoming?.pluginFilters))
-    next.pluginFilters = incoming.pluginFilters as AurabotConfig['pluginFilters']
   return normalize(next)
 }

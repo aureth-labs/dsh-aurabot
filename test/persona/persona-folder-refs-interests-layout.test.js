@@ -46,7 +46,7 @@ test('#90 & #92: 独立文件夹人格存储、内置默认完整人设与自动
     assert.ok(!existsSync(dataDir('personas', 'xiaohui', 'xiaohui.md')))
     assert.ok(!existsSync(dataDir('personas', 'alice', 'alice.md')))
     const dafeiyuLook = readLook('dafeiyu')
-    assert.equal(dafeiyuLook.images.length, 2, '大肥鱼内置两张人设图应自动注册')
+    assert.equal(dafeiyuLook.images.length, 3, '默认头像及两张人设图应自动注册')
     for (const id of ids) {
       const card = readPersona(id)
       assert.ok(card.body.length > 2000, `${id} 应为完整版人设`)
@@ -221,6 +221,7 @@ test('#93: 人格兴趣进入回复提示，群聊长期规则通过普通人格
     let registeredFactory = null
     let registeredNames = null
     applyPersonaModule({
+      chat: { providePolicy(value) { assert.deepEqual(value, { personaId: null }) } },
       prompt: { section() {} },
       root: { config: { persona: { current: 'tester', bindings: [] } } },
       provide() {},
@@ -243,16 +244,15 @@ test('#93: 人格兴趣进入回复提示，群聊长期规则通过普通人格
   }
 })
 
-test('#94: 插件详情页在说明和配置项之前展示开关、能力、状态、适配器配置和过滤器', () => {
+test('#94: 插件详情页在说明和配置项之前展示开关、能力、状态，不再插入适配器覆盖和逐插件过滤器', () => {
   const src = readFileSync(new URL('../../client/shell/Panel.tsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(src, /PluginFilterCard|pluginFilters|AdapterScopeStrip/)
   const sections = [
     ['标题', /className="ab-view-heading"/],
     ['开关', /<PluginControls\b/],
     ['已注册指令与工具', /className="ab-capabilities"/],
     ['停用提示', /插件已停用。配置可以先保存，启用后生效。/],
     ['启动失败提示', /\{topStartupFailure\}/],
-    ['适配器单独配置', /<AdapterScopeStrip\b/],
-    ['插件过滤器', /<PluginFilterCard\b/],
     ['使用说明', /<PluginUsage\b/],
     ['配置项', /<PageView\b/],
   ]

@@ -1,6 +1,5 @@
 import styles from './panel.css'
 import React from '../../../../client/core/ui/react.ts'
-import { PersonaBindings } from './Bindings.tsx'
 import { confirmAction } from '../../../../client/core/ui/dialog.ts'
 import { useState, useEffect, useRef } from '../../../../client/core/ui/react.ts'
 import { API, get, post } from '../../../../client/core/api/api.ts'
@@ -557,7 +556,6 @@ function PersonaLook({ edit, patch, look, setLook, saved, st, draft, setDraft, t
 
 function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, draft, setDraft }) {
   const [list, setList] = useState(() => (Array.isArray(st.personas) ? st.personas : []))
-  const [showBindings, setShowBindings] = useState(false)
   const [current, setCurrent] = useState(st.config.persona.current)
   const [switching, setSwitching] = useState(false)
   useEffect(() => {
@@ -909,7 +907,6 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
       return
     }
     setImportError('')
-    setShowBindings(false)
     loadSeq.current++
     revision.current++
     skipLoadRef.current = true
@@ -1011,8 +1008,6 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
     <div className="ab-persona">
       <style>{styles}</style>
       <div className="ab-plist">
-        <button type="button" className="ab-btn primary" aria-pressed={showBindings}
-          onClick={() => setShowBindings(true)}>配置机器人实例的人格卡</button>
         <label className="ab-label">
           <b>默认人格</b>
           <Select
@@ -1028,9 +1023,8 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
           <button
             key={p.id}
             type="button"
-            className={cx('ab-pitem', !showBindings && sel === p.id && 'on')}
+            className={cx('ab-pitem', sel === p.id && 'on')}
             onClick={() => {
-              setShowBindings(false)
               if (p.id === sel) return
               loadSeq.current++
               revision.current++
@@ -1048,7 +1042,6 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
         <Btn
           kind="ghost"
           onClick={() => {
-            setShowBindings(false)
             setImportError('')
             const id = 'persona-' + Date.now().toString(36)
             loadSeq.current++
@@ -1097,14 +1090,7 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
           onChange={handleImportMarkdown}
         />
       </div>
-      {showBindings ? (
-        <PersonaBindings
-          key="bindings"
-          st={{ ...st, personas: list }}
-          toast={toast}
-          reload={refreshConfig}
-        />
-      ) : edit ? (
+      {edit ? (
         <Card
           title="编辑人格"
           desc="当前日期、时间、时区和星期由每轮消息提供。正文里的时间变量只引用本轮信息，保持人格提示词稳定。编辑后请保存，离开页面会保留草稿。"

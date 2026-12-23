@@ -8,7 +8,7 @@ import { createPluginScope } from '../../src/core/module/context/scope.ts'
 import { apply } from '../../packages/modules/http/index.ts'
 import { createPluginContext } from '../../src/core/module/context/plugin-context.ts'
 
-test('HTTP 直连和按实例走代理各自独立，插件停用会释放代理', async (t) => {
+test('分组代理切换对所有调用方生效，插件停用会释放代理', async (t) => {
   let tunnels = 0
   const echo = createServer(async (req, res) => {
     const chunks = []
@@ -37,12 +37,11 @@ test('HTTP 直连和按实例走代理各自独立，插件停用会释放代理
     echo.close()
     proxy.close()
   })
+  const config = { mode: 'direct', proxy: '' }
   const provider = new AbortController()
   apply({
     scope: createPluginScope(provider.signal),
-    config: {
-      rules: [{ plugin: 'demo@second', proxy: 'http://127.0.0.1:' + proxy.address().port }],
-    },
+    config,
     on(event, fn) {
       if (event === 'dispose') dispose = fn
     },
@@ -81,8 +80,11 @@ test('HTTP 直连和按实例走代理各自独立，插件停用会释放代理
   assert.equal((await http(url, decode)).status, 200)
   assert.ok((await http.head(url)) instanceof Headers)
   assert.equal(tunnels, 0)
+  config.mode = 'proxy'
+  config.proxy = 'http://127.0.0.1:' + proxy.address().port
   assert.equal(await plugin('demo@second').http.post(url, 'hello', decode), 'POST:hello')
   assert.equal(tunnels, 1)
+  assert.equal(await http.get(url, decode), 'GET:')
   const consumer = plugin('demo')
   const oldClient = consumer.http
   provider.abort()
@@ -92,7 +94,7 @@ test('HTTP 直连和按实例走代理各自独立，插件停用会释放代理
   await assert.rejects(oldClient.get(url))
 })
 
-test('SOCKS 别名、实例自动登记、关闭和删除后重新登记', async (t) => {
+test('SOCKS 别名、清空分组代理后直连、请求不写入调用者规则', async (t) => {
   const end = createServer((_req, res) => res.end('ok')).listen(0, '127.0.0.1')
   await once(end, 'listening')
   let tunnels = 0
@@ -117,7 +119,7 @@ test('SOCKS 别名、实例自动登记、关闭和删除后重新登记', async
     dispose,
     onConfig,
     writes = 0
-  const config = { rules: [] }
+  const config = { mode: 'direct', proxy: '' }
   apply({
     scope: createPluginScope(new AbortController().signal),
     config,
@@ -146,31 +148,28 @@ test('SOCKS 别名、实例自动登记、关闭和删除后重新登记', async
       .get('http://127.0.0.1:' + end.address().port)
       .then((r) => r.text())
   await Promise.all([get('a'), get('a'), get('b')])
-  assert.equal(writes, 2)
-  assert.deepEqual(
-    config.rules.map((row) => [row.plugin, row.name]),
-    [
-      ['a', '演示插件'],
-      ['b', '演示插件'],
-    ],
-  )
-  const [row] = config.rules
-  Object.assign(row, {
-    enabled: true,
-    inherit: false,
-    proxy: 'sock5://127.0.0.1:' + proxy.address().port,
-  })
+  assert.equal(writes, 0)
+  const direct = service.networkPolicy().signal
+  config.githubProxy = false
+  onConfig()
+  assert.ok(!direct.aborted)
+  config.mode = 'proxy'
+  config.proxy = 'sock5://127.0.0.1:' + proxy.address().port
+  onConfig()
+  assert.ok(direct.aborted)
+  const throughProxy = service.networkPolicy().signal
   assert.equal(await get('a'), 'ok')
   assert.equal(tunnels, 1)
-  row.enabled = false
+  config.mode = 'direct'
   onConfig()
+  assert.ok(throughProxy.aborted)
   await get('a')
+  await get('b')
+  assert.equal(writes, 0)
   assert.equal(tunnels, 1)
-  config.rules = config.rules.filter((item) => item !== row)
-  await get('a')
-  assert.equal(writes, 3)
-  assert.equal(tunnels, 1)
-  assert.equal(config.rules.at(-1).enabled, false)
+  config.mode = 'proxy'
+  config.proxy = ''
+  await assert.rejects(async () => get('b'), /阻止直连/)
   for (const [alias, protocol] of [
     ['sock', 'socks5h'],
     ['socks', 'socks5h'],

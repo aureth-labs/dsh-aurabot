@@ -195,7 +195,6 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
 
   const where = { target: bob, chat: { kind: 'private', userId: bob.id } }
   const list = tools(where).find((t) => t.name === 'aura-tool-purpose_plan')
-  const aliceEngine = purpose.select(alice)
   assert.deepEqual(await list.execute({ action: 'list' }), [])
   assert.deepEqual(tools({ ...where, target: { ...bob, id: 'another' } }), [])
   assert.deepEqual(tools({ ...where, target: { ...bob, type: 'group' } }), [])
@@ -209,7 +208,7 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
     String(tomorrow.getDate()).padStart(2, '0') +
     ' 12:00'
   cfg.persona.dataOwner = initialPersona
-  cfg.persona.bindings = [{ platform: bob.platform, botId: bob.botId, persona: 'xiaohui' }]
+  cfg.persona.current = 'xiaohui'
   const secondCard = { id: 'xiaohui', name: '小绘精灵', body: '你是小绘精灵。' }
   services.set('persona', {
     current: () => (personaNow(cfg) === secondCard.id ? secondCard : card),
@@ -225,9 +224,9 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
   assert.equal(reminder.ok, true)
   assert.equal(purpose.state(bob).reminders[0].id, reminder.id)
   assert.equal(purpose.closeReminder(reminder.id, alice).ok, false)
-  cfg.persona.bindings = []
+  cfg.persona.current = initialPersona
   assert.deepEqual(purpose.state(bob).reminders, [])
-  cfg.persona.bindings = [{ platform: bob.platform, botId: bob.botId, persona: 'xiaohui' }]
+  cfg.persona.current = 'xiaohui'
   assert.equal(purpose.closeReminder(reminder.id, bob).ok, true)
   const due = purpose
     .select(bob)
@@ -344,7 +343,7 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
   assert.match(prompts.at(-1).text, /合奏彩排/)
   assert.doesNotMatch(prompts.at(-1).text, /第一次上台|保密的另一场音乐会/)
   during = () => {
-    cfg.persona.bindings = []
+    cfg.persona.current = initialPersona
   }
   assert.equal((await review()).send, false)
   during = undefined
@@ -374,6 +373,8 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
   }
   assert.equal(await generateDraft(), false)
   cfg.persona.current = initialPersona
+  // 全局人格变动影响两边，只有换号这一操作应保持另一个账号的引擎不变。
+  const aliceEngine = purpose.select(alice)
   during = () => {
     bots[0].selfId = 'new-login'
   }

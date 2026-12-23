@@ -201,3 +201,24 @@ test('动态单选保留配置值，支持替换来源、异步草稿和卸载',
   cleanups[0]()
   await assert.rejects(registry.options('fonts', {}), /未启用/)
 })
+
+test('动态选项按分组继承，子组可覆盖，同组冲突不会改变父组和兄弟组', async () => {
+  const root = new DynamicSchemas()
+  const sub = new DynamicSchemas(root)
+  const other = new DynamicSchemas(root)
+  const cleanups = []
+  const provider = registry => registry.forPlugin({}, fn => cleanups.push(fn))
+  const uid = async registry => (await registry.options('bilibili.accounts', {}))[0].value
+  provider(root).set('bilibili.accounts', Schema.union(['root']))
+  assert.equal(await uid(sub), 'root')
+  provider(sub).set('bilibili.accounts', Schema.union(['sub']))
+  assert.equal(await uid(sub), 'sub')
+  assert.equal(await uid(new DynamicSchemas(sub)), 'sub')
+  assert.equal(await uid(other), 'root')
+  assert.throws(() => provider(sub).set('bilibili.accounts', Schema.union(['other'])), /占用/)
+  assert.throws(() => provider(sub).set('aurabot.onlineBots', Schema.union(['test'])), /保留/)
+  cleanups.pop()()
+  assert.equal(await uid(sub), 'root')
+  cleanups.pop()()
+  await assert.rejects(sub.options('bilibili.accounts', {}), /未启用/)
+})

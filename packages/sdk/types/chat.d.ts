@@ -59,7 +59,22 @@ export declare function faceService(platform: string, botId: string): string
 export declare function stickerService(platform: string, botId: string): string
 export declare function roomKey(target: Target): string
 
+export interface BackgroundScope {
+  chat: string
+  persona: string
+  identity: string
+  selfId: string
+}
+
+export interface ChatPolicyDefaults {
+  personaId?: string | null
+  model?: (ChatModelChoice & { reasoningEffort?: string }) | null
+}
+
 export interface ChatFacade {
+  providePolicy(defaults: ChatPolicyDefaults): void
+  matchingPersonas?(target: Target, selfId: string, sender?: string): string[]
+  backgroundScope?(target: Target): BackgroundScope | undefined
   readonly available: boolean
   readonly lastOwnerChatAt: number
   readonly lastBotToOwner: { at: number; text: string }

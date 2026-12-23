@@ -1,11 +1,9 @@
 import LocalWebSocket from 'ws'
-import { join } from 'node:path'
 import { registeredThemes } from '../../../src/core/config/plugin-themes.ts'
 import type { PluginContext } from '../../../src/types/plugin/ctx.ts'
 import type { AdapterHandle } from '../../../src/types/adapter/adapter.ts'
 import type { ReplyElements } from '../../../src/types/adapter/bot.ts'
 import { Session } from '../../../src/core/pipeline/session.ts'
-import { pluginDataDir } from '../../../src/core/store/index.ts'
 import { satoriAdapter } from '../satori/src/index.ts'
 import { createSandboxServer, type SandboxServerOptions } from './server.ts'
 
@@ -13,6 +11,7 @@ export { Config, Config as config } from './config.ts'
 import { icon } from './client.ts'
 
 export const inject = ['database']
+export const reusable = false
 export const name = 'adapter-sandbox'
 export const kind = 'adapter'
 export const usage = '在 **收纳箱** 打开 **聊天沙盒** 后发送一条消息，即可在本机测试指令、插件和 AI 回复。'
@@ -59,7 +58,7 @@ export function apply(
     ...settings,
     themes: () => registeredThemes(ctx.services),
 
-    database: join(pluginDataDir('sandbox'), 'chat.sqlite'),
+    database: ctx.dataDir('chat.sqlite'),
     storage: ctx.database,
     storeScope: 'sandbox',
     platform,

@@ -1,6 +1,5 @@
 import { roomKey, roomOf } from '../../../src/core/bot/room.ts'
-import { canReadGroup, sharedGroup, privacyScope, receivesGroupMemory, type SharingPolicy } from '../../../src/chat/memory-sharing.ts'
-import { boundPersona } from '../../../src/persona/bindings.ts'
+import { canReadGroup, groupPersonas, sharedGroup, privacyScope, receivesGroupMemory, type SharingPolicy } from '../../../src/chat/memory-sharing.ts'
 import { formatLocalDateTime } from '../../../src/core/support/time/local-clock.ts'
 import type { Target } from '../../../src/types/core/target.ts'
 
@@ -32,8 +31,11 @@ export function groupActivity(config: () => SharingPolicy, account: (id: string,
     if (target.type === 'private' || !self || uid === self || self !== account(target.botId, target.platform)?.selfId) return
     const cfg = refresh()
     const room = roomKey(target)
-    const persona = boundPersona(cfg, target) || 'dafeiyu'
-    if (!sharedGroup(cfg, room, self, persona)) return
+    for (const persona of groupPersonas(cfg, target, self, uid)) {
+      if (sharedGroup(cfg, room, self, persona)) add(room, self, persona, mid, uid, mention, name)
+    }
+  }
+  function add(room: string, self: string, persona: string, mid: string, uid: string, mention: boolean, name: string) {
     const key = JSON.stringify([room, self, persona])
     const bucket = buckets.get(key) ?? { room, self, persona, name: '', events: new Map<string, Sample>(), truncated: false }
     const id = mid || 'local-' + ++seq

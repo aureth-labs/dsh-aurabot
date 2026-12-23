@@ -114,3 +114,18 @@ test('启用只提交插件开关，配置与并发编辑保持为草稿', async
   assert.equal(nextBase.ext.other.value, 1)
   assert.equal(nextBase.theme, 'light')
 })
+
+test('普通可复用插件的实例开关不改变其他分组，主配置停用后仍可单独开副本', async () => {
+  const { pluginChange } = await import('../../client/core/ui/plugin-draft.ts')
+  const mod = { id: 'filter', reusable: true, kind: 'plugin' }
+  const items = [{ id: 'a', enabled: true }, { id: 'b', enabled: false }]
+  const base = { modules: { filter: { enabled: true } }, ext: { filter: { instances: items } } }
+  assert.deepEqual(pluginChange(mod, false, base, base).patch, { modules: { filter: { baseEnabled: false } } })
+  const disable = pluginChange(mod, false, base, base, 'a')
+  assert.deepEqual(disable.patch, { ext: { filter: { instances: [{ id: 'a', enabled: false }, items[1]] } } })
+  const stopped = { ...base, modules: { filter: { enabled: false } } }
+  const enable = pluginChange(mod, true, stopped, stopped, 'b')
+  assert.deepEqual(enable.patch.modules, { filter: { enabled: true, baseEnabled: false } })
+  assert.equal(enable.patch.ext.filter.instances[1].enabled, true)
+  assert.equal(items[1].enabled, false)
+})

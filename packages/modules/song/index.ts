@@ -1,5 +1,4 @@
-import { configForBot } from '../../../src/core/config/bot-overrides.ts'
-import { currentBotRef, withActiveBot } from '../../../src/core/module/context/bot-scope.ts'
+import { withActiveBot } from '../../../src/core/module/context/bot-scope.ts'
 import { readFileSync } from 'node:fs'
 import { creationNotice, permits } from '../../../src/core/config/permissions.ts'
 import { resolve as probePath } from 'node:path'
@@ -14,7 +13,6 @@ import { parseSingRequest } from './audio/command.ts'
 
 export { config } from './config.ts'
 export { cleanFailLine, failPrompt }
-export const filter = true
 export const name = '翻唱'
 export const usage =
   '先检查翻唱环境，再导入有权使用的 **RVC 音色模型**。准备就绪后，可在支持语音的平台点歌；开启插件指令后也可发送 `/sing 歌名`。\n\n' +
@@ -29,9 +27,7 @@ export function nudgeMoodAfterSong(mood, title, chatId) {
 
 export function apply(ctx) {
   const local = ctx.get('local-scripts')
-  function settings(ref = currentBotRef()) {
-    return ref && ctx.configForBot ? ctx.configForBot(ref) : configForBot(ctx.root.config, 'song', ref)
-  }
+  const settings = () => ({ ...ctx.root.config.song, ...ctx.config })
   const studio = createSongStudio({
     timers: ctx,
     getConfig: () => ({ song: settings() }),
@@ -87,7 +83,7 @@ export function apply(ctx) {
     const delivery = destination(
       ctx,
       target,
-      () => ctx.scope.isActive && settings(target).enabled && permitted(),
+      () => ctx.scope.isActive && settings().enabled && permitted(),
     )
     if (delivery) {
       const timeline = ctx.get('room-timeline')
@@ -116,7 +112,7 @@ export function apply(ctx) {
       botId: target.botId,
     })
     if (!permits(ctx.root.config, authority, 'media')) return false
-    if (!settings(target).ownerOnly || authority >= 4) return true
+    if (!settings().ownerOnly || authority >= 4) return true
     return canDelegate(ctx.root.config, { type: target.type, userId, bot, authority }, 'sing')
   }
 
@@ -125,7 +121,7 @@ export function apply(ctx) {
     ({ target, chat, actors }) => {
       if (
         !target ||
-        !settings(target).enabled ||
+        !settings().enabled ||
         !ctx.bots.get(target.botId, target.platform)?.supports('voice', target.type)
       )
         return []

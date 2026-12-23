@@ -1,7 +1,6 @@
 import { startMockOneBot } from '../helpers/mock-onebot.js'
 import { dataDir as dataPath } from '../../src/core/store/index.ts'
 import { createHash } from 'node:crypto'
-import { targetKey } from '../../src/core/pipeline/target.ts'
 import { tempV2Dir } from '../helpers/v2-data.js'
 
 import { test, before, after } from 'node:test'
@@ -17,9 +16,6 @@ import { cleanupDir } from '../helpers/cleanup.js'
 const OWNER = '10000001'
 const selfId = '20000002'
 const target = { platform: 'qq', botId: 'adapter-onebot', type: 'private', id: OWNER }
-const roomDir = createHash('sha256')
-  .update(JSON.stringify([selfId, targetKey(target)]))
-  .digest('hex')
 let gateway
 let fake
 let api
@@ -72,14 +68,17 @@ const use = async (id) => {
 }
 const shokoDir = (...parts) => dataPath('persona-data', 'shoko', ...parts)
 
-const turn = async () => {
+const turn = async (chatInstance = 'chat') => {
   return api.modules.contextFor({
-    target,
+    chatInstance, target,
     chat: { kind: 'private', userId: OWNER, chatId: `private:${OWNER}#qq/adapter-onebot` },
     sessionId: 's',
   })
 }
 const drives = (dir, need) => {
+  const scope = api.modules.runAs('purpose', () => api.hub.backgroundScope(target))
+  assert.equal(scope?.persona, dir === dataDir ? 'dafeiyu' : 'shoko')
+  const roomDir = createHash('sha256').update(scope.identity).digest('hex')
   dir = join(dir === dataDir ? dataPath('purpose') : join(dir, 'purpose'), 'rooms', roomDir)
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'purpose-state.json'), JSON.stringify({ drives: { [need]: 0.9 } }))
@@ -104,6 +103,7 @@ test('目的引擎的状态跟着人格走：「心里想要什么」只注入�
   await use('dafeiyu')
   drives(dataDir, 'connect')
   assert.match(await turn(), /你最近心里比较想要：陪/)
+  assert.doesNotMatch(await turn('chat@other'), /你最近心里比较想要/)
   await use('shoko')
   assert.doesNotMatch(await turn(), /你最近心里比较想要/, '翔子还没有自己的目的状态')
   drives(shokoDir(), 'share')

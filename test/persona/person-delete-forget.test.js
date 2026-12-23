@@ -561,7 +561,7 @@ test('面板路由复用人物删除与不再记住接口；前端保留筛选�
       config: {},
       logger: log,
       root: { config: f.cfg, read: () => f.cfg },
-      dataDir: (name) => join(f.dir, name),
+      dataDir: (...parts) => join(f.dir, ...parts),
       private: () => ({ command: () => command, middleware() {} }),
       provide() {},
       prompt: { section() {}, context() {}, append() {} },

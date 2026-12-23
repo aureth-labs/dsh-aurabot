@@ -28,38 +28,23 @@ test('没设置：返回 null（用全局模型）', () => {
   assert.equal(resolveChatModel(normalize({}), null), null)
 })
 
-test('解析顺序：单个私聊 > 所有私聊默认', () => {
-  const c = cfg({ privateDefault: sel('pdef'), privates: { 111: sel('p111') } })
-  assert.deepEqual(resolveChatModel(c, priv(111)), { ...sel('p111'), source: 'private' })
-  assert.deepEqual(resolveChatModel(c, priv(222)), { ...sel('pdef'), source: 'privateDefault' })
-})
-
-test('解析顺序：单个群 > 所有群默认；私聊和群互不串', () => {
+test('根配置只保留默认模型，旧账号和数字 ID 映射不能影响其他平台', () => {
   const c = cfg({
-    groupDefault: sel('gdef'),
-    groups: { 777: sel('g777') },
-    privateDefault: sel('pdef'),
-    privates: { 777: sel('p777') },
+    groupDefault: sel('gdef'), privateDefault: sel('pdef'),
+    groups: { 777: sel('g777') }, privates: { 777: sel('p777') },
+    rooms: { 'private:777#qq/bot': sel('old') },
+    bots: { '["qq","bot","self"]': sel('old') }, pendingBots: { bot: sel('old') },
   })
-  assert.deepEqual(resolveChatModel(c, grp(777)), { ...sel('g777'), source: 'group' })
-  assert.deepEqual(resolveChatModel(c, grp(888)), { ...sel('gdef'), source: 'groupDefault' })
-  assert.equal(resolveChatModel(c, priv(777)).model, 'p777', '私聊 777 看私聊表，不看群表')
-  assert.equal(resolveChatModel(c, priv(999)).model, 'pdef', '私聊不会用群默认')
-  assert.equal(
-    resolveChatModel(cfg({ groupDefault: sel('gdef') }), priv(1)),
-    null,
-    '只设了群默认，私聊还是全局',
-  )
+  assert.deepEqual(Object.keys(c.chatModels).sort(), ['groupDefault', 'privateDefault', 'vision'])
+  assert.deepEqual(resolveChatModel(c, grp(777)), { ...sel('gdef'), source: 'groupDefault' })
+  assert.equal(resolveChatModel(c, { kind: 'channel' }).model, 'gdef')
+  assert.equal(resolveChatModel(c, { ...priv(777), platform: 'qq', botId: 'bot', selfId: 'self',
+    chatId: 'private:777#qq/bot' }).model, 'pdef')
+  assert.equal(resolveChatModel(cfg({ groupDefault: sel('gdef') }), priv(1)), null)
+  assert.equal(resolveChatModel(cfg({ privates: { 1: sel('gone') } }), priv(1)), null)
 })
 
-test('退回下一级：单个没写就用默认，默认没写就用全局', () => {
-  const c = cfg({ privates: { 1: sel('p1') } })
-  assert.equal(resolveChatModel(c, priv(1)).model, 'p1')
-  assert.equal(resolveChatModel(c, priv(2)), null)
-  assert.equal(resolveChatModel(c, grp(1)), null, '群里不受私聊设置影响')
-})
-
-test('坏数据当没写：缺 provider / model、不是对象、键不是数字、思考强度乱写', () => {
+test('坏数据当没写：缺 provider / model、不是对象、思考强度乱写', () => {
   assert.equal(normalizeSelection({ provider: 'fake' }), null)
   assert.equal(normalizeSelection({ model: 'x' }), null)
   assert.equal(normalizeSelection('fake::x'), null)
@@ -81,61 +66,27 @@ test('坏数据当没写：缺 provider / model、不是对象、键不是数字
   })
   assert.deepEqual(n.privateDefault, { provider: '', model: '', reasoningEffort: '' })
   assert.deepEqual(n.groupDefault, { provider: '', model: '', reasoningEffort: '' })
-  assert.deepEqual(Object.keys(n.privates), ['34'])
-  assert.deepEqual(n.groups, {})
-  assert.deepEqual(normalizeChatModels(undefined).privates, {})
-
+  assert.equal(n.privates, undefined)
+  assert.equal(n.groups, undefined)
   assert.equal(normalize({ chatModels: 'oops' }).chatModels.privateDefault.model, '')
 })
 
 test('指定模型已移除时退回下一级，未读取时保留偏好，空列表时暂停使用', () => {
-  const c = cfg({ privateDefault: sel('pdef'), privates: { 1: sel('gone') } })
-  const avail = [{ provider: 'fake', model: 'pdef' }]
-  assert.equal(resolveChatModel(c, priv(1), avail).model, 'pdef', '单个的没了，退到所有私聊默认')
-  assert.equal(
-    resolveChatModel(cfg({ privates: { 1: sel('gone') } }), priv(1), avail),
-    null,
-    '都没了退到全局',
-  )
-  assert.equal(resolveChatModel(c, priv(1), null).model, 'gone')
+  const c = cfg({ privateDefault: sel('pdef') })
+  assert.equal(resolveChatModel(c, priv(1), [sel('other')]), null)
+  assert.equal(resolveChatModel(c, priv(1), null).model, 'pdef')
   assert.equal(resolveChatModel(c, priv(1), []), null)
-  assert.equal(
-    resolveChatModel(c, priv(1), [
-      { provider: 'other', model: 'gone' },
-      { provider: 'fake', model: 'pdef' },
-    ]).model,
-    'pdef',
-    'provider 也要对得上',
-  )
+  assert.equal(resolveChatModel(c, priv(1), [{ provider: 'other', model: 'pdef' }]), null)
+  assert.equal(resolveChatModel(c, priv(1), [sel('pdef')]).model, 'pdef')
 })
 
-test('配置：默认值、保存后原样读回、面板删掉的条目真的删掉', () => {
+test('面板读写保留默认模型，丢弃旧会话映射', () => {
   const d = normalize({})
-  assert.deepEqual(d.chatModels, {
-    vision: { provider: '', model: '', reasoningEffort: '' },
-    pendingBots: {},
-    bots: {},
-    privateDefault: { provider: '', model: '', reasoningEffort: '' },
-    groupDefault: { provider: '', model: '', reasoningEffort: '' },
-    rooms: {},
-    privates: {},
-    groups: {},
-  })
-  const a = mergeFromPanel(d, {
-    chatModels: {
-      privateDefault: sel('pdef'),
-      vision: sel('vision'),
-      privates: { 1: sel('a'), 2: sel('b') },
-      groups: { 7: sel('g') },
-    },
-  })
-  assert.deepEqual(Object.keys(a.chatModels.privates), ['1', '2'])
-  assert.equal(a.chatModels.privateDefault.model, 'pdef')
-  const b = mergeFromPanel(a, {
-    chatModels: { ...a.chatModels, privates: { 2: sel('b') }, groups: {} },
-  })
-  assert.deepEqual(Object.keys(b.chatModels.privates), ['2'], '1 被删了')
-  assert.deepEqual(b.chatModels.groups, {}, '群表清空也生效')
+  const empty = { provider: '', model: '', reasoningEffort: '' }
+  assert.deepEqual(d.chatModels, { vision: empty, privateDefault: empty, groupDefault: empty })
+  const a = mergeFromPanel(d, { chatModels: { privateDefault: sel('pdef'), vision: sel('vision') } })
+  const b = mergeFromPanel(a, { chatModels: { privates: { 2: sel('b') }, groups: {} } })
+  assert.deepEqual(b.chatModels, a.chatModels)
   assert.deepEqual(b.chatModels.vision, sel('vision'))
   assert.equal(b.chatModels.privateDefault.model, 'pdef', '没动的默认保留')
   assert.deepEqual(
@@ -145,8 +96,30 @@ test('配置：默认值、保存后原样读回、面板删掉的条目真的�
   )
 })
 
+test('同一房间使用相同模型时，管理命令设置的档位跟随聊天实例、账号和模型服务', async () => {
+  const { createSessionModels } = await import('../../packages/modules/chat/session/models.ts')
+  const { chatPolicy } = await import('../../src/core/module/context/chat-policy.ts')
+  const { saveEffort } = await import('../../src/core/config/chat-effort.ts')
+  const chat = { chatId: 'group:42#qq/onebot', kind: 'group' }
+  let config = { model: sel('a', 'low') }
+  function selected(uuid = 'first', selfId = 'A', modelInstance = 'llm') {
+    const manager = createSessionModels({ instanceUuid: uuid, accountFor: () => ({ selfId }),
+      dsh: {}, getConfig: () => config, hooks: { model: () => sel('a', 'low') } })
+    return chatPolicy.run({ modelInstance }, () => manager.targetModel(chat))
+  }
+  saveEffort(config, chat.chatId, selected(), 'xhigh', next => { config = next })
+  assert.equal(selected().reasoningEffort, 'xhigh')
+  assert.equal(selected('second').reasoningEffort, 'low')
+  assert.equal(selected('first', 'B').reasoningEffort, 'low')
+  assert.equal(selected('first', 'A', 'llm@other').reasoningEffort, 'low')
+  assert.deepEqual(JSON.parse(JSON.stringify(selected())), sel('a', 'xhigh'))
+})
+
 const OWNER = '10000001'
 const BOT = '20000002'
+const ownerTarget = { platform: 'qq', botId: 'adapter-onebot', type: 'private', id: OWNER }
+const groupTarget = { ...ownerTarget, type: 'group', id: '777' }
+const preferences = () => api.modules.services.get('llm').config.model
 const FRIEND = '30000003'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function until(fn, ms = 10000) {
@@ -282,10 +255,10 @@ test('各级生效：单个私聊 > 所有私聊默认；单个群 > 所有群�
     chatModels: {
       privateDefault: sel('m-pdef'),
       groupDefault: sel('m-gdef', 'max'),
-      privates: { [OWNER]: sel('m-owner', 'high') },
-      groups: { 777: sel('m-g777') },
     },
   })
+  preferences().set(ownerTarget, BOT, sel('m-owner', 'high'))
+  preferences().set(groupTarget, BOT, sel('m-g777'))
   await expectModel(`private:${OWNER}#qq/adapter-onebot`, privMsg(OWNER, '在吗'), 'm-owner', 'high')
   await expectModel(
     `private:${FRIEND}#qq/adapter-onebot`,
@@ -298,7 +271,7 @@ test('各级生效：单个私聊 > 所有私聊默认；单个群 > 所有群�
 })
 
 test('删掉单个设置 → 退回默认；默认也清掉 → 退回全局；模型从 DSH 消失 → 退回下一级', async () => {
-  await fake.call('/save', { chatModels: { ...api.getConfig().chatModels, privates: {} } })
+  preferences().set(ownerTarget, BOT, null)
   await expectModel(`private:${OWNER}#qq/adapter-onebot`, privMsg(OWNER, '第三句'), 'm-pdef')
   await fake.call('/save', {
     chatModels: {
@@ -307,9 +280,8 @@ test('删掉单个设置 → 退回默认；默认也清掉 → 退回全局；�
     },
   })
   await expectModel(`private:${OWNER}#qq/adapter-onebot`, privMsg(OWNER, '第四句'), 'fake-1')
-  await fake.call('/save', {
-    chatModels: { ...api.getConfig().chatModels, groups: { 777: sel('not-in-dsh') } },
-  })
+  await preferences().list()
+  preferences().set(groupTarget, BOT, sel('not-in-dsh'))
   await expectModel('group:777#qq/adapter-onebot', grpMsg(777, '第三句'), 'm-gdef')
 })
 
@@ -386,8 +358,11 @@ test('管理员思考档位工具读取当前 DSH 模型档位并用于下一轮
   assert.ok(probes.includes('fake-1'))
   assert.match(await command('/effort 3'), /已设为 xhigh/)
   await fake.call('/save', { ownerName: '测试', chatEfforts: {} })
-  assert.deepEqual(api.getConfig().chatEfforts, { [chatId]: { '["fake","fake-1"]': 'xhigh' } })
-  assert.equal(api.getConfig().chatModels.privates[OWNER], undefined)
+  const [[key, value]] = Object.entries(api.getConfig().chatEfforts[chatId])
+  const [provider, model, instance, account, service] = JSON.parse(key)
+  assert.deepEqual([provider, model, account, service, value], ['fake', 'fake-1', BOT, 'llm', 'xhigh'])
+  assert.equal(instance, api.modules.chatInstances().find(row => !row.instance).uuid)
+  assert.equal(api.getConfig().chatModels.privates, undefined)
   await expectModel(chatId, privMsg(OWNER, '设置后下一句'), 'fake-1', 'xhigh')
   currentModel = 'm-owner'
   const next = await command('/effort')
@@ -403,23 +378,26 @@ test('管理员思考档位工具读取当前 DSH 模型档位并用于下一轮
   assert.match(await command('/effort'), /没有可选的思考档位/)
 })
 
-test('群聊角色和插件 API 按下一轮选模，原有私聊不被机器人默认值覆盖', async () => {
+test('WebUI 默认模型与插件 API 在下一轮生效，旧运行方案不再参与选模', async () => {
   const botId = 'adapter-onebot'
   const group = { platform: 'qq', botId, type: 'group', id: '888' }
   const chat = 'group:888#qq/' + botId
   const privChat = 'private:' + FRIEND + '#qq/' + botId
   const bot = {
     id: 'default', name: '机器人', persona: '', services: {}, isolate: [], proxy: '',
-    model: 'fake::m-gdef', bindings: [{ platform: 'qq', botId, groupId: '' }],
+    model: 'fake::m-owner', bindings: [{ platform: 'qq', botId, groupId: '' }],
   }
   const save = async patch => {
     const result = (await fake.call('/save', patch)).json()
     assert.equal(result.ok, true, result.message)
   }
-  await save({ runtimeProfiles: [bot], chatModels: { privates: {}, groups: {}, privateDefault: sel('m-pdef'), groupDefault: { provider: '', model: '', reasoningEffort: '' } } })
+  const legacy = (await fake.call('/save', { runtimeProfiles: [bot] })).json()
+  assert.equal(legacy.code, 'retired_settings')
+  await save({ chatModels: { privateDefault: sel('m-pdef'), groupDefault: sel('m-gdef') } })
+  assert.equal(api.getConfig().runtimeProfiles, undefined)
   await expectModel(privChat, privMsg(FRIEND, '私聊默认'), 'm-pdef')
   const before = agentOf(privChat)
-  await save({ chatModels: { ...api.getConfig().chatModels, privates: { [FRIEND]: sel('m-owner') } } })
+  preferences().set({ ...ownerTarget, id: FRIEND }, BOT, sel('m-owner'))
   await expectModel(privChat, privMsg(FRIEND, '私聊新设置'), 'm-owner')
   assert.equal(agentOf(privChat), before)
   await expectModel(chat, grpMsg(888, '默认'), 'm-gdef')
@@ -428,13 +406,13 @@ test('群聊角色和插件 API 按下一轮选模，原有私聊不被机器人
   models.set(group, BOT, sel('m-g777'))
   await expectModel(chat, grpMsg(888, '插件切换'), 'm-g777')
   await expectModel(chat, grpMsg(888, '保持选择'), 'm-g777')
-  await save({ runtimeProfiles: api.getConfig().runtimeProfiles.map(p => p.id === bot.id ? p : { ...p, model: 'fake::m-owner' }) })
-  await expectModel(chat, grpMsg(888, '面板切换'), 'm-owner')
+  await save({ chatModels: { groupDefault: sel('m-owner') } })
+  await expectModel(chat, grpMsg(888, '面板切换后会话仍优先'), 'm-g777')
   models.set(group, BOT, null)
-  await expectModel(chat, grpMsg(888, '恢复继承'), 'm-gdef')
-  await save({ runtimeProfiles: [{ ...bot, model: 'fake::m-pdef' }] })
-  await expectModel(chat, grpMsg(888, '机器人切换'), 'm-pdef')
-  await save({ runtimeProfiles: [], model: sel('m-owner') })
+  await expectModel(chat, grpMsg(888, '恢复继承'), 'm-owner')
+  await save({ chatModels: { groupDefault: sel('m-pdef') } })
+  await expectModel(chat, grpMsg(888, '群默认切换'), 'm-pdef')
+  await save({ chatModels: { groupDefault: sel('') }, model: sel('m-owner') })
   await expectModel(chat, grpMsg(888, '全局切换'), 'm-owner')
   assert.equal(agentOf(chat), session)
 })
@@ -458,10 +436,8 @@ test('OneBot 群聊连续两轮限流时只私聊对应主人一次', async () =
   assert.doesNotMatch(JSON.stringify(notice.params.message), /sensitive-input/)
 })
 
-test('群聊角色只列出所选 OneBot 的群号与名称', async () => {
+test('会话目标选择器只列出所选 OneBot 的群号与名称', async () => {
   mock.state.groups = [{ group_id: 888, group_name: '交流群', member_count: 20 }]
-  const result = (await fake.call('/group-roles/groups?botId=adapter-onebot&platform=qq')).json()
-  assert.deepEqual(result.groups, [{ id: '888', name: '交流群' }])
   const targets = (await fake.call('/persona/targets?platform=qq&botId=adapter-onebot&groupsOnly=1')).json()
   assert.ok(targets.rows.every(row => row.kind !== 'private'))
   assert.deepEqual(targets.rows.find(row => row.id === '888'), { kind: 'group', id: '888', name: '交流群' })

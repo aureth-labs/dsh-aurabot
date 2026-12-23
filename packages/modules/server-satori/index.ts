@@ -6,8 +6,6 @@ export const name = 'Satori 服务端'
 export const inject = ['sandbox-satori']
 export const kind = 'service'
 export const reloadOnConfig = true
-export const botScoped = false
-export const filter = false
 export const description = '让其他 Satori 应用接入当前实例的机器人'
 export const usage = '与聊天沙盒共用本机端口，重启后请核对接入地址。令牌可读取所有已接入账号的消息，请只交给可信应用。跨主机连接请使用受保护的 HTTPS 反向代理。不要把本实例的 Satori 适配器连接回这里。'
 

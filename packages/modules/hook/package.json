@@ -1,0 +1,18 @@
+{
+  "name": "@aurabot-plugin/hook",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "main": "index.js",
+  "aurabot": {
+    "api": 3,
+    "kind": "plugin",
+    "displayName": "Hook",
+    "platforms": [
+      "*"
+    ],
+    "reusable": false,
+    "scoped": true
+  }
+}

@@ -1,20 +1,19 @@
+import { accountState } from '../../../src/core/module/context/bot-scope.ts'
 import { createHash } from 'node:crypto'
 import { botDataSegments } from '../../../src/core/module/context/bot-scope.ts'
-import { boundPersona } from '../../../src/persona/bindings.ts'
-import { targetOfRoom } from '../../../src/core/bot/room.ts'
+import { chatPolicy } from '../../../src/core/module/context/chat-policy.ts'
 import { groupActivity } from './activity.ts'
-import { receivesGroupMemory, privacyScope } from '../../../src/chat/memory-sharing.ts'
+import { receivesGroupMemory, privacyScope, sharingPolicy } from '../../../src/chat/memory-sharing.ts'
 import { acceptsInbound } from '../../../src/chat/inbound/filter/global-access.ts'
 import { removeSeededOwnerFacts } from './owner-facts.ts'
 import { ownerRoom, primaryOwner, isOwnerRoom, isSandboxBot, isSandboxRoom } from '../../../src/core/config/owners.ts'
 import { Schema } from '../../../src/core/config/shape/schema.ts'
 import { roomKey, roomOf, userOf } from '../../../src/core/bot/room.ts'
 import {
-  configForBot,
-  parseBotOverrideKey,
+  parseBotKey,
   resolveBotRef,
   type BotRef,
-} from '../../../src/core/config/bot-overrides.ts'
+} from '../../../src/core/bot/ref.ts'
 import { parseAffinityTags } from '../../../src/chat/reply/format/affinity-tag.ts'
 
 import { createSuperAgent } from './super-agent.ts'
@@ -81,6 +80,7 @@ function parsePeriod(text) {
   return { start, end: bareMonth(parts[1]) ? monthEnd(end) : dayEnd(end) }
 }
 
+export const scoped = true
 export const name = '记忆'
 export const usage = '在这里查看和管理长期记忆，包括人物档案、相处经验和按需整理的内容。'
 
@@ -97,6 +97,7 @@ export const Config = Schema.object({
 export const inject = ['database']
 
 export async function apply(ctx, config) {
+  const accountResources = accountState(ctx)
   const defaultBotRef = (): BotRef => {
     const list = ctx.bots?.list?.() || []
     const primary = list.find((b) => !isSandboxBot(b)) || list[0]
@@ -115,9 +116,10 @@ export async function apply(ctx, config) {
   )
   ctx.provide('room-memory', rooms)
   ctx.on('dispose', () => rooms.close())
-  const activity = groupActivity(() => ctx.root.config, (id, platform) => ctx.bots?.get?.(id, platform))
+  const sharing = () => sharingPolicy(ctx.root.config, ctx.chat)
+  const activity = groupActivity(sharing, (id, platform) => ctx.bots?.get?.(id, platform))
   ctx.on('message-created', session => {
-    if (session.isPrivate || !session.userId || !memoryConfigFor(session.target).enabled) return
+    if (session.isPrivate || !session.userId || !memoryConfig().enabled) return
     activity.record(session.target, session.selfId, session.messageId, session.userId,
       session.elements?.some(el => el.type === 'at' && String(el.attrs.id) === session.selfId),
       session.channelName || session.guildName)
@@ -128,11 +130,11 @@ export async function apply(ctx, config) {
   const supervisor = createSuperAgent(
     () => ctx.database,
     () => ctx.dataDir('group-replies.sqlite'),
-    () => ctx.root.config,
+    sharing,
   )
   ctx.on('dispose', () => supervisor.close())
   ctx.on('send', (event) => {
-    if (!memoryConfigFor(event.target).enabled) return
+    if (!memoryConfig().enabled) return
     activity.record(event.target, event.bot.selfId, event.messageId, '')
     if (personaScope.getStore()) return supervisor.remember(event, personaNow(ctx.root.config))
   })
@@ -152,26 +154,19 @@ export async function apply(ctx, config) {
     activeStores.clear()
   })
 
-  const memoryConfigFor = (bot?: BotRef) => {
-    const base = ctx.root.config.memory || {}
-    const effective =
-      typeof ctx.configForBot === 'function'
-        ? ctx.configForBot(bot)
-        : configForBot(ctx.root.config, 'memory', bot)
-    return { ...base, ...(effective && typeof effective === 'object' ? effective : {}) }
-  }
+  const memoryConfig = () => ctx.root.config.memory || {}
 
   const blockedFile = dataDir('memory-opt-outs.json')
   const optOuts: Record<string, string[]> = readJson(blockedFile, {})
-  function partition(target: ReturnType<typeof resolveBotRef>, input: any, override?: string) {
+  function partition(target: ReturnType<typeof resolveBotRef>, override?: string) {
     if (!target) return { botKey: '', persona: '', self: '', suffix: '' }
     const self = ctx.bots?.get?.(target.botId, target.platform)?.selfId || ''
-    const room = targetOfRoom(typeof input === 'string' ? input : input?.chatId || input?.chat?.chatId)
-    const cfg = ctx.root.config
-    const fallback = { ...target, type: 'private' as const, id: '' }
-    const base = boundPersona(cfg, fallback) || 'dafeiyu'
-    const address = room || input?.target || (input?.type && input?.id ? input : fallback)
-    const persona = override || boundPersona(cfg, address) || base
+    const base = ctx.root.config.persona?.current || 'dafeiyu'
+    const policy = chatPolicy.getStore()
+    const account = policy?.account
+    const same = account && account.platform === target.platform && account.botId === target.botId
+    if (same && account.selfId !== self) throw Error('登录账号已更改，不能继续访问旧会话记忆')
+    const persona = override || (same && policy.personaId) || base
     if (self && !claims[target.key]) {
       claims[target.key] = JSON.stringify([self, base])
       writeJson(claimsFile, claims)
@@ -181,33 +176,25 @@ export async function apply(ctx, config) {
     return { botKey: target.key, self, persona, suffix }
   }
 
-  function storageKey(scope: string, part: ReturnType<typeof partition>) {
-    return part.suffix ? scope + ':' + JSON.stringify([part.self, part.persona]) : scope
+  function storageKey(part: ReturnType<typeof partition>) {
+    return part.suffix ? part.botKey + ':' + JSON.stringify([part.self, part.persona]) : part.botKey
   }
 
-  // The scope is [platform, botId, optionalProfile], followed by an optional login/persona tuple.
   function storedScope(key: string, botKey: string) {
-    const prefix = botKey.slice(0, -1)
-    if (!key.startsWith(prefix)) return
-    const rest = key.slice(prefix.length)
-    const match = /^(?:,"([a-zA-Z0-9_-]{1,64})")?\](?::(.+))?$/.exec(rest)
-    if (!match) return
-    const scope = key.slice(0, key.length - (match[2] ? match[2].length + 1 : 0))
-    return { scope, profile: match[1], identity: match[2] || claims[botKey] }
+    if (key === botKey) return { identity: claims[botKey] }
+    if (key.startsWith(botKey + ':')) return { identity: key.slice(botKey.length + 1) }
   }
 
   function buildStoreEntry(
-    scopeKey: string,
     directory: string,
-    readMemConfig: () => Record<string, any>,
     part: ReturnType<typeof partition>,
   ) {
-    const key = storageKey(scopeKey, part)
+    const key = storageKey(part)
     const storage = repository.open(key)
     if (part.suffix) directory = join(directory, part.suffix)
-    const scopedBot = parseBotOverrideKey(part.botKey)
-    const baseRoot = typeof ctx.baseDir === 'string' && ctx.baseDir.trim() ? ctx.baseDir : directory
-    const cardsDir = scopeKey !== part.botKey ? join(directory, 'person-cards') : scopedBot
+    const scopedBot = parseBotKey(part.botKey)
+    const baseRoot = typeof ctx.dataDir === 'function' ? ctx.dataDir() : directory
+    const cardsDir = scopedBot
       ? join(
           baseRoot,
           'person-cards',
@@ -242,8 +229,10 @@ export async function apply(ctx, config) {
       dsh: ctx.harness,
       generate: ctx.ask,
       getConfig: () => ({
-        ...ctx.root.config,
-        memory: { ...ctx.root.config.memory, ...readMemConfig() },
+        ...sharing(),
+        // 查询群印象时核对这份存储的人格，即使查询发生在聊天回调以外。
+        persona: { ...ctx.root.config.persona, current: part.persona || ctx.root.config.persona?.current },
+        memory: memoryConfig(),
       }),
       hub: accountHub,
       log: ctx.logger,
@@ -294,18 +283,18 @@ export async function apply(ctx, config) {
   function storeEntryFor(bot?: BotRef, persona?: string): { store: MemoryStore; dir: string } {
     if (!ctx.scope.isActive) throw new Error('记忆模块已关闭')
     const target = resolveBotRef(bot) ?? resolveBotRef(defaultBotRef())
-    const part = partition(target, bot, persona)
-    if (target && typeof ctx.forBot === 'function') {
-      return ctx.forBot(
+    const part = partition(target, persona)
+    if (target && accountResources) {
+      return accountResources.forBot(
         target,
         (scope) => {
-          const key = storageKey(scope.key, part)
+          const key = storageKey(part)
           const cached = fallbackStores.get(key)
           if (cached) {
             fallbackStores.delete(key)
             return cached
           }
-          return buildStoreEntry(scope.key, scope.dataDir(), () => scope.config, part)
+          return buildStoreEntry(scope.dataDir(), part)
         },
         {
           key: 'memory-store:' + JSON.stringify([part.self, part.persona]),
@@ -316,7 +305,7 @@ export async function apply(ctx, config) {
         },
       )
     }
-    const scopeKey = storageKey(part.botKey, part)
+    const scopeKey = storageKey(part)
     let entry = fallbackStores.get(scopeKey)
     if (!entry) {
       const dir = target
@@ -324,7 +313,7 @@ export async function apply(ctx, config) {
           ? ctx.dataDir('bots', target.platform, target.botId)
           : dataDir()
         : dataDir()
-      entry = buildStoreEntry(target?.key || '', dir, () => memoryConfigFor(target), part)
+      entry = buildStoreEntry(dir, part)
       fallbackStores.set(scopeKey, entry)
     }
     return entry
@@ -332,13 +321,13 @@ export async function apply(ctx, config) {
   const storeFor = (bot?: BotRef): MemoryStore => storeEntryFor(bot).store
   function news(room: string, self: string, persona: string) {
     const bot = roomOf(room)
-    if (!bot || !self || !memoryConfigFor(room).enabled ||
+    if (!bot || !self || !memoryConfig().enabled ||
         ctx.bots?.get(bot.botId, bot.platform)?.selfId !== self ||
-        partition(resolveBotRef(room), room).persona !== persona) return ''
+        partition(resolveBotRef(room)).persona !== persona) return ''
     return storeFor(room).groupNews(room, self, persona)
   }
   ctx.provide('group-activity', {
-    brief: (room, self, persona) => !memoryConfigFor(room).enabled ? '' : [news(room, self, persona), activity.brief(room, self, persona)]
+    brief: (room, self, persona) => !memoryConfig().enabled ? '' : [news(room, self, persona), activity.brief(room, self, persona)]
       .filter(Boolean).join('\n'),
   })
   ctx.provide('group-interests', {
@@ -349,7 +338,7 @@ export async function apply(ctx, config) {
         !selfId ||
         !userId ||
         ctx.bots.get(target.botId, target.platform)?.selfId !== selfId ||
-        !memoryConfigFor(target).enabled
+        !memoryConfig().enabled
       )
         return
       const profile = storeFor(target)
@@ -365,7 +354,7 @@ export async function apply(ctx, config) {
     },
     list({ platform, botId, selfId }: { platform: string; botId: string; selfId: string }) {
       if (!selfId || ctx.bots?.get(botId, platform)?.selfId !== selfId) return []
-      const cfg = memoryConfigFor({ platform, botId })
+      const cfg = memoryConfig()
       if (!cfg.enabled || cfg.chatImpression === false) return []
       return storeFor({ platform, botId })
         .chats()
@@ -400,15 +389,15 @@ export async function apply(ctx, config) {
       const ref = resolveBotRef(bot)
       if (ref) seen.set(ref.key, { platform: ref.platform, botId: ref.botId })
     }
-    if (typeof ctx.botScopes === 'function') {
-      for (const scope of ctx.botScopes()) {
+    if (accountResources) {
+      for (const scope of accountResources.botScopes()) {
         const ref = resolveBotRef(scope)
         if (ref && ref.platform !== '_default') seen.set(ref.key, ref)
       }
     }
     for (const key of repository.scopes()) {
-      if (seen.has(key) || parseBotOverrideKey(key)?.botId.split('@')[0] === 'adapter-onebot-notrainmeow') continue
-      const parsed = parseBotOverrideKey(key)
+      if (seen.has(key) || parseBotKey(key)?.botId.split('@')[0] === 'adapter-onebot-notrainmeow') continue
+      const parsed = parseBotKey(key)
       if (parsed && parsed.platform !== '_default') seen.set(key, parsed)
     }
     return [...seen.entries()].map(([key, { platform, botId }]) => ({
@@ -425,7 +414,7 @@ export async function apply(ctx, config) {
     const ref = resolveBotRef(bot) ?? resolveBotRef(defaultBotRef())
     const primary = storeFor(bot)
     if (!ref) return [primary]
-    const { self } = partition(ref, bot)
+    const { self } = partition(ref)
     const stores = new Set([primary])
     for (const key of new Set([...repository.scopes(), ...activeStores.keys()])) {
       const saved = storedScope(key, ref.key)
@@ -433,14 +422,12 @@ export async function apply(ctx, config) {
       let pair: unknown
       try { pair = JSON.parse(saved.identity) } catch { continue }
       if (!Array.isArray(pair) || pair.length !== 2 || pair[0] !== self || typeof pair[1] !== 'string') continue
-      const part = partition(ref, bot, pair[1])
-      if (storageKey(saved.scope, part) !== key) continue
+      const part = partition(ref, pair[1])
+      if (storageKey(part) !== key) continue
       let entry = activeStores.get(key)
       if (!entry) {
-        // A privacy request can arrive after restart, before the isolated profile has run.
-        const extra = saved.profile ? ['profiles', saved.profile] : []
-        const dir = ctx.dataDir(...botDataSegments(ref.platform, ref.botId), ...extra)
-        entry = buildStoreEntry(saved.scope, dir, () => memoryConfigFor(ref), part)
+        const dir = ctx.dataDir(...botDataSegments(ref.platform, ref.botId))
+        entry = buildStoreEntry(dir, part)
         fallbackStores.set(key, entry)
       }
       stores.add(entry.store)
@@ -456,7 +443,7 @@ export async function apply(ctx, config) {
   async function setNoMemory(qq, enabled, options, bot?: BotRef) {
     const source = bot ?? options?.bot
     const ref = resolveBotRef(source) ?? resolveBotRef(defaultBotRef())
-    const key = JSON.stringify([ref?.key || '', partition(ref, source).self])
+    const key = JSON.stringify([ref?.key || '', partition(ref).self])
     const results = await Promise.all(loginStores(source).map(s => s.setNoMemory(qq, enabled, options)))
     const failure = results.find(r => !r.ok)
     if (failure) return failure
@@ -471,7 +458,7 @@ export async function apply(ctx, config) {
   async function closeBot(bot: BotRef, { purge = false }: { purge?: boolean } = {}) {
     const ref = resolveBotRef(bot)
     if (!ref) return
-    ctx.disposeBotScope?.(ref)
+    accountResources?.disposeBotScope(ref)
     const matches = (key: string) => !!storedScope(key, ref.key)
     for (const [key, fb] of fallbackStores) {
       if (!matches(key)) continue
@@ -492,7 +479,7 @@ export async function apply(ctx, config) {
       return
     }
     for (const [key, entry] of [...activeStores]) {
-      const ref = parseBotOverrideKey(entry.botKey)
+      const ref = parseBotKey(entry.botKey)
       if (ref && entry.self !== (ctx.bots?.get?.(ref.botId, ref.platform)?.selfId || '')) continue
       if (isSandboxBot(ref) || (!ref && ctx.bots?.list?.().length)) continue
       await entry.store.tick()
@@ -535,12 +522,12 @@ export async function apply(ctx, config) {
     has: (_, k) => k !== NATIVE_MEMORY_VIEW && (k in extra || k in storeFor()),
   })
   for (const scopeKey of repository.scopes()) {
-    if (parseBotOverrideKey(scopeKey)?.botId.split('@')[0] === 'adapter-onebot-notrainmeow') continue
-    const ref = scopeKey ? parseBotOverrideKey(scopeKey) : undefined
+    if (parseBotKey(scopeKey)?.botId.split('@')[0] === 'adapter-onebot-notrainmeow') continue
+    const ref = scopeKey ? parseBotKey(scopeKey) : undefined
     if (!scopeKey || ref) await removeSeededOwnerFacts(storeFor(ref))
   }
   registerNativePreview?.(({ chatId }, page) => {
-    if (!memoryConfigFor(chatId).enabled) return null
+    if (!memoryConfig().enabled) return null
     return storeFor(chatId)?.[NATIVE_MEMORY_VIEW]?.(chatId, page) ?? null
   })
 
@@ -567,7 +554,7 @@ export async function apply(ctx, config) {
       .description(remember ? '记下你自己的长期事实' : '撤回关于你的记忆')
       .action(async ({ session, rawArgs: args }) => {
         handledRequests.add(session)
-        const memCfg = memoryConfigFor(session.target)
+        const memCfg = memoryConfig()
         if (!ctx.root.config.enabled || !memCfg.enabled) {
           return session.send('即时记忆指令已关闭')
         }
@@ -582,7 +569,7 @@ export async function apply(ctx, config) {
   privateChat.middleware(
     async (session, next) => {
       const cfg = ctx.root.config
-      const memCfg = memoryConfigFor(session.target)
+      const memCfg = memoryConfig()
       if (
         !handledRequests.has(session) &&
         ctx.config.middlewareEnabled !== false &&
@@ -606,7 +593,7 @@ export async function apply(ctx, config) {
   )
   ctx.prompt.section('group-news', ({ chat }) => {
     if (!chat || chat.kind === 'system') return ''
-    const cfg = memoryConfigFor(chat)
+    const cfg = memoryConfig()
     if (!cfg.enabled || ctx.root.config.debug) return ''
     if (chat.kind === 'private') return isOwnerRoom(ctx.root.config, chat.chatId)
       ? '主人私聊可以谈授权群的具体见闻。问近况时优先说自己认识了谁、相处如何。需要核实时用 chat_history 查原文。不要主动转述密码、令牌、验证码。'
@@ -620,18 +607,18 @@ export async function apply(ctx, config) {
     const room = roomOf(a.chatId)
     if (!room || room.kind === 'private' || !source.selfId ||
         ctx.bots?.get(room.botId, room.platform)?.selfId !== source.selfId ||
-        partition(resolveBotRef(a.chatId), a.chatId).persona !== source.persona) return
+        partition(resolveBotRef(a.chatId)).persona !== source.persona) return
     await storeFor(a.chatId).recordGlimpse(a.chatId, a.rawReply, source.speakers, source.contextAt)
   })
   ctx.prompt.section('affinity', ({ chat }) => {
-    if (!chat || chat.kind === 'system' || !memoryConfigFor(chat).enabled) return ''
+    if (!chat || chat.kind === 'system' || !memoryConfig().enabled) return ''
     return '【好感度标记】仅当本轮互动让你对某人的好感度真的变化时，在全部 </message> 之后另附一行 <affinity userId="对方ID" delta="+3" reason="简短原因"/>（delta 取 -15~+15 整数，无明显变化就别写；该标签不会发给对方）。'
   })
   ctx.on('activity', async (a) => {
     if (!a || a.kind !== 'out' || String(a.chatId || '').startsWith('system:')) return
     const raw = a.rawReply || a.reply || ''
     if (!raw || !raw.includes('<affinity')) return
-    if (!memoryConfigFor(a.chatId).enabled) return
+    if (!memoryConfig().enabled) return
     const tags = parseAffinityTags(raw)
     if (!tags.length) return
     const fallbackUid = userOf(String(a.chatId || ''))
@@ -675,7 +662,7 @@ export async function apply(ctx, config) {
     if (!Array.isArray(content) || !info?.chat || info.chat.kind === 'system') return content
     const room = roomOf(info.chat.chatId)
     const account = room && ctx.bots?.get(room.botId, room.platform)
-    if (!account?.selfId || !memoryConfigFor(info.chat).enabled) return content
+    if (!account?.selfId || !memoryConfig().enabled) return content
     const persona = (hub.available && hub.personaOf(info.sessionId)) || personaNow(ctx.root.config)
     const self = account.selfId
     const before = privacyScope(ctx.root.config)
@@ -693,7 +680,7 @@ export async function apply(ctx, config) {
     async () => {
       for (const [key, entry] of [...activeStores]) {
         if (!ctx.scope.isActive) return
-        const bot = parseBotOverrideKey(entry.botKey)
+        const bot = parseBotKey(entry.botKey)
         if (bot && entry.self !== (ctx.bots?.get?.(bot.botId, bot.platform)?.selfId || '')) continue
         if (isSandboxBot(bot) || activeStores.get(key) !== entry || (!bot && ctx.bots?.list?.().length)) continue
         if (bot && ctx.bots?.get?.(bot.botId, bot.platform)?.status !== 'online') continue
@@ -709,7 +696,7 @@ export async function apply(ctx, config) {
   )
 
   ctx.tool(({ chat, level, sessionId }) => {
-    const cfg = memoryConfigFor(chat)
+    const cfg = memoryConfig()
     if (!cfg.enabled || chat.kind === 'system') return []
     const botMemory = storeFor(chat)
     const current = chat.chatId
@@ -901,7 +888,7 @@ export async function apply(ctx, config) {
       via: h.assocOf || '',
       why: (h.why || []).join('　'),
     }))
-    const ap = memoryConfigFor(botRef).assoc || {}
+    const ap = memoryConfig().assoc || {}
     return {
       ok: true,
       query: q,
@@ -996,7 +983,7 @@ export async function apply(ctx, config) {
     const target = storeFor(botFromReq(req, b))
     target.syncAllPersonCards?.()
     const dir = resolvePath(
-      String(target.cardsDir || join(ctx.baseDir || dataDir(), 'person-cards')),
+      String(target.cardsDir || join(ctx.dataDir?.() || dataDir(), 'person-cards')),
     )
     mkdirSync(dir, { recursive: true })
     const opener =

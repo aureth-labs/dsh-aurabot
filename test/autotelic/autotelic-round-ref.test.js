@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { observationScope } from '../../packages/modules/autotelic/impl/observe/evidence.ts'
 import { schemaDefaults } from '../../src/core/config/shape/schema.ts'
 import { apply, config } from '../../packages/modules/autotelic/index.ts'
 import { cleanupDir } from '../helpers/cleanup.js'
@@ -37,6 +38,12 @@ test('runRound 真实回路：观察窗口足够时走到决策环，不因 plan
 
   const dataDir = api.dataDir('')
   mkdirSync(dataDir, { recursive: true })
+  const chatId = 'group:8#qq/one'
+  const scopeId = observationScope(api.root.config, chatId)
+  assert.ok(scopeId)
+  assert.equal(observationScope({ ...api.root.config, runtimeProfiles: [{
+    id: 'unused', bindings: [{ platform: 'qq', botId: 'one', groupId: '8' }],
+  }] }, chatId), scopeId)
   const ts = Date.now()
   const lines = [
     { id: 'o1', ts, source: 'chat', tag: '生活', text: '第一次见一群之中', salience: 0.3 },
@@ -51,7 +58,7 @@ test('runRound 真实回路：观察窗口足够时走到决策环，不因 plan
   ]
   writeFileSync(
     join(dataDir, 'observations.jsonl'),
-    lines.map((l) => JSON.stringify({ ...l, chatId: 'group:8#qq/one', scopeId: JSON.stringify(['group:8#qq/one', '', '']) })).join('\n') + '\n',
+    lines.map((l) => JSON.stringify({ ...l, chatId, scopeId })).join('\n') + '\n',
     'utf8',
   )
 

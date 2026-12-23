@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { open, mkdir, readdir, rename, rm } from 'node:fs/promises'
+import { open, mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import {
   constants,
   copyFileSync,
@@ -17,10 +17,14 @@ import {
 import type { BigIntStats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
+import { backup, DatabaseSync } from 'node:sqlite'
 import { join, parse, relative } from 'node:path'
 import { storageRoot, organized, layoutPath } from '../../../src/core/store/layout.ts'
-import { backupSettings } from '../../../src/core/config/state/files.ts'
+import { verifyInstanceOwner } from '../../../src/core/store/instance-data.ts'
+import { isCanvas } from '../../../src/core/runtime/release-policy.ts'
+import { type ReusablePolicy, packageName, UUID } from '../../../src/core/config/canvas/tree.ts'
+import { backupSettings, validateCanvasBackup } from '../../../src/core/config/state/files.ts'
 import { dataDir, dshHome } from '../../../src/core/store/index.ts'
 import {
   readLegacyMemory,
@@ -276,8 +280,8 @@ async function walk(
       continue
     try {
       if (item.isDirectory()) {
-        if (/^modules\/[^/]+$/.test(entryName) && checkPath(base, path + '/' + SOURCE_FILE).info) {
-          market.push(item.name)
+        if (/^modules\/[^/]+(?:\/[^/]+)?$/.test(entryName) && checkPath(base, path + '/' + SOURCE_FILE).info) {
+          market.push(entryName.slice('modules/'.length).replace(/^@/, ''))
           continue
         }
         await walk(
@@ -343,6 +347,44 @@ async function readBackupFile(
   }
 }
 
+const sqliteMain = 'database.sqlite'
+const sidecars = ['-wal', '-shm', '-journal'].map(suffix => sqliteMain + suffix)
+
+function checkDatabase(path: string, snapshot = false) {
+  const db = new DatabaseSync(path, { readOnly: !snapshot })
+  try {
+    db.exec('PRAGMA trusted_schema = OFF')
+    // 只对临时快照切换日志模式，保证还原时单文件即可读取。
+    if (snapshot) db.exec('PRAGMA journal_mode = DELETE')
+    if (db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok')
+      throw Error('备份中的 SQLite 数据库校验失败')
+  } finally {
+    db.close()
+  }
+}
+
+async function snapshotDatabase(base: Boundary, entry: WalkedFile) {
+  const temp = await mkdtemp(join(tmpdir(), 'aurabot-sqlite-'))
+  try {
+    const path = join(temp, sqliteMain)
+    for (const name of sidecars) checkPath(base, name)
+    const original = verifyFile(base, entry)
+    if (original.info.size > BigInt(MAX_FILE)) throw Error('SQLite 数据库过大，无法完整备份')
+    const db = new DatabaseSync(original.path, { readOnly: true })
+    try {
+      await backup(db, path)
+    } finally {
+      db.close()
+    }
+    verifyFile(base, entry)
+    checkDatabase(path, true)
+    if (statSync(path).size > MAX_FILE) throw Error('SQLite 数据库过大，无法完整备份')
+    return { data: readFileSync(path), mtime: original.info.mtime }
+  } finally {
+    await rm(temp, { recursive: true, force: true })
+  }
+}
+
 const backupsDir = () => dataDir('backups')
 const stageDir = () => dataDir('.restore')
 const sessionStage = () => dataDir('.restore-sessions')
@@ -404,9 +446,23 @@ export async function createBackup({
   const final = checkPath(data, finalRel).path
   const tmp = checkPath(data, tmpRel).path
   const market: string[] = []
+  const snapshot = organized() ? backupSettings() : undefined
   const walked: WalkedFile[] = []
   const skippedFiles: string[] = []
   await walk(data, '', walked, skippedFiles, market, configOnly ? CONFIG_ONLY_SKIP : [])
+  // 从同一份配置快照枚举已绑定实例。排除归档、静态资源链接和本机所有权记录。
+  if (snapshot) {
+    for (const row of snapshot.$pluginInstances) {
+      const prefix = 'instances/' + row.uuid + '/data'
+      if (!checkPath(data, prefix, { directory: true }).info) continue
+      const entries: WalkedFile[] = []
+      const pkg = packageName(row.id)
+      const excluded = pkg === packageName('adapter-bilibili') ? ['adapter/adapter-bilibili'] :
+        pkg === packageName('bilibili') ? ['accounts'] : []
+      await walk(data, prefix, entries, skippedFiles, [], excluded.map(path => prefix + '/' + path))
+      walked.push(...entries)
+    }
+  }
 
   const memoryRoots = ['', ...new Set(walked.map(({ rel }) => memoryPrefix(rel)).filter(Boolean))]
   for (const prefix of memoryRoots) for (const rel of MEMORY_FILES) checkPath(data, prefix + rel)
@@ -437,7 +493,7 @@ export async function createBackup({
   }
   const files = walked.filter(
     ({ rel }) =>
-      !memoryFiles.has(rel) &&
+      !memoryFiles.has(rel) && !sidecars.includes(rel) &&
       !MEMORY_FILES.includes(memoryRel(rel)) &&
       !LEGACY_LIFE_TEMP.some((pattern) => pattern.test(rel)),
   )
@@ -446,10 +502,10 @@ export async function createBackup({
     entry,
     name: 'data/' + entry.rel,
   }))
-  if (organized()) {
+  if (snapshot) {
     queue.push({
       name: 'data/config.json',
-      captured: Buffer.from(JSON.stringify(backupSettings())),
+      captured: Buffer.from(JSON.stringify(snapshot)),
     })
     for (const folder of ['mappings', 'logs']) {
       const origin = join(root, folder)
@@ -543,7 +599,9 @@ export async function createBackup({
       const contents = item.captured
         ? { data: item.captured, mtime: now }
         : item.base && item.entry
-          ? await readBackupFile(item.base, item.entry).catch(() => null)
+          ? entryName === 'data/' + sqliteMain
+            ? await snapshotDatabase(item.base, item.entry)
+            : await readBackupFile(item.base, item.entry).catch(() => null)
           : null
       if (contents) {
         if (bytes + contents.data.length > MAX_EXPANDED) throw new Error('备份展开大小超过限制')
@@ -729,6 +787,7 @@ async function stageBackup(
     data = dataBoundary(storageRoot())
     job = '.restore-stage-' + randomUUID() + '.tmp'
     mkdirSync(checkPath(data, job, { directory: true }).path, { mode: 0o700 })
+    let configRef: FileRef | undefined
     let files = 0
     for (const entry of entries) {
       if (entry === head) continue
@@ -742,10 +801,16 @@ async function stageBackup(
         await file.close()
       }
       verifyFile(data, { rel, key })
+      if (entry.name === 'data/config.json') configRef = { rel, key }
       files++
     }
 
     const names = new Set(entries.map((entry) => entry.name))
+    if (!configRef) throw Error('备份里没有配置文件')
+    validateRestore(readFileSync(verifyFile(data, configRef).path, 'utf8'), version,
+      [...names].filter(name => name.startsWith('data/')).map(name => name.slice(5)))
+    if (names.has('data/' + sqliteMain))
+      checkDatabase(checkPath(data, job + '/data/' + sqliteMain).path)
     const legacyRoots = new Set(
       [...names]
         .filter(
@@ -947,7 +1012,28 @@ function preparedFile(data: Boundary, rel: string, content: string): FileRef {
   return { rel, key: checkPath(data, rel).key }
 }
 
-export function applyPendingRestore(now = Date.now()): number {
+function validateRestore(text: string, version: string | undefined, paths: string[], reusable?: ReusablePolicy) {
+  if (sidecars.some(name => paths.includes(name)) && isCanvas(version ?? ''))
+    throw Error('Canvas 备份中不应包含 SQLite 独立日志，请重新导出')
+  if (!organized()) return
+  const saved = JSON.parse(text)
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw Error('备份配置格式无效')
+  const files = paths.filter(rel => rel.split('/')[0].toLowerCase() === 'instances')
+  if (!Object.hasOwn(saved, '$canvas') && !files.length && !isCanvas(version ?? '')) return
+  const owners = new Map<string, string>()
+  for (const row of validateCanvasBackup(saved, reusable)) {
+    verifyInstanceOwner(storageRoot(), row.id, row.uuid)
+    owners.set(row.uuid, packageName(row.id))
+  }
+  for (const rel of files) {
+    const [name, id, sub, ...tail] = rel.split('/')
+    if (name !== 'instances' || !UUID.test(id) || !owners.has(id) || sub !== 'data' || !tail.length ||
+        skipped(['modules-data', owners.get(id), ...tail].join('/')))
+      throw unsafePath(rel)
+  }
+}
+
+export function applyPendingRestore(now = Date.now(), reusable?: ReusablePolicy): number {
   if (restoreInProgress) throw new Error('另一个备份正在暂存')
   const root = storageRoot()
   if (!existsSync(root)) return 0
@@ -959,7 +1045,10 @@ export function applyPendingRestore(now = Date.now()): number {
   const keep = 'backups/pre-restore-' + now
   const files = listFiles(data, '.restore').map((file) => ({
     file,
-    rel: file.rel.slice('.restore/'.length),
+    // 本地模块只作留档，不允许归档中的代码在下一次扫描时自动启动。
+    rel: organized() && file.rel.startsWith('.restore/modules/')
+      ? 'backups/imported-' + now + '/' + file.rel.slice('.restore/'.length)
+      : file.rel.slice('.restore/'.length),
   }))
   const config = files.find(({ rel }) => rel === 'config.json')
   if (!config) throw unsafePath('config.json')
@@ -975,8 +1064,14 @@ export function applyPendingRestore(now = Date.now()): number {
     MEMORY_FILES.includes(memoryRel(rel)) && restoreMemory.has(memoryPrefix(rel))
   const targets = new Set<string>(files.map(({ rel }) => rel))
   for (const prefix of restoreMemory) for (const rel of MEMORY_FILES) targets.add(prefix + rel)
+  const sqlite = files.find(({ rel }) => rel === sqliteMain)
+  if (sqlite) {
+    checkDatabase(verifyFile(data, sqlite.file).path)
+    for (const name of sidecars) targets.add(name)
+  }
   const modulesRel = '.restore-modules.json'
-  if (info.market?.length) targets.add(modulesRel)
+  // 新的整机还原取代上一份还原任务，即使本次没有需要重装的市场插件。
+  targets.add(modulesRel)
 
   const originals = new Map<string, FileRef>()
   for (const rel of targets) {
@@ -986,6 +1081,8 @@ export function applyPendingRestore(now = Date.now()): number {
   }
   const sessions = planSessionRestore(data, info)
   const configText = finalConfig(data, config.file, info, root, sessions?.target)
+  validateRestore(configText ?? readFileSync(verifyFile(data, config.file).path, 'utf8'),
+    info.version, files.map(({ rel }) => rel), reusable)
   const job = '.restore-apply-' + randomUUID() + '.tmp'
   mkdirSync(checkPath(data, job, { directory: true }).path, { mode: 0o700 })
   let keepJob = false
@@ -1004,6 +1101,7 @@ export function applyPendingRestore(now = Date.now()): number {
         const current = originals.get(rel)
         if (current) move(data, current, data, keep + '/' + rel)
       }
+      if (sqlite) for (const name of sidecars) if (!files.some(({ rel }) => rel === name)) saveOriginal(name)
       for (const prefix of restoreMemory) for (const rel of MEMORY_FILES) saveOriginal(prefix + rel)
       for (const { file, rel } of files) {
         if (!restoredMemory(rel)) saveOriginal(rel)
@@ -1015,10 +1113,8 @@ export function applyPendingRestore(now = Date.now()): number {
           if (!checkPath(sessions.home, rel).info) move(data, file, sessions.home, rel)
         }
       }
-      if (modules) {
-        saveOriginal(modulesRel)
-        move(data, modules, data, modulesRel)
-      }
+      saveOriginal(modulesRel)
+      if (modules) move(data, modules, data, modulesRel)
 
       move(data, { rel: pendingRel, key: pending.key }, data, job + '/committed.json')
     })

@@ -1,4 +1,5 @@
-import { profileFor } from '../../../src/core/config/runtime-profiles.ts'
+import { accountState } from '../../../src/core/module/context/bot-scope.ts'
+import { resolveVoice } from '../../../src/core/message/element/voice-element.ts'
 import { transcribeLastVoice } from './history.ts'
 
 import { existsSync, readFileSync, unlinkSync } from 'node:fs'
@@ -11,10 +12,8 @@ import {
   systemVoiceEngine,
 } from './tts/index.ts'
 import { fishBalances, fishPrimary } from './tts/fish.ts'
-import { activeProfile, withProfilePreview } from '../../../src/core/service/profile-scope.ts'
-import { profilePlatform } from '../../../src/core/config/runtime-profiles.ts'
 import { createKeyRouter } from '../../../src/core/config/state/key-pool.ts'
-import { configForBot, resolveBotRef, type BotRef } from '../../../src/core/config/bot-overrides.ts'
+import type { BotRef } from '../../../src/core/bot/ref.ts'
 import { VOLCANO_VOICES } from './tts/volcano-voices.ts'
 import {
   breezeBalance,
@@ -77,20 +76,20 @@ import { findFfmpeg } from '../../../src/core/message/media/img.ts'
 type AsPcmWavOptions = Partial<Record<'platform' | 'findFfmpegFn' | 'runFn', any>>
 type SpeakOptions = { useLocal?: boolean; bot?: BotRef; preview?: boolean }
 
-export const filter = true
+export const reusable = true
 export const name = '语音'
 export const usage =
-  '选择语音合成服务和音色，测试试听效果。关闭语音后，原本要朗读的回复会以文字发送。'
+  '选择语音合成服务和音色，测试试听效果。没有匹配的渲染器时，语音块及其内容将被跳过。'
 
 export const version = '1.0.0'
 
-export const description = '发语音条：把她的话念出来（关掉后想发语音时改发文字）'
+export const description = '发语音条：把她的话念出来'
 
 export const tab = 'voice'
 
 export function apply(ctx, config) {
+  const accountResources = accountState(ctx)
   const edgeInstalled = () => checkEdge(ctx.python)
-  const { server: http } = ctx
   const local = ctx.get('local-scripts')
 
   const isSpeakOptionsBag = (value: unknown): value is SpeakOptions =>
@@ -101,10 +100,8 @@ export function apply(ctx, config) {
         ('bot' in value || 'useLocal' in value),
     )
 
-  const readVoiceConfig = (bot?: BotRef) =>
-    typeof ctx.configForBot === 'function'
-      ? ctx.configForBot(bot)
-      : configForBot(ctx.root.config, 'voice', bot)
+  const secondary = ctx.instanceId && ctx.instanceId !== ctx.id
+  const readVoiceConfig = () => secondary ? normalize({ voice: ctx.config ?? config }).voice : ctx.root.config.voice
 
   async function speak(text: string, voiceOrOpts?: any, opts: SpeakOptions = {}) {
     const options: SpeakOptions = isSpeakOptionsBag(voiceOrOpts)
@@ -117,7 +114,7 @@ export function apply(ctx, config) {
       outDir?: string
       runCloud?: ReturnType<typeof createKeyRouter>
     }) => {
-      const voice = explicitVoice ?? readVoiceConfig(botRef)
+      const voice = explicitVoice ?? readVoiceConfig()
       if (useLocal && local?.active?.('tts')) {
         const file = fileOf(await local.call('tts', { text, bot: botRef }))
         if (!file || !existsSync(file)) throw Error('本地语音脚本没有返回音频文件')
@@ -127,18 +124,15 @@ export function apply(ctx, config) {
         const fishApiKey = await fishPrimary(voice, () => ctx.harness?.get?.('credentials'))
         return textToSpeech(text, { ...voice, fishApiKey }, ctx.logger, ctx.python, runtime)
       }
-      const profile = activeProfile()
       const http = voice.engine === 'volcano' ? ctx.http : undefined
-      if (voice.engine === 'volcano' && (profile?.proxy || profile?.services.http) && !http?.fetch)
-        throw Error('当前运行方案的 HTTP 服务不可用')
       return textToSpeech(text, voice, ctx.logger, ctx.python, {
         ...runtime,
         preview: options.preview,
         transport: http?.fetch ? (url, init) => http.fetch(String(url), init) : undefined,
       })
     }
-    if (typeof ctx.botScope === 'function') {
-      const scope = ctx.botScope(botRef)
+    if (botRef && accountResources) {
+      const scope = accountResources.botScope(botRef)
       const scopedCloud = scope.state('cloud-router', () => createKeyRouter())
       return scope.enqueue(() => runTask({ outDir: scope.tempDir('tts'), runCloud: scopedCloud }), {
         queue: 'tts',
@@ -147,9 +141,41 @@ export function apply(ctx, config) {
     return runTask()
   }
 
+  ctx.renderer?.register('voice', (attrs, children, session) =>
+    resolveVoice([{ type: 'voice', attrs, children }], async text => {
+      const bot = session?.target ?? session?.bot
+      const { file } = await speak(text, { bot })
+      return 'base64://' + (await readFile(file)).toString('base64')
+    }, ctx.logger),
+  )
+
+  registerPanel(ctx, readVoiceConfig, speak, secondary)
+
+  const configured = () => {
+    const voice = readVoiceConfig()
+    if (local?.active?.('tts') || systemVoiceEngine()) return true
+    if (voice.engine && !['auto', 'windows', 'edge', 'say'].includes(voice.engine)) return true
+    return !['windows', 'say'].includes(voice.engine) && edgeInstalled()
+  }
+  return {
+    configured,
+    speak,
+    edgeInstalled,
+    checkService: () => configured(),
+    async testService() {
+      const { file } = await speak('你好，今天晴天。')
+      if (!readFileSync(file).length) throw Error('没有收到合成的语音')
+    },
+  }
+}
+
+// 次实例的试听路由由内核挂在 /ext/voice/i/<实例名> 下。
+function registerPanel(ctx, readVoiceConfig, speak, secondary) {
+  const { server: http } = ctx
   function voiceFromBody(body) {
     const saved = ctx.root.config
-    const baseVoice = body?.bot ? readVoiceConfig(body.bot) : saved.voice
+    if (body?.bot) throw Error('语音已按插件实例配置，请刷新后重新试听')
+    const baseVoice = readVoiceConfig()
     if (!body || !body.voice || typeof body.voice !== 'object') return baseVoice
     try {
       return normalize(mergeFromPanel({ ...saved, voice: baseVoice }, { voice: body.voice })).voice
@@ -158,37 +184,52 @@ export function apply(ctx, config) {
     }
   }
 
+  async function previewVoice(body, volcano = false) {
+    const voice = voiceFromBody(body)
+    const { file, engine } = await speak(String(body.text || '你好呀，我是大肥鱼'), voice, {
+      useLocal: false,
+      preview: volcano || voice.engine === 'volcano',
+    })
+    return {
+      ok: true,
+      engine,
+      mime: file.endsWith('.wav') ? 'audio/wav' : 'audio/mpeg',
+      data: readFileSync(file).toString('base64'),
+    }
+  }
+
+  ctx.server.post('/voice/test', async (req) => previewVoice(await http.body(req)))
+  ctx.server.post('/voice/volcano-preview', async (req) => {
+    const b = await http.body(req)
+    // 空字符串表示清空复刻 ID，未提交的字段才沿用已保存的值。
+    const volcano: Record<string, unknown> = {}
+    for (const key of [
+      'voiceSource', 'voiceType', 'resourceId', 'customVoiceType', 'customResourceId', 'speedRatio',
+    ]) {
+      if (b[key] != null) volcano[key] = b[key]
+    }
+    if (String(b.apiKey || '').trim()) volcano['apiKey'] = String(b.apiKey).trim()
+    try {
+      return await previewVoice({
+        bot: b.bot,
+        text: b.text || '你好呀，我是大肥鱼。这个声音你听着怎么样？',
+        voice: {
+          engine: 'volcano',
+          volcano,
+          ...(b.keyPool ? { keyPools: { volcano: b.keyPool } } : {}),
+        },
+      }, true)
+    } catch (error) {
+      return { ok: false, message: String((error && error.message) || error) }
+    }
+  })
+
+  if (secondary) return
+
   ctx.server.get('/voice/fish-balances', () =>
     fishBalances(ctx.root.config.voice, () => ctx.harness?.get?.('credentials')),
   )
 
-  function previewVoice(body, volcano = false) {
-    const run = async (bot?: BotRef) => {
-      const voice = voiceFromBody({ ...body, bot })
-      const { file, engine } = await speak(String(body.text || '你好呀，我是大肥鱼'), voice, {
-        useLocal: false,
-        preview: volcano || voice.engine === 'volcano',
-        bot,
-      })
-      return {
-        ok: true,
-        engine,
-        mime: file.endsWith('.wav') ? 'audio/wav' : 'audio/mpeg',
-        data: readFileSync(file).toString('base64'),
-      }
-    }
-    const ref = resolveBotRef(body.bot)
-    if (ref?.platform !== profilePlatform) return run(body.bot)
-    const profile = ctx.root.config.runtimeProfiles?.find(p => p.id === ref.botId)
-    if (!profile) throw Error('运行方案已失效，请刷新后重试')
-    const binding = profile.bindings[0]
-    const effective = binding?.groupId && profile.bindings.length === 1
-      ? profileFor(ctx.root.config, { ...binding, type: 'group', id: binding.groupId })
-      : profile
-    return withProfilePreview(effective || profile, run)
-  }
-
-  ctx.server.post('/voice/test', async (req) => previewVoice(await http.body(req)))
   ctx.server.post('/voice/install', async () => installEdge(ctx.logger, ctx.python))
   ctx.server.post(
     '/voice/transcribe-file',
@@ -257,31 +298,6 @@ export function apply(ctx, config) {
       }
     } catch (error) {
       return { ok: false, message: '识别失败：' + error.message }
-    }
-  })
-
-  ctx.server.post('/voice/volcano-preview', async (req) => {
-    const b = await http.body(req)
-    // 空字符串表示清空复刻 ID，未提交的字段才沿用已保存的值。
-    const volcano: Record<string, unknown> = {}
-    for (const key of [
-      'voiceSource', 'voiceType', 'resourceId', 'customVoiceType', 'customResourceId', 'speedRatio',
-    ]) {
-      if (b[key] != null) volcano[key] = b[key]
-    }
-    if (String(b.apiKey || '').trim()) volcano['apiKey'] = String(b.apiKey).trim()
-    try {
-      return await previewVoice({
-        bot: b.bot,
-        text: b.text || '你好呀，我是大肥鱼。这个声音你听着怎么样？',
-        voice: {
-          engine: 'volcano',
-          volcano,
-          ...(b.keyPool ? { keyPools: { volcano: b.keyPool } } : {}),
-        },
-      }, true)
-    } catch (error) {
-      return { ok: false, message: String((error && error.message) || error) }
     }
   })
 
@@ -376,25 +392,4 @@ export function apply(ctx, config) {
     const bal = await breezeBalance(b)
     return { ok: true, message: r.message, reward: r.reward, tier: r.tier, balance: bal.balance }
   })
-
-  const configured = (bot?: BotRef) => {
-    const voice = readVoiceConfig(bot)
-    if (local?.active?.('tts') || systemVoiceEngine()) return true
-    if (voice.engine && !['auto', 'windows', 'edge', 'say'].includes(voice.engine)) return true
-    return !['windows', 'say'].includes(voice.engine) && edgeInstalled()
-  }
-  ctx.provide('voice', { speak, edgeInstalled, configured })
-  ctx.provide('tts', {
-    speak: async (text: string, opts?: SpeakOptions) =>
-      String((await speak(text, opts))?.file ?? ''),
-  })
-  return {
-    speak,
-    edgeInstalled,
-    checkService: () => configured(),
-    async testService() {
-      const { file } = await speak('你好，今天晴天。')
-      if (!readFileSync(file).length) throw Error('没有收到合成的语音')
-    },
-  }
 }

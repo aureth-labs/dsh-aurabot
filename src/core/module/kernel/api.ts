@@ -1,3 +1,5 @@
+import { runPlugin } from '../context/execution.ts'
+import { instanceHome, instanceUuid } from '../../store/instance-data.ts'
 import { promptBlock } from './prompts.ts'
 import { cacheDirectory } from '../../store/temp.ts'
 import { compareVersions } from '../../runtime/update.ts'
@@ -9,7 +11,7 @@ import type { ChatLogFacade, ModuleSendOptions } from '../../../types/plugin/ctx
 import type { ElementSource } from '../../../types/core/element.ts'
 import type { Target } from '../../../types/core/target.ts'
 import { pluginSettings } from './settings.ts'
-import { configForBot, resolveBotRef, type BotRef } from '../../config/bot-overrides.ts'
+import { resolveBotRef } from '../../bot/ref.ts'
 import { withActiveBot, type BotScopeMatcher } from '../context/bot-scope.ts'
 import type { ModuleRoutes, RouteOptions } from './routes.ts'
 
@@ -22,7 +24,7 @@ import {
   lstatSync,
   unlinkSync,
 } from 'node:fs'
-import { basename, join, relative, resolve } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { organized, storageRoot } from '../../store/layout.ts'
 import { API_VERSION, BUILTIN_DIR, INSTANCE_RE } from '../loader.ts'
 import type { ModuleDef, ModuleRecord } from '../loader.ts'
@@ -59,6 +61,7 @@ export interface ApiDeps {
   logger: { child(name: string): any }
   core: Record<string, any>
   getConfig: () => Record<string, any>
+  allows: (owner: string, input: unknown) => boolean
   isEnabled: (id: string) => boolean
   isUserOn: () => boolean
   ctx: Record<string, any>
@@ -80,7 +83,7 @@ export interface ApiDeps {
   note: (key: string, label: string, error: unknown) => void
   cleanup: (fn: () => void) => void
   remove: (list: unknown[], item: unknown) => void
-  exportsOf: (id: string) => Record<string, any> | null
+  exportsOf: (id: string, caller: string) => Record<string, any> | null
   hasModule: (id: string) => boolean
   routesAtRoot: (id: string) => boolean
   emit: (event: string, ...args: unknown[]) => unknown
@@ -107,6 +110,7 @@ export function createApi(deps: ApiDeps) {
     let view = snapshots.get(cfg)
     if (!view) {
       view = structuredClone(cfg)
+      if (view.ext) delete view.ext.filter
       freezeTree(view)
       snapshots.set(cfg, view)
     }
@@ -153,7 +157,7 @@ export function createApi(deps: ApiDeps) {
       function (this: unknown, ...args) {
         if (!active()) return
         try {
-          const r = fn.apply(this, args)
+          const r = runPlugin(rec, () => fn.apply(this, args))
           if (r && typeof r.then === 'function')
             return r.catch((error) => {
               note(rec.key, label, error)
@@ -184,7 +188,7 @@ export function createApi(deps: ApiDeps) {
       if (!active()) return
       const task = personaScope.run(personaNow(getConfig()), () =>
         Promise.resolve()
-          .then(() => (active() ? fn() : undefined))
+          .then(() => (active() ? runPlugin(rec, fn) : undefined))
           .catch((error) => {
             if (active()) note(rec.key, label, error)
             throw error
@@ -217,8 +221,11 @@ export function createApi(deps: ApiDeps) {
     const updateRoot = (patch) => {
       const current = getConfig()
       const next =
-        typeof patch === 'function' ? patch(structuredClone(current)) : deepMerge(current, patch)
-      setConfig({ ...next, enabled: current.enabled, modules: current.modules })
+        typeof patch === 'function' ? patch(structuredClone(snapshot(current))) : deepMerge(current, patch)
+      const ext = { ...next.ext }
+      if (current.ext?.filter !== undefined) ext.filter = current.ext.filter
+      else delete ext.filter
+      setConfig({ ...next, ext, enabled: current.enabled, modules: current.modules })
       return snapshot(getConfig())
     }
     const setModuleConfig = writable('setConfig', updateRoot, canUpdateConfig)
@@ -243,13 +250,13 @@ export function createApi(deps: ApiDeps) {
       },
     })
     const suffix = rec.instance ? [id, 'instances', rec.instance] : [id]
+    const profile = storageRoot()
+    const uuid = instanceUuid(profile, id, rec.instance)
     let home: string
     const pluginHome = () => {
       if (home) return home
-      const legacy = pluginDataDir(id, rec.instance)
-      mkdirSync(legacy, { recursive: true })
-      const root = dataDir('module-homes', ...suffix)
-      mkdirSync(root, { recursive: true })
+      const root = uuid ? instanceHome(profile, id, uuid) : dataDir('module-homes', ...suffix)
+      if (!uuid) mkdirSync(root, { recursive: true })
       const link = (path: string, destination: string) => {
         const oldRoot = storageRoot()
         const target = relative(oldRoot, destination).split(/[\\/]/)
@@ -281,11 +288,15 @@ export function createApi(deps: ApiDeps) {
           symlinkSync(destination, path, process.platform === 'win32' ? 'junction' : 'dir')
         if (realpathSync(path) !== realpathSync(destination)) throw Error('插件目录映射不一致')
       }
-      link(join(root, 'data'), legacy)
+      if (!uuid) {
+        const legacy = pluginDataDir(id, rec.instance)
+        mkdirSync(legacy, { recursive: true })
+        link(join(root, 'data'), legacy)
+      }
 
       const assets = join(rec.dir || join(BUILTIN_DIR, id), 'dist')
       const dist = join(root, 'dist')
-      // 数据目录跟随插件 ID，静态资源跟随当前源码或安装包。
+      // 数据目录跟随实例 UUID，静态资源跟随当前源码或安装包。
       if (source === 'user' && lstatSync(dist, { throwIfNoEntry: false })?.isSymbolicLink()) {
         const previous = resolve(root, readlinkSync(dist))
         if (basename(previous) === 'dist' && previous !== resolve(assets)) unlinkSync(dist)
@@ -298,6 +309,7 @@ export function createApi(deps: ApiDeps) {
       assertActive: writable('插件接口', () => {}),
       id,
       instanceId: rec.key,
+      instanceUuid: uuid,
       displayName: def.name || id,
       source,
 
@@ -314,8 +326,6 @@ export function createApi(deps: ApiDeps) {
       config: () => snapshot(getConfig()),
       setConfig: setModuleConfig,
       settings: config.settings,
-      configForBot: (bot?: BotRef) =>
-        configForBot(getConfig(), id, bot, { defaults: def.defaults, fields: def.settings }),
       adapterInstanceOf: (platform: string, botId: string) =>
         core.adapters?.instanceOf?.(platform, botId),
       registerScopeDisposer: deps.registerScopeDisposer,
@@ -326,11 +336,18 @@ export function createApi(deps: ApiDeps) {
         return config.settings()
       }),
       pluginHome,
-      dataDir: (...parts) => join(pluginHome(), 'data', ...parts),
+      dataDir: (...parts) => {
+        const root = join(pluginHome(), 'data')
+        const path = join(root, ...parts)
+        const rel = relative(root, path)
+        if (isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep))
+          throw Error('路径超出当前插件实例的数据目录')
+        return path
+      },
       tempDir: (...parts) => join(cacheDirectory('plugins', ...suffix), ...parts),
 
-      use: (other) => exportsOf(other),
-      lazy: (other) => lazyProxy(() => exportsOf(other)),
+      use: (other) => exportsOf(other, rec.key),
+      lazy: (other) => lazyProxy(() => exportsOf(other, rec.key)),
       has: (other) => hasModule(other),
       core: scopedCore,
       dsh: ctx,
@@ -358,10 +375,12 @@ export function createApi(deps: ApiDeps) {
             get(target, prop, receiver) {
               if (prop === 'execute') {
                 return function (this: unknown, ...args: any[]) {
+                  if (!deps.allows(rec.key, where))
+                    return { ok: false, message: '当前会话不在工具所属分组的范围内。' }
                   const botRef = resolveBotRef(where) ?? resolveBotRef(args[1])
-                  return botRef
+                  return runPlugin(rec, () => botRef
                     ? withActiveBot(botRef, () => target.execute.apply(target, args))
-                    : target.execute.apply(target, args)
+                    : target.execute.apply(target, args))
                 }
               }
               const val = Reflect.get(target, prop, receiver)
@@ -408,7 +427,7 @@ export function createApi(deps: ApiDeps) {
       rule: (fn) => {
         const wrapped =
           typeof fn === 'function'
-            ? (kind: any, cfg: any) => withActiveBot(kind, () => fn(kind, cfg))
+            ? (kind: any, cfg: any) => withActiveBot(kind, () => fn(kind, snapshot(cfg)))
             : fn
         rec.rules.push(wrapped)
         return () => remove(rec.rules, wrapped)
@@ -458,10 +477,12 @@ export function createApi(deps: ApiDeps) {
       ),
       scopedThink: writable(
         'think',
-        async (target: Target, prompt: string, options: ThinkOptions = {}) => {
-          const persona = boundPersona(getConfig(), target)
+        (target: Target, prompt: string, options: ThinkOptions = {}) => runPlugin(rec, async () => {
+          const scope = core.hub.backgroundScope?.(target)
+          if (core.hub.backgroundScope && !scope) throw Error('当前分组不能访问目标会话')
+          const persona = scope?.persona ?? boundPersona(getConfig(), target)
           const room = roomKey(target)
-          const key = thoughtKey(rec.key, room, persona, options.key)
+          const key = thoughtKey(rec.key, room, scope?.identity ?? persona, options.key)
           const out = await personaScope.run(persona, () =>
             core.hub.runRoomSystemTurn(room, 'ext-' + id, options.title || def.name || id, prompt, {
               ...options,
@@ -469,9 +490,10 @@ export function createApi(deps: ApiDeps) {
               roomTarget: target,
             }),
           )
-          if (!active() || boundPersona(getConfig(), target) !== persona)
+          if (!active() || (scope ? core.hub.backgroundScope(target)?.identity !== scope.identity :
+            boundPersona(getConfig(), target) !== persona))
             throw Error('插件或会话人格已更改')
-          personaScope.run(persona, () =>
+          await personaScope.run(persona, () =>
             deps.chatLog?.append(
               target,
               'bot',
@@ -479,16 +501,21 @@ export function createApi(deps: ApiDeps) {
             ),
           )
           return String(out ?? '')
-        },
+        }),
       ),
-      scopedCooldown: (target: Target, subkey?: string) => {
+      scopedCooldown: (target: Target, subkey?: string) => runPlugin(rec, () => {
+        const scope = core.hub.backgroundScope?.(target)
+        if (core.hub.backgroundScope && !scope) return null
         const room = roomKey(target)
         return core.hub.roomSystemCooldown(room, 'ext-' + id, {
-          key: thoughtKey(rec.key, room, boundPersona(getConfig(), target), subkey),
+          key: thoughtKey(rec.key, room, scope?.identity ?? boundPersona(getConfig(), target), subkey),
         })
-      },
+      }),
       thinkCooldown: (key = '') => core.hub.systemSessionCooldown?.(`ext-${id}`, { key }) ?? null,
-      chatLog: deps.chatLog,
+      chatLog: deps.chatLog && {
+        read: (target, day) => runPlugin(rec, () => deps.chatLog!.read(target, day)),
+        append: (target, who, text, userId) => runPlugin(rec, () => deps.chatLog!.append(target, who, text, userId)),
+      },
       http: core.http,
       media: {
         download: (url: string, maxBytes: number) => {

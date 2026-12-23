@@ -27,47 +27,6 @@ import type { SchemaField } from './schema.js'
 
 export type Context = Ctx
 
-export type BotRef =
-  | string
-  | null
-  | undefined
-  | {
-      platform?: string
-      botId?: string
-      id?: string
-      selfId?: string
-      adapterInstance?: string
-      chatId?: string
-      bot?: {
-        platform?: string
-        botId?: string
-        id?: string
-        selfId?: string
-        adapterInstance?: string
-      }
-      target?: { platform?: string; botId?: string }
-      chat?: { chatId?: string }
-    }
-
-export interface BotScope<C extends Record<string, any> = Record<string, any>> {
-  readonly platform: string
-  readonly botId: string
-  readonly key: string
-  readonly adapterInstance?: string
-  readonly signal: AbortSignal
-  readonly config: C
-  readonly ctx: Ctx
-  enqueue<T>(
-    task: (scope: BotScope<C>) => T | PromiseLike<T>,
-    options?: { queue?: string },
-  ): Promise<T>
-  state<T>(name: string, init: (scope: BotScope<C>) => T, dispose?: (value: T) => unknown): T
-  dataDir(...parts: string[]): string
-  tempDir(...parts: string[]): string
-  onDispose(fn: () => unknown): () => void
-  dispose(): void
-}
-
 export declare function defineTool<T>(spec: {
   summary?: string
   always?: boolean
@@ -211,6 +170,8 @@ interface AuraContext {
 
   readonly signal: AbortSignal
   readonly instanceId: string
+  /** 配置实例的持久身份。未挂载到 Canvas 的临时上下文可能没有映射。 */
+  readonly instanceUuid?: string
   readonly id: string
   readonly version: string
   readonly apiVersion: number
@@ -240,20 +201,6 @@ interface AuraContext {
   readonly pluginDir: string
 
   readonly config: Record<string, any>
-
-  configForBot<C extends Record<string, any> = Record<string, any>>(bot?: BotRef): C
-
-  botScope<C extends Record<string, any> = Record<string, any>>(bot?: BotRef): BotScope<C>
-
-  forBot<T, C extends Record<string, any> = Record<string, any>>(
-    bot: BotRef,
-    factory: (scope: BotScope<C>) => T,
-    options?: { key?: string; dispose?: (value: T) => unknown },
-  ): T
-
-  botScopes(): BotScope[]
-
-  disposeBotScope(bot: BotRef): boolean
 
   readonly app: this['root']
   readonly options: Record<string, any>
@@ -342,6 +289,11 @@ interface AuraContext {
 
   emit(event: string, ...args: any[]): void
   emit(session: object, event: string, ...args: any[]): void
+  readonly renderer: {
+    has(tag: string): boolean
+    register: Ctx['component']
+    renderOnly(source: ElementSource, options?: { singleVoice?: boolean }): Promise<import('./platform.js').Element[]>
+  }
   component(
     name: string,
     render: (
@@ -446,15 +398,9 @@ interface AuraContext {
 
   lazy<T = unknown>(id: string): T
   has(id: string): boolean
-  readonly profileId?: string
-  profileScope(target?: Target): { id: string; partition: string; storageKey: string }
-  storageScopes(): string[]
-  updateGroupConfig(target: Target, patch: Record<string, unknown> | null): void
-  withProfile<T>(target: Target, run: () => T): T
-  provide(name: string, impl: any, options?: { profile?: boolean }): () => void
+  provide(name: string, impl: any): () => void
   require<T = unknown>(name: string): T
   readonly services: Services
-  readonly voice: any
   readonly sing: any
   readonly model: import('minato').Database
   readonly database: import('minato').Database | undefined
@@ -628,6 +574,7 @@ export interface PluginModule<C = any> {
   kind?: 'plugin' | 'adapter' | 'service'
 
   reusable?: boolean
+  scoped?: boolean
   inject?: Dependencies
   reloadOnConfig?: boolean
   config?: unknown

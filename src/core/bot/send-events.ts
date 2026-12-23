@@ -13,6 +13,7 @@ export interface SendEvent {
   type: Target['type']
   channelId?: string
   userId?: string
+  authority?: number
   target: Target
   elements: Element[]
   messageId?: string
@@ -22,7 +23,7 @@ export interface SendEvent {
 type SendContext = { bot: BotLike } & Pick<
   SessionLike,
   'platform' | 'target' | 'type' | 'channelId' | 'isPrivate'
->
+> & Partial<Pick<SessionLike, 'userId' | 'authority' | 'guildId'>>
 
 const conversations = new WeakMap<BotLike, Map<string, Target | null>>()
 export function observeChannel(bot: BotLike, channel: string, target: Target) {
@@ -116,6 +117,7 @@ export function createSendEvents(
     id: string,
     elements: Element[],
     send: (elements: Element[], changed: boolean) => Promise<unknown>,
+    prepare?: (data: SendEvent) => Promise<Element[][]>,
   ) {
     const context = current.getStore()
     const same =
@@ -137,7 +139,8 @@ export function createSendEvents(
       botId: bot.id,
       type: target.type,
       channelId: same ? context.channelId : type === 'private' ? undefined : id,
-      userId: type === 'private' ? id : undefined,
+      userId: type === 'private' ? id : same ? context.userId : undefined,
+      ...(same && context.authority !== undefined && { authority: context.authority }),
       elements: structuredClone(elements),
     }
     const event: SendEvent = {
@@ -154,37 +157,50 @@ export function createSendEvents(
       if (!data.elements.length) return { ok: false, skipped: true }
     }
     const login = bot.selfId
-    const result = await send(data.elements, changed)
-    if (acknowledged(result) && bot.selfId === login) {
-      const observer = deliveryContent.getStore()
-      if (
-        observer &&
-        observer.bot.id === bot.id &&
-        observer.bot.platform === bot.platform &&
-        observer.id === id
-      )
-        observer.elements = data.elements
-      const ids = messageIds(result)
-      const emitted = new Set<string>()
-      for (const receipt of ids.length ? ids : [{}]) {
-        const channelId = receipt.channelId ?? data.channelId
-        const key = JSON.stringify([channelId, receipt.id])
-        if (emitted.has(key)) continue
-        emitted.add(key)
-        const sent = adapterMessage({
-          type: target.type,
-          channelId: channelId ?? target.id,
-          userId: login,
-          author: { id: login, isBot: true },
-          elements: data.elements,
-          messageId: receipt.id,
-        })
-        await emit('send', {
-          ...data, channelId, messageId: receipt.id,
-          event: messageEvent(bot, sent.event, sent.context),
-        })
+    const batches = prepare ? await prepare(data) : [data.elements]
+    if (!batches.length) return { ok: false, skipped: true }
+    const results: unknown[] = []
+    for (const elements of batches) {
+      if (bot.selfId !== login) break
+      const result = await send(elements, changed)
+      results.push(result)
+      await report({ ...data, elements }, result)
+      if (!acknowledged(result)) return result
+    }
+    if (!results.length) return { ok: false, skipped: true }
+    return results.length === 1 ? results[0] : results
+
+    async function report(data: SendEvent, result: unknown) {
+      if (acknowledged(result) && bot.selfId === login) {
+        const observer = deliveryContent.getStore()
+        if (
+          observer &&
+          observer.bot.id === bot.id &&
+          observer.bot.platform === bot.platform &&
+          observer.id === id
+        )
+          observer.elements = [...(observer.elements ?? []), ...data.elements]
+        const ids = messageIds(result)
+        const emitted = new Set<string>()
+        for (const receipt of ids.length ? ids : [{}]) {
+          const channelId = receipt.channelId ?? data.channelId
+          const key = JSON.stringify([channelId, receipt.id])
+          if (emitted.has(key)) continue
+          emitted.add(key)
+          const sent = adapterMessage({
+            type: target.type,
+            channelId: channelId ?? target.id,
+            userId: login,
+            author: { id: login, isBot: true },
+            elements: data.elements,
+            messageId: receipt.id,
+          })
+          await emit('send', {
+            ...data, channelId, messageId: receipt.id,
+            event: messageEvent(bot, sent.event, sent.context),
+          })
+        }
       }
     }
-    return result
   }
 }

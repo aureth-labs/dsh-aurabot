@@ -378,11 +378,19 @@ function MaintenanceActions({ toast }) {
   )
 }
 
-function TimeZoneSettings({ draft, setDraft, serverZone = '' }) {
+function TimeZoneSettings({ draft, setDraft, serverZone = '', serverOffset = 0 }) {
   const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  const same = Boolean(browserZone && serverZone && browserZone === serverZone)
   const effective = draft.timeZone || serverZone
-  const status = !serverZone || !browserZone ? '时区信息不完整' : same ? '时区一致' : '时区不同'
+  const [now, tick] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const format = (zone: string, time: number) => zone
+    ? new Date(time).toLocaleString('zh-CN', { timeZone: zone, hour12: false }) + ' · ' + zone
+    : '未知'
+  const same = Boolean(browserZone && effective === browserZone)
+  const canSync = browserZone && serverZone && !same
   async function changeTimeZone(zone: string) {
     const confirmed = await confirmAction(
       `确定将时区切换为「${zone || '跟随服务器'}」吗？\n\n保存后会影响同一个 DSH 进程内的其他插件，不会修改操作系统时钟。已预约的时间点不变，尚未到期的 cron 任务按新时区执行。`,
@@ -391,11 +399,12 @@ function TimeZoneSettings({ draft, setDraft, serverZone = '' }) {
   }
   return (
     <Card title="时区" desc="保存后影响整个 DSH 进程的本地时间、主动私聊和插件。不会修改系统时钟或已预约的时间点。">
-      <Row label={status} hint={'浏览器 · ' + (browserZone || '未知') + '　服务器 · ' + (serverZone || '未知')}>
-        <Btn kind={browserZone && serverZone && (same || effective !== browserZone) ? 'primary' : 'ghost'}
-          disabled={!browserZone || draft.timeZone === browserZone}
-          onClick={() => changeTimeZone(browserZone)}>同步浏览器时区</Btn>
-        {draft.timeZone && <Btn kind={serverZone && !same && effective === browserZone ? 'primary' : 'ghost'}
+      <Row label="浏览器时间" hint={format(browserZone, now)}>
+        <Btn kind={canSync ? 'primary' : 'ghost'} disabled={!canSync}
+          onClick={() => changeTimeZone(browserZone)}>{same ? '时区已同步' : '同步浏览器时区'}</Btn>
+      </Row>
+      <Row label="服务器时间" hint={format(serverZone, now + serverOffset)}>
+        {draft.timeZone && <Btn kind="ghost"
           onClick={() => changeTimeZone('')}>跟随服务器</Btn>}
       </Row>
       <small className="ab-muted">框架时区 · {draft.timeZone || '跟随服务器'}</small>
@@ -403,7 +412,7 @@ function TimeZoneSettings({ draft, setDraft, serverZone = '' }) {
   )
 }
 
-function GlobalAccess({ st, draft, setDraft, toast, save, go, reloadAccounts, dirty = false }) {
+function GlobalAccess({ st, draft, setDraft, toast, save, go, onAddBot, reloadAccounts, dirty = false }) {
   const [importing, setImporting] = useState(false)
   const [versions, setVersions] = useState(false)
   const [network, setNetwork] = useState(null)
@@ -433,8 +442,8 @@ function GlobalAccess({ st, draft, setDraft, toast, save, go, reloadAccounts, di
   return (
     <div className="ab-grid">
       <style>{styles}</style>
-      <GlobalModel st={st} draft={draft} setDraft={setDraft} toast={toast} save={save} go={go} />
-      <TimeZoneSettings draft={draft} setDraft={setDraft} serverZone={st.serverTimeZone} />
+      <GlobalModel st={st} draft={draft} setDraft={setDraft} toast={toast} save={save} onAddBot={onAddBot} />
+      <TimeZoneSettings draft={draft} setDraft={setDraft} serverZone={st.serverTimeZone} serverOffset={st.serverOffset} />
       <Card
         title="局域网访问"
         desc="面板沿用 DSH 的访问地址和登录状态。要从同一局域网打开控制台，也可以在这里安装并启用 DSH Pocket。"

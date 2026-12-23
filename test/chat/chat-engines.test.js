@@ -170,3 +170,80 @@ test('沙盒先接入也不接管后台任务，指定沙盒的请求不会改�
   await assert.rejects(router.runSystemTurn('autotelic', '复盘', 'test'), /非沙盒/)
   assert.deepEqual(calls, ['message:sandbox', 'system:qq', 'subagent:qq', 'plugin:qq'])
 })
+
+test('冷启动只为映射命中的账号和实例创建引擎，重载淘汰上一代回调', async () => {
+  const bots = ['a', 'b'].map(id => ({ platform: 'qq', id, selfId: id, status: 'online' }))
+  const created = []
+  const disposed = []
+  const binding = (instance, controller = new AbortController()) => ({
+    instance, uuid: instance || 'base', lifetime: controller.signal, run: fn => fn(),
+  })
+  const old = new AbortController()
+  const instances = [binding(''), binding('game', old)]
+  const room = 'group:123#qq/b'
+  const gate = Promise.withResolvers()
+  const engines = createChatEngines({
+    registry: { get: id => bots.find(bot => bot.id === id), list: () => bots },
+    instances: () => instances,
+    openStore: instance => ({
+      accountForSession: id => id === 'saved' && instance === 'game' ? { platform: 'qq', botId: 'b' } : null,
+    }),
+    create(bot, scope, owner) {
+      created.push([bot().id, owner.uuid])
+      return {
+        bot, scope,
+        dispose: () => disposed.push(owner),
+        chatOfSession: id => id === 'saved' && owner.instance === 'game' ? room : '',
+        sessions: () => ({ [room]: { sessionId: owner.uuid } }),
+        async pending() {
+          await gate.promise
+          return engines.ofRoom(room)
+        },
+      }
+    },
+    log: { info() {} },
+  })
+  assert.equal(engines.router.chatOfSession('unknown'), '')
+  assert.deepEqual(created, [])
+  assert.equal(engines.router.chatOfSession('saved'), room)
+  assert.deepEqual(created, [['b', 'game']])
+  const pending = engines.list()[0].pending()
+  old.abort()
+  assert.equal(disposed.length, 1)
+  assert.equal(engines.list().length, 0)
+  instances[1] = binding('game')
+  assert.equal(engines.router.chatOfSession('saved'), room)
+  gate.resolve()
+  assert.equal(await pending, undefined)
+  assert.deepEqual(engines.router.sessions(), {})
+  assert.equal(engines.instanceSessions().game[room].sessionId, 'game')
+  engines.router.dispose()
+  assert.equal(disposed.length, 2)
+})
+
+test('回合内续办只进入原代聊天，普通入站不限制匹配的聊天实例', async () => {
+  const bot = { platform: 'qq', id: 'one' }
+  const binding = (uuid, lifetime) => ({ uuid, lifetime, run: fn => fn() })
+  const life = new AbortController()
+  const root = binding('home', life.signal)
+  const other = binding('work', new AbortController().signal)
+  const next = binding('home', new AbortController().signal)
+  const engines = createChatEngines({
+    registry: { get: () => bot },
+    log: { info() {} },
+    create: () => ({
+      async resume() {
+        await Promise.resolve()
+        assert.equal(engines.canContinue({ ...root }), true)
+        assert.equal(engines.canContinue(other), false)
+        life.abort()
+        assert.equal(engines.canContinue(root), false)
+        assert.equal(engines.canContinue(next), false)
+      },
+      dispose() {},
+    }),
+  })
+  await engines.hubFor(bot, root).resume()
+  assert.equal(engines.canContinue(next), true)
+  assert.equal(engines.canContinue(other), true)
+})

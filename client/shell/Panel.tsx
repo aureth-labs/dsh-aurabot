@@ -1,5 +1,7 @@
+import { Groups, GroupActions } from '../tabs/global/Groups.tsx'
+import { groupView } from '../core/canvas.ts'
+import { useGroups } from '../core/use-groups.ts'
 import { moduleFailures } from './module-failures.ts'
-import { RuntimeProfiles } from '../tabs/system/RuntimeProfiles.tsx'
 import { AdapterRangeCard } from '../tabs/system/AdapterRangeCard.tsx'
 import { sandboxAdapterId } from '../../src/core/bot/sandbox.ts'
 import React from '../core/ui/react.ts'
@@ -37,6 +39,7 @@ import { copy, getPath, ptrToDots, setPath, timeAgo } from '../core/ui/format.ts
 import {
   pluginEnabled,
   pluginTab,
+  instanceTab,
   pagePlugin,
   NAV_GROUPS,
   NavBar,
@@ -67,7 +70,6 @@ import { imagePages } from '../../packages/modules/imagegen/web/client.ts'
 import { memoryPages } from '../../packages/modules/memory/web/client.ts'
 import { modelPages } from '../../packages/modules/llm/web/client.ts'
 import { PluginUsage } from '../tabs/system/plugin-usage.ts'
-import { PluginFilterCard } from '../tabs/system/PluginFilterCard.tsx'
 import { ToolDebug } from '../tabs/manage/ToolDebug.tsx'
 import { CommandEditor } from '../tabs/manage/CommandEditor.tsx'
 import { ExtPage, Market, Modules } from '../tabs/system/modules.ts'
@@ -77,15 +79,6 @@ import {
   isPluginImageProvider,
 } from '../../src/core/config/shape/imagegen.ts'
 import { findMissingRequiredFields } from '../tabs/system/schema-field.ts'
-import {
-  AdapterScopeStrip,
-  applyScopedDraftUpdate,
-  buildScopedDraft,
-  buildScopedFieldDefaults,
-  collectBotScopeOptions,
-  supportsAdapterScope,
-  type BotScopeOption,
-} from '../tabs/system/BotScopeBar.tsx'
 import { PluginPageFrame } from '../tabs/system/page.ts'
 import { moodPages } from '../../packages/modules/mood/web/client.ts'
 import { browserPages } from '../../packages/modules/browser/web/client.ts'
@@ -94,7 +87,7 @@ import { About, Manage, Overview } from '../tabs/overview/overview.ts'
 import { personaPages } from '../../packages/modules/persona/web/client.ts'
 import { stickerPages } from '../../packages/modules/stickers/web/client.ts'
 import { songPages } from '../../packages/modules/song/web/client.ts'
-import { Backup, LocalApi, Security } from '../tabs/system/system.ts'
+import { Backup, Security } from '../tabs/system/system.ts'
 import { ArchiveBox } from '../tabs/system/ArchiveBox.tsx'
 import { MessageFeed } from '../tabs/system/MessageFeed.tsx'
 import { voicePages } from '../../packages/modules/voice/web/client.ts'
@@ -132,17 +125,7 @@ const nativePages = {
   ...voicePages,
   ...stickerPages,
   ...imagePages,
-  video: rootConfigPage(videoConfig, '生视频', {
-    redirects: {
-      'video.provider': {
-        custom: {
-          tab: 'local',
-          label: '前往自定义服务 →',
-          hint: '自定义视频接口统一在「自定义服务」中通过脚本接入，无需手工填写请求模板。',
-        },
-      },
-    },
-  }),
+  video: rootConfigPage(videoConfig, '生视频'),
   ...purposePages,
   ...memeWikiPages,
   ...moduleWishPages,
@@ -150,7 +133,6 @@ const nativePages = {
   ...moodPages,
   ...memoryPages,
   ...songPages,
-  local: LocalApi,
   ...browserPages,
   security: Security,
   market: Market,
@@ -549,8 +531,6 @@ function AurabotPage() {
     'chats', 'timeline',
     'entries',
   ])
-  const [botScopes, setBotScopes] = useState({} as Record<string, string>)
-  const [pendingBotScopes, setPendingBotScopes] = useState({} as Record<string, string[]>)
   const [boot, setBoot] = useState(null)
   const [bootErr, setBootErr] = useState(null)
   const [ready, setReady] = useState(false)
@@ -582,7 +562,7 @@ function AurabotPage() {
     }
     if (Number(r.startedAt)) pluginStartRef.current = Number(r.startedAt)
     setErr('')
-    setSt(r)
+    setSt({ ...r, serverOffset: r.serverTime ? r.serverTime - Date.now() : 0 })
     return r
   }, [])
   const bootRef = useRef(null)
@@ -982,7 +962,6 @@ function AurabotPage() {
   const discardDraft = () => {
     dirtyRef.current = false
     setSaveConflict('')
-    setPendingBotScopes({})
     if (draftBaseRef.current) setDraft(clone(draftBaseRef.current))
     loadConfigDraft()
   }
@@ -994,17 +973,9 @@ function AurabotPage() {
     const expected: any = {}
     const body: any = {}
     for (const k of Object.keys(rest)) {
-      if (k === 'group' || k === 'memory' || k === 'botOverrides') continue
+      if (k === 'group' || k === 'memory') continue
       if (changed(rest[k], baseline ? baseline[k] : undefined)) body[k] = rest[k]
     }
-    if (changed(rest.botOverrides || {}, baseline?.botOverrides || {})) {
-      const nextOverrides: Record<string, any> = clone(rest.botOverrides || {})
-      for (const pluginId of Object.keys(baseline?.botOverrides || {})) {
-        if (!Object.hasOwn(nextOverrides, pluginId)) nextOverrides[pluginId] = null
-      }
-      body.botOverrides = nextOverrides
-    }
-
     if (changed(rest.inboundAccess, baseline.inboundAccess))
       expected.inboundAccess = baseline.inboundAccess
     if (changed(rest.chatRooms, baseline.chatRooms)) expected.chatRooms = baseline.chatRooms
@@ -1048,7 +1019,7 @@ function AurabotPage() {
     if (r.bootId === undefined) {
       draftBaseRef.current = clone(r.config)
       dirtyRef.current = false
-      setSt(r)
+      setSt({ ...r, serverOffset: r.serverTime ? r.serverTime - Date.now() : 0 })
       setDraft(clone(r.config))
       toast(r.message || '保存好了', 'ok')
       return true
@@ -1155,6 +1126,7 @@ function AurabotPage() {
   }, [])
 
   const [guide, setGuide] = useState('auto')
+  const [reserved, setReserved] = useState(null)
   const [tourStep, setTourStep] = useState(0)
 
   const commandEditName = String(tab).startsWith('cmd:') ? tab.slice(4) : ''
@@ -1162,6 +1134,8 @@ function AurabotPage() {
   const navTabId = commandEditName || tab === 'commands' || debugRoute ? 'manage'
     : tab
 
+  const [instanceList, setInstanceList] = useState('')
+  const { tree: folderTree, connect: connectGroups } = useGroups(ready, configRevRef.current, boot?.navigationRevision)
   if (!ready || !st || !draft) {
     const hintMap = {
       TIMEOUT: '连接插件用时较长，正在重新读取。',
@@ -1342,7 +1316,7 @@ function AurabotPage() {
     )
   }
   const changePlugin = async (mod, enabled, instance = '') => {
-    if (mod?.locked && enabled === false)
+    if (mod?.locked && !instance && !mod.instance && enabled === false)
       throw Error(`${mod.name || mod.id} 是主框架内置核心模块，不允许关闭。`)
     if (savingRef.current) throw Error('配置正在保存，请稍后重试。')
     const targetInstance = instance || mod?.instance || ''
@@ -1512,7 +1486,9 @@ function AurabotPage() {
     )
   const pluginGroup = (m) => {
     const kind = m.navigationKind || m.kind
-    if (kind === 'adapter') return 'adapters'
+    if (kind === 'adapter') return 'builtin'
+    if (m.localDevelopment) return 'local-plugins'
+    if (m.community || !m.builtin) return 'plugins'
     if (kind === 'service') return 'services'
     return m.navGroup || (m.builtin ? 'builtin' : 'plugins')
   }
@@ -1521,13 +1497,13 @@ function AurabotPage() {
       (m) =>
         !internalFeatures.has(m.id) &&
         pluginTab(m.id).startsWith('ext:') &&
-        (m.kind !== 'adapter' || accounts.has(m.id)),
+        m.configured !== false && !m.baseDisabled,
     )
     .map((m) => ({
       id: 'ext:' + m.id,
-      label: m.kind === 'adapter' ? adapterLabel(m) + ' · ' + baseAccountName(m.id) : m.name,
+      label: m.id === sandboxAdapterId ? '聊天沙盒' : m.kind === 'adapter' ? adapterLabel(m) + ' · ' + baseAccountName(m.id) : m.name,
       sidebarLabel:
-        m.kind === 'adapter'
+        m.id === sandboxAdapterId ? '聊天沙盒' : m.kind === 'adapter'
           ? adapterSidebarLabel(
               m.id,
               accounts.get(m.id),
@@ -1545,7 +1521,7 @@ function AurabotPage() {
     const instances = draft.ext?.[m.id]?.instances || []
     const isAdapter = m.kind === 'adapter'
     const names = instances.map((item, index) => {
-      if (!isAdapter) return item.id
+      if (!isAdapter) return item.label || (/^[0-9a-f-]{36}$/i.test(item.id) ? '实例 ' + (index + 1) : item.id)
       const account = accounts.get(m.id + '@' + item.id)
       const customId =
         /^(?:bot-(?:[0-9a-f]{8}|[0-9a-f]{32})|(?:bot-)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.test(
@@ -1584,9 +1560,7 @@ function AurabotPage() {
       }
     })
   })
-  const tabs = TABS.filter(
-    (t) => t.id !== 'database' || mods.some((m) => m.id === 'database' && m.running),
-  ).filter((t) => !pagePlugin(t.id) || mods.some((m) => m.id === pagePlugin(t.id)))
+  const tabs = TABS.filter((t) => !pagePlugin(t.id) || mods.some((m) => m.id === pagePlugin(t.id) && m.configured !== false && !m.baseDisabled))
   tabs.splice(
     tabs.findIndex((t) => t.id === 'logs'),
     0,
@@ -1599,7 +1573,7 @@ function AurabotPage() {
   if (newAdapter) tabs.push({ id: tab, label: newAdapter.name, navGroup: 'adapters' })
   const sandboxUrl = boot.pages?.find(p => p.path === '/sandbox' && p.moduleId === 'adapter-sandbox')?.url
   const pageTabs = (boot.pages || [])
-    .filter((p) =>
+    .filter((p) => !isLocalSandboxPage(p) &&
       mods.some(
         (m) =>
           m.id === p.moduleId && (m.running || m.instances?.some((instance) => instance.running)),
@@ -1609,100 +1583,24 @@ function AurabotPage() {
       id: 'page:' + p.path,
       label: p.name,
       page: p,
-      navGroup: isLocalSandboxPage(p) ? 'adapters' : 'platform',
+      navGroup: 'platform',
     }))
   tabs.splice(
     tabs.findIndex((t) => t.id === 'logs'),
     0,
     ...pageTabs,
   )
+  const folderId = tab.startsWith('folder:') ? tab.slice(7) : ''
+  if (folderId) tabs.push({ id: tab, label: folderTree?.groups.find(g => g.id === folderId)?.label || '分组' })
   const curTab = tabs.find((t) => t.id === navTabId) || tabs[0]
   const pageId = commandEditName || debugRoute ? tab : curTab.id
   const pageMod = mods.find(
     (m) => m.id === (curTab.page?.moduleId || curTab.ext || pagePlugin(curTab.id)),
   )
-  const pageSupportsBotScope = supportsAdapterScope(pageMod, curTab.instance)
-  const pageScopeOptions = pageSupportsBotScope
-    ? collectBotScopeOptions(st, draft, pageMod.id, pendingBotScopes[pageMod.id] || [])
-    : []
-  const selectedBotScopeKey = pageSupportsBotScope ? botScopes[pageMod.id] || '' : ''
-  const activeBotScope = pageSupportsBotScope
-    ? pageScopeOptions.find((opt) => opt.key === selectedBotScopeKey) || null
-    : null
-  const activeBotOverrideCount = activeBotScope
-    ? Object.keys(draft.botOverrides?.[pageMod.id]?.[activeBotScope.key]?.config || {}).length
-    : 0
-  const onSelectBotScope = (key: string) => {
-    if (!pageMod) return
-    setBotScopes((prev) => ({ ...prev, [pageMod.id]: key }))
-  }
-  const onAddBotScope = (opt: BotScopeOption) => {
-    if (!pageMod) return
-    setPendingBotScopes((prev) => {
-      const list = prev[pageMod.id] || []
-      return list.includes(opt.key) ? prev : { ...prev, [pageMod.id]: [...list, opt.key] }
-    })
-    setBotScopes((prev) => ({ ...prev, [pageMod.id]: opt.key }))
-  }
-  const onRemoveBotScope = (key: string) => {
-    if (!pageMod) return
-    setPendingBotScopes((prev) => {
-      const list = (prev[pageMod.id] || []).filter((item) => item !== key)
-      if (list.length === (prev[pageMod.id] || []).length) return prev
-      const next = { ...prev }
-      if (list.length) next[pageMod.id] = list
-      else delete next[pageMod.id]
-      return next
-    })
-    setBotScopes((prev) => (prev[pageMod.id] === key ? { ...prev, [pageMod.id]: '' } : prev))
-    setD((previous) => {
-      const prevOverrides = { ...(previous.botOverrides || {}) }
-      const prevPlugin = { ...(prevOverrides[pageMod.id] || {}) }
-      if (!Object.hasOwn(prevPlugin, key)) return previous
-      delete prevPlugin[key]
-      if (Object.keys(prevPlugin).length) prevOverrides[pageMod.id] = prevPlugin
-      else delete prevOverrides[pageMod.id]
-      return { ...previous, botOverrides: prevOverrides }
-    })
-  }
-  const scopedPageDraft =
-    activeBotScope && !curTab.ext ? buildScopedDraft(draft, pageMod.id, activeBotScope) : draft
-  const scopedPageSt =
-    activeBotScope && !curTab.ext
-      ? {
-          ...st,
-          activeBotScope,
-          config: buildScopedDraft(st.config, pageMod.id, activeBotScope),
-        }
-      : st
-  const scopedPageSetDraft =
-    activeBotScope && !curTab.ext
-      ? (updater: any) =>
-          setD((current) => {
-            const nextScoped =
-              typeof updater === 'function'
-                ? updater(buildScopedDraft(current, pageMod.id, activeBotScope))
-                : updater
-            return applyScopedDraftUpdate(current, nextScoped, pageMod.id, activeBotScope)
-          })
-      : setD
-  const pageViewProps =
-    activeBotScope && !curTab.ext
-      ? {
-          ...props,
-          st: scopedPageSt,
-          draft: scopedPageDraft,
-          setDraft: scopedPageSetDraft,
-        }
-      : props
   const baseFieldDefaults = {
     ...defaultsRef.current,
     ext: Object.fromEntries(mods.map((m) => [m.id, m.defaults])),
   }
-  const pageFieldDefaults =
-    activeBotScope && !curTab.ext
-      ? buildScopedFieldDefaults(baseFieldDefaults, draft, pageMod.id, activeBotScope)
-      : baseFieldDefaults
   const contributions = curTab.instance
     ? pageMod?.instances?.find((row) => row.id === curTab.instance)
     : pageMod
@@ -1714,7 +1612,7 @@ function AurabotPage() {
   const disabledPage =
     pageMod &&
     (!pluginEnabled(pageMod) ||
-      (!curTab.instance && pageMod.kind === 'adapter' && pageMod.baseEnabled === false) ||
+      (!curTab.instance && pageMod.baseEnabled === false) ||
       selectedInstance?.enabled === false)
   const activeStartFailure = (() => {
     if (!startFailure || !pageMod || startFailure.modId !== pageMod.id) return null
@@ -1748,13 +1646,6 @@ function AurabotPage() {
     }
   })
   const selected = navTabs.find((t) => t.id === curTab.id)!
-  const pairs = [
-    [['character', '人格'], ['ext:group-roles', '人格分配']],
-    [['stickers', '表情包'], ['ext:gallery', '图库']],
-    [['security', '安全防护'], ['ext:outbound-filter', '输出关键词审查']],
-  ].filter(pair => pair.every(([id]) => navTabs.some(t => t.id === id)))
-  const sidebarTabs = navTabs.filter(t => !pairs.some(pair => pair[1][0] === t.id))
-  const relatedTabs = pairs.find(pair => pair.some(([id]) => curTab.id === id))
   const pageTitle = commandEditName
     ? '指令管理 · ' + commandEditName
     : debugRoute
@@ -1768,7 +1659,7 @@ function AurabotPage() {
       : navGroupOf(selected)
   const voiceExtensions =
     curTab.id === 'voice' ? mods.filter((m) => hasUi(m) && tabOf(m) === 'voice') : []
-  const PageView: React.ComponentType<any> = newAdapter
+  const PageView: React.ComponentType<any> = folderId ? Groups : newAdapter
     ? NewBot
     : debugRoute
       ? ToolDebug
@@ -1802,7 +1693,7 @@ function AurabotPage() {
       'timeZone',
     ],
     group: ['chatRooms', 'group', 'chat', 'files', 'forward', 'media'],
-    model: ['chatModels', 'chatEfforts', 'runtimeProfiles'],
+    model: ['chatModels', 'chatEfforts'],
     voice: ['voice'],
     stickers: ['stickers'],
     imagegen: ['imageGen'],
@@ -1811,29 +1702,27 @@ function AurabotPage() {
     autotelic: [],
     mood: ['mood', 'memory'],
     song: ['song'],
-    local: ['local'],
     browser: ['browser'],
     security: ['security', 'update'],
   }
-  const tabDirty = (id) => {
-    if (!dirty) return false
+  const normalized = dirty ? (() => {
 
     const base = draftBaseRef.current || cfg
     const modules = st?.modules || []
     const defaults = st?.defaults
     const normDraft = canonicalizeConfig(draft, modules, defaults, base)
     const normBase = canonicalizeConfig(base, modules, defaults, base)
-    const botOverridesDirty = (pluginId: string | undefined) =>
-      Boolean(pluginId) &&
-      !settingsEqual(
-        normDraft.botOverrides?.[pluginId!] || {},
-        normBase.botOverrides?.[pluginId!] || {},
-      )
+    return { normDraft, normBase }
+  })() : null
+  const tabDirty = (id) => {
+    if (!normalized) return false
+    const { normDraft, normBase } = normalized
     if (id === 'manage') {
       return !settingsEqual(normDraft.commands || {}, normBase.commands || {})
     }
     if (id === 'meme-wiki' || id === 'module-wish' || id.startsWith('ext:')) {
       const k = id === 'meme-wiki' || id === 'module-wish' ? id : id.slice(4).split('@')[0]
+      if (k === 'ffmpeg' && normDraft.local?.ffmpegPath !== normBase.local?.ffmpegPath) return true
       if (
         k === 'asr' &&
         (!settingsEqual(normDraft.voice?.asr, normBase.voice?.asr) ||
@@ -1843,22 +1732,9 @@ function AurabotPage() {
       }
       return (
         !settingsEqual(normDraft.ext?.[k], normBase.ext?.[k]) ||
-        (k === 'group-roles' && !settingsEqual(normDraft.runtimeProfiles, normBase.runtimeProfiles)) ||
-        !settingsEqual(normDraft.adapterRanges?.[id.slice(4)], normBase.adapterRanges?.[id.slice(4)]) ||
-        !settingsEqual(normDraft.pluginFilters?.[k] || null, normBase.pluginFilters?.[k] || null) ||
-        botOverridesDirty(k)
+        !settingsEqual(normDraft.adapterRanges?.[id.slice(4)], normBase.adapterRanges?.[id.slice(4)])
       )
     }
-    const pluginId = pagePlugin(id)
-    if (botOverridesDirty(pluginId)) return true
-    if (
-      pluginId &&
-      !settingsEqual(
-        normDraft.pluginFilters?.[pluginId] || null,
-        normBase.pluginFilters?.[pluginId] || null,
-      )
-    )
-      return true
 
     if (
       id === 'group' &&
@@ -1874,6 +1750,101 @@ function AurabotPage() {
       return true
     return (TAB_KEYS[id] || []).some((k) => !settingsEqual(normDraft[k], normBase[k]))
   }
+  const dirtyIds = (rows) => {
+    if (!normalized) return []
+    const { normDraft, normBase } = normalized
+    return rows.filter(({ moduleId, instance }) => {
+      const key = instance ? moduleId + '@' + instance : moduleId
+      const config = cfg => {
+        const { instances, ...base } = cfg.ext?.[moduleId] || {}
+        return instance ? instances?.find(row => row.id === instance) : base
+      }
+      const tab = pluginTab(moduleId)
+      return !settingsEqual(config(normDraft), config(normBase)) ||
+        !settingsEqual(normDraft.adapterRanges?.[key], normBase.adapterRanges?.[key]) ||
+        (!instance && !tab.startsWith('ext:') && tabDirty(tab))
+    }).map(row => row.id)
+  }
+  const canvas = {
+    ...connectGroups({ reloadAccounts, dirtyIds, toast, go, tab }),
+    connect: setReserved, instanceList, setInstanceList,
+    labelOf: row => navTabs.find(t => t.id === instanceTab(row))?.navLabel,
+    pluginActions: mod => {
+      const instance = mod.instance || ''
+      const row = folderTree?.instances.find(r => r.moduleId === mod.id && r.instance === instance)
+      const running = instance ? mod.instances?.find(i => i.id === instance)?.running : mod.running
+      const on = pluginEnabled(mod) && (instance ?
+        cfg.ext?.[mod.id]?.instances?.find(i => i.id === instance)?.enabled !== false : mod.baseEnabled !== false)
+      return {
+        on, running, row,
+        toggle: () => changePlugin(mod, !on, instance).catch(err => toast(err.message, 'err')),
+        reload: () => row && canvas.apply({ type: 'reload', id: row.id }),
+        manage: () => setInstanceList(mod.id),
+      }
+    },
+  }
+  const currentRow = pageMod && folderTree?.instances.find(r => r.moduleId === pageMod.id && r.instance === (curTab.instance || ''))
+  const locationGroup = folderId || currentRow?.groupId
+  const pathView = folderTree && locationGroup && locationGroup !== folderTree.rootId && groupView(folderTree, locationGroup)
+  const pathRows = pathView && (folderId ? pathView.breadcrumbs.slice(0, -1) : pathView.breadcrumbs)
+  const tabGroup = (id: string) =>
+    canvas.tree?.instances.find(row => row.moduleId === pagePlugin(id) && !row.instance)?.groupId
+      ?? canvas.tree?.rootId
+  const pairs = [
+    [['stickers', '表情包'], ['ext:gallery', '图库']],
+    [['security', '安全防护'], ['ext:outbound-filter', '输出关键词审查']],
+  ].filter(pair => pair.every(([id]) => navTabs.some(t => t.id === id)) &&
+    tabGroup(pair[0][0]) === tabGroup(pair[1][0]))
+  const sidebarTabs = navTabs.filter(t => !t.id.startsWith('folder:') && !pairs.some(pair => pair[1][0] === t.id))
+  const relatedTabs = pairs.find(pair => pair.some(([id]) => curTab.id === id))
+  const guideSlot = disabledPage && pageMod?.kind === 'adapter' && pageMod.id !== sandboxAdapterId &&
+    canvas.tree?.instances.find(row => row.moduleId === pageMod.id && row.instance === (curTab.instance || ''))
+  const guideValues = selectedInstance ? selectedInstance.config : cfg.ext?.[pageMod?.id]
+  const canGuide = guideSlot && !groupView(canvas.tree, guideSlot.groupId).frozen &&
+    !(pageMod.settings || []).some(field => guideValues?.[field.key + 'Set'] ||
+      (Object.hasOwn(guideValues || {}, field.key) && !settingsEqual(guideValues[field.key], field.default)))
+  const instanceRequest = (mod) => {
+    const instance = mod.instance || ''
+    const row = canvas.tree?.instances.find(r => r.moduleId === mod.id && r.instance === instance)
+    if (!row) {
+      canvas.refresh()
+      toast('分组已更新，请刷新后再操作', 'err')
+      return
+    }
+    return { id: mod.id, instance, uuid: row.id, revision: canvas.tree.revision }
+  }
+  async function copyConfiguration(mod) {
+    if (dirty) return toast('请先保存或撤销当前更改', 'err')
+    const request = instanceRequest(mod)
+    if (!request) return
+    const result = await post('/modules/instance/copy', request)
+    if (!result.ok) return toast(result.message, 'err')
+    await reloadAccounts()
+    canvas.refresh()
+    go('ext:' + mod.id + '@' + result.instance)
+    toast('已在原分组复制配置，副本已关闭。请重新填写密钥并核对账号。', 'ok')
+  }
+  async function removeConfiguration(mod) {
+    if (dirty) return toast('请先保存或撤销当前更改', 'err')
+    const adapter = mod.kind === 'adapter'
+    const name = mod.instance ? mod.id + '@' + mod.instance : mod.id
+    const request = instanceRequest(mod)
+    if (!request) return
+    if (!await confirmAction(adapter ? '删除适配器实例 ' + name + ' 并断开这个机器人？' :
+      '删除这份「' + mod.name + '」配置？当前实例将停止，其他配置与已安装的插件会保留。')) return
+    const result = adapter && mod.id !== sandboxAdapterId ? await post('/panel/connect/remove', { instance: name })
+      : await post('/modules/instance/remove', request)
+    if (!result.ok) return toast(result.message, 'err')
+    await reloadAccounts()
+    canvas.refresh()
+    go('global')
+    toast(adapter ? '机器人已移除' : '已删除这份配置', 'ok')
+  }
+  const openPlugin = ({ moduleId, instance }) => {
+    const target = instanceTab({ moduleId, instance })
+    if (navTabs.some(row => row.id === target)) go(target)
+    else toast('当前实例没有独立设置页面', 'err')
+  }
   const showAppearance = guide === 'appearance' || (guide === 'auto' && !cfg.setupGuideDismissed)
   const checkMigration = showAppearance || guide === 'tour' || guide === 'migration'
   const showTour = guide === 'tour'
@@ -1881,9 +1852,7 @@ function AurabotPage() {
     <AccountCards
       rows={enabledAccounts}
       onAdd={() =>
-        st.connections?.some((row) => row.instanceId !== sandboxAdapterId)
-          ? go('bots')
-          : setGuide('open')
+        canvas.tree ? canvas.pick(canvas.tree.rootId) : setGuide('open')
       }
       go={go}
       toast={toast}
@@ -1900,6 +1869,15 @@ function AurabotPage() {
 
   const toggleRuntime = (key: 'enabled' | 'debug', v: boolean) =>
     key === 'enabled' ? quickToggle('enabled', v) : toggleRun('debug', v)
+  const frozenGroups = new Set<string>()
+  if (folderTree) {
+    const parents = new Map(folderTree.groups.map(g => [g.id, g]))
+    for (const group of folderTree.groups) {
+      for (let g = group; g; g = parents.get(g.parentId)) {
+        if (!g.enabled) { frozenGroups.add(group.id); break }
+      }
+    }
+  }
   const renderTabMark = (t) => {
     const mod = mods.find((m) => m.id === (t.page?.moduleId || t.ext || pagePlugin(t.id)))
     const instance = mod?.instances?.find((row) => row.id === t.instance)
@@ -1924,11 +1902,13 @@ function AurabotPage() {
       if (mod) {
         if (
           !pluginEnabled(mod) ||
-          (!t.instance && mod.kind === 'adapter' && mod.baseEnabled === false) ||
+          (!t.instance && mod.baseEnabled === false) ||
           saved?.enabled === false ||
           account?.stage === 'disabled'
         )
           return dot('off', '已停用')
+        const placement = folderTree?.instances.find(r => r.moduleId === mod.id && r.instance === (t.instance || ''))
+        if (placement && frozenGroups.has(placement.groupId)) return dot('off', '上级分组已停用')
         const item = instance || mod
         if (item.error) return dot('error', item.error)
         if (account) {
@@ -1997,7 +1977,14 @@ function AurabotPage() {
           }}
         />
       )}
-      {guide === 'open' && (
+      {reserved && (
+        <WelcomeGuide key={reserved.id} reserved={reserved} st={st} go={go} toast={toast}
+          reloadAccounts={reloadAccounts} close={completed => {
+            setReserved(null)
+            if (!completed) void reloadAccounts()
+          }} />
+      )}
+      {guide === 'open' && !reserved && (
         <WelcomeGuide
           st={st}
           go={go}
@@ -2010,6 +1997,7 @@ function AurabotPage() {
         navigation={
           <NavBar
             tour={showTour ? tourSection(tourStep) : null}
+            canvas={canvas}
             tabs={sidebarTabs}
             cur={relatedTabs ? sidebarTabs.find(t => t.id === relatedTabs[0][0])! : selected}
             go={go}
@@ -2021,29 +2009,8 @@ function AurabotPage() {
             }
             runtimeStatus={<RuntimeStatus rows={rows} toast={toast} />}
             mood={!cfg.enabled ? 'sleep' : !conn ? 'worried' : ''}
-            remove={async (m) => {
-              if (dirty) return toast('请先保存或撤销当前更改', 'err')
-              const instance = m.instance ? m.id + '@' + m.instance : m.id
-              if (!(await confirmAction('删除适配器实例 ' + instance + ' 并断开这个机器人？')))
-                return
-              const result = await post('/panel/connect/remove', { instance })
-              if (!result.ok) return toast(result.message, 'err')
-              await reload()
-              await loadConfigDraft()
-              go('bots')
-              toast('机器人已移除', 'ok')
-            }}
-            add={async (m) => {
-              if (dirty) return toast('请先保存或撤销当前更改', 'err')
-              const result = await post('/modules/instance/copy', {
-                id: m.id,
-                instance: m.instance,
-              })
-              if (!result.ok) return toast(result.message, 'err')
-              await reload()
-              await loadConfigDraft()
-              go('ext:' + m.id + '@' + result.instance)
-            }}
+            remove={removeConfiguration}
+            add={copyConfiguration}
             mark={renderTabMark}
           />
         }
@@ -2068,7 +2035,9 @@ function AurabotPage() {
         )}
         <div className="ab-topbar">
           <nav className="ab-crumbs" aria-label="位置">
-            {group && <span>{group.label}</span>}
+            {pathRows?.length ? <span className="ab-canvas-path">
+              {pathRows.map(row => <button key={row.id} type="button" onClick={() => canvas.show(row.id)}>{row.label}</button>)}
+            </span> : group && <span>{group.label}</span>}
             {group && showCrumbTitle && <span aria-hidden>›</span>}
 
             <b aria-current="page" className={showCrumbTitle ? undefined : 'v2-sr'}>
@@ -2113,7 +2082,6 @@ function AurabotPage() {
               'voice',
               'imagegen',
               'video',
-              'local',
               'group',
               'speakup',
               'meme-wiki',
@@ -2140,17 +2108,20 @@ function AurabotPage() {
                   relatedTabs ? relatedTabs[0][1] : pageTitle
                 )}
               </h2>
+              {(folderId || curTab.id === 'global') && <GroupActions canvas={canvas} root={!folderId} />}
               {pageMod && (
                 <PluginControls
-                  key={pageMod.id}
+                  canvas={canvas}
+                  rename={rename}
+                  title={pageTitle}
+                  key={pageMod.id + '@' + (curTab.instance || '')}
+                  connect={canGuide ? () => dirty
+                    ? toast('请先保存或撤销当前更改', 'err') : setReserved(guideSlot) : undefined}
+                  copyConfiguration={copyConfiguration}
+                  removeConfiguration={removeConfiguration}
                   mod={pageMod}
                   instance={curTab.instance}
                   {...props}
-                  botScopeOptions={pageScopeOptions}
-                  botScopeKey={selectedBotScopeKey}
-                  onSelectBotScope={onSelectBotScope}
-                  onAddBotScope={onAddBotScope}
-                  onRemoveBotScope={onRemoveBotScope}
                 />
               )}
             </div>
@@ -2184,6 +2155,8 @@ function AurabotPage() {
               ))}
             </div>
           )}
+          {currentRow && pathView?.frozen && !disabledPage &&
+            <p className="ab-note" role="status">当前实例已开启，因上级分组停用而暂停运行。</p>}
           {!curTab.page && startingAdapter !== pageMod?.id && disabledPage && (
             <p className="ab-note ab-service-off" role="status">
               插件已停用。配置可以先保存，启用后生效。
@@ -2258,22 +2231,6 @@ function AurabotPage() {
                           : '插件已启用，尚未运行。'}
               </p>
             )}
-          {!curTab.page && pageSupportsBotScope && (
-            <AdapterScopeStrip
-              options={pageScopeOptions}
-              selectedKey={selectedBotScopeKey}
-              overrideCount={activeBotOverrideCount}
-              onSelect={onSelectBotScope}
-              onAdd={onAddBotScope}
-              onRemove={onRemoveBotScope}
-            />
-          )}
-          {!curTab.page && pageMod?.id === 'group-roles' && (
-            <RuntimeProfiles st={st} draft={draft} setDraft={setDraft}
-              openSettings={async (id, key) => {
-                if (await go(pluginTab(id))) setBotScopes(prev => ({ ...prev, [id]: key }))
-              }} />
-          )}
           {!curTab.page && pageMod?.kind === 'adapter' && (
             <AdapterRangeCard
               key={curTab.id}
@@ -2283,20 +2240,6 @@ function AurabotPage() {
               onChange={(instance, value) => setDraft((prev) => ({
                 ...prev, adapterRanges: { ...prev.adapterRanges, [instance]: value },
               }))}
-            />
-          )}
-          {!curTab.page && !curTab.instance && pageMod?.supportsFilter && (
-            <PluginFilterCard
-              moduleId={pageMod.id}
-              value={draft.pluginFilters?.[pageMod.id]}
-              onChange={(nextFilter) =>
-                setDraft((previous) => {
-                  const prevFilters = { ...(previous.pluginFilters || {}) }
-                  if (nextFilter) prevFilters[pageMod.id] = nextFilter
-                  else delete prevFilters[pageMod.id]
-                  return { ...previous, pluginFilters: prevFilters }
-                })
-              }
             />
           )}
           {!curTab.page && (pageMod || newAdapter)?.usage && (
@@ -2318,11 +2261,11 @@ function AurabotPage() {
               }
             />
           )}
-          <FieldDefaults.Provider value={pageFieldDefaults}>
-            <FieldSaved.Provider value={scopedPageSt.config}>
+          <FieldDefaults.Provider value={baseFieldDefaults}>
+            <FieldSaved.Provider value={st.config}>
               <TabBoundary onHome={() => go('overview')}>
                 <PageView
-                  {...pageViewProps}
+                  {...props}
                   triggerFieldSpotlight={triggerFieldSpotlight}
                   debugRoute={debugRoute}
                   name={commandEditName || undefined}
@@ -2332,14 +2275,13 @@ function AurabotPage() {
                     setCommandReturnTab(curTab.id)
                     go('cmd:' + cmdName)
                   }}
+                  canvas={canvas}
+                  openPlugin={openPlugin}
                   navTabs={sidebarTabs}
                   markTab={renderTabMark}
-                  activeBotScope={activeBotScope}
                   lastSyncAt={lastSyncAt}
                   onAddBot={() =>
-                    st.connections?.some((row) => row.instanceId !== sandboxAdapterId)
-                      ? go('bots')
-                      : setGuide('open')
+                    canvas.tree ? canvas.pick(canvas.tree.rootId) : setGuide('open')
                   }
                   openLayoutTour={() => {
                     setTourStep(0)

@@ -8,7 +8,9 @@
   "aurabot": {
     "api": 3,
     "kind": "service",
-    "displayName": "HTTP 请求",
+    "displayName": "Clash",
+    "reusable": true,
+    "scoped": true,
     "platforms": [
       "*"
     ]

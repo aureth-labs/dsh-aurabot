@@ -12,7 +12,6 @@ import {
 
 export const name = '梗知识库'
 export const tab = 'meme-wiki'
-export const botScoped = false
 export const description =
   '云端同步网络热梗词库、轻量拼音模糊检索与萌娘百科在线补全，供模型按需查梗。'
 export const usage =

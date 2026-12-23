@@ -1,4 +1,3 @@
-import { boundPersona } from '../../../src/persona/bindings.ts'
 import {
   accountName,
   accountNumber,
@@ -7,7 +6,6 @@ import {
   STATUS_DOT,
   STATUS_TEXT,
 } from './bot-account.ts'
-import { collectBotScopeOptions } from '../../tabs/system/bot-scope-state.ts'
 
 export const MOOD_BOT_STORAGE_KEY = 'aurabot.mood.selectedBot'
 
@@ -85,28 +83,6 @@ export function writeStoredMoodBotKey(key: string): void {
   } catch {}
 }
 
-export function resolveBotPersonaId(
-  cfg: any,
-  row: { platform?: string; botId?: string; id?: string; instanceId?: string },
-): string {
-  const fallback = cfg?.persona?.current || ''
-  const platform = String(row?.platform || '').trim()
-  if (!platform) return fallback
-  const botId = String(row?.botId || row?.id || '').trim()
-  const instanceId = String(row?.instanceId || '').trim()
-  if (botId) {
-    const matched = boundPersona(cfg || {}, { platform, botId, type: 'group', id: '' })
-    if (matched && matched !== fallback) return matched
-  }
-  if (instanceId && instanceId !== botId) {
-    const matched = boundPersona(cfg || {}, { platform, botId: instanceId, type: 'group', id: '' })
-    if (matched && matched !== fallback) return matched
-  }
-  return (
-    boundPersona(cfg || {}, { platform, botId: botId || instanceId, type: 'group', id: '' }) ||
-    fallback
-  )
-}
 
 function normalizeMoodSummary(raw: any): BotMoodSummary {
   const value = Math.max(
@@ -140,7 +116,6 @@ export function buildBotMoodRows(st: any, draft?: any, fetchedBots?: any[] | nul
     moodMap.set(botMoodKey(item.platform, item.botId), item)
   }
 
-  const scopeOptions = collectBotScopeOptions(st, draft || cfg, 'mood')
   const ordered = new Map<string, { platform: string; botId: string; conn?: any; moodRaw?: any }>()
 
   for (const conn of connections) {
@@ -154,14 +129,6 @@ export function buildBotMoodRows(st: any, draft?: any, fetchedBots?: any[] | nul
     if (ordered.has(key)) continue
     ordered.set(key, { platform: item.platform, botId: item.botId, moodRaw: item })
   }
-  for (const opt of scopeOptions) {
-    if (!opt.platform || !opt.botId)
-      continue
-    const key = botMoodKey(opt.platform, opt.botId)
-    if (ordered.has(key)) continue
-    ordered.set(key, { platform: opt.platform, botId: opt.botId, moodRaw: moodMap.get(key) })
-  }
-
   const connList = connections
   const rows: BotMoodRow[] = [...ordered.values()].map(({ platform, botId, conn, moodRaw }) => {
     const key = botMoodKey(platform, botId)
@@ -194,11 +161,7 @@ export function buildBotMoodRows(st: any, draft?: any, fetchedBots?: any[] | nul
     const statusDot = isDisabled ? '' : STATUS_DOT[status] || ''
     const personaId =
       moodRaw?.personaId ||
-      resolveBotPersonaId(cfg, {
-        platform,
-        botId,
-        instanceId: pseudoRow.instanceId,
-      })
+      cfg?.persona?.current || ''
     const personaName =
       moodRaw?.personaName ||
       personas.find((item) => item.id === personaId)?.name ||

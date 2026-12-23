@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
-import { isAbsolute, relative, sep } from 'node:path'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { parse, type Expression } from 'acorn'
 import { isSchema, Schema, schemaToSettings } from '../../config/shape/schema.ts'
 import type { ModuleDef, UserModule } from '../loader.ts'
@@ -21,6 +21,8 @@ const factories = new Set([
   'date',
   'path',
   'dynamic',
+  'bot',
+  'channel',
   'bitset',
 ])
 const modifiers = new Set([
@@ -42,6 +44,7 @@ const modifiers = new Set([
 ])
 
 function declarations(source: string) {
+  const reexports = new Map<string, { file: string; key: string }>()
   const values = new Map<string, Expression>()
   const exposed = new Map<string, string>()
   const schemaNames = new Set<string>()
@@ -61,8 +64,11 @@ function declarations(source: string) {
     const exported = statement.type === 'ExportNamedDeclaration'
     if (exported)
       for (const spec of statement.specifiers)
-        if (spec.exported.type === 'Identifier' && spec.local.type === 'Identifier')
+        if (spec.exported.type === 'Identifier' && spec.local.type === 'Identifier') {
           exposed.set(spec.exported.name, statement.source ? '' : spec.local.name)
+          if (statement.source)
+            reexports.set(spec.exported.name, { file: String(statement.source.value), key: spec.local.name })
+        }
     const decl = exported ? statement.declaration : statement
     if (decl?.type !== 'VariableDeclaration' || decl.kind !== 'const') continue
     for (const { id, init } of decl.declarations) {
@@ -131,6 +137,7 @@ function declarations(source: string) {
     throw Error('非静态声明')
   }
   return {
+    reexports,
     has: (name: string) => exposed.has(name),
     get(name: string) {
       const node = values.get(exposed.get(name) ?? '')
@@ -146,7 +153,6 @@ function declarations(source: string) {
 
 export function panelMetadata(source: UserModule): ModuleDef {
   const def: ModuleDef = { ...source.manifest, id: source.id }
-  if (def.settings?.length && def.usage) return def
   try {
     const file = realpathSync(String(source.file))
     const path = relative(realpathSync(source.dir), file)
@@ -155,6 +161,18 @@ export function panelMetadata(source: UserModule): ModuleDef {
     if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return def
     const code = readFileSync(file, 'utf8')
     const data = declarations(file.endsWith('.ts') ? stripTypeScriptTypes(code) : code)
+    // 停用的插件也要能显示声明，读取静态值时不执行入口。
+    for (const key of ['reusable', 'scoped'] as const) {
+      if (!data.has(key)) continue
+      const value = data.get(key)
+      if (typeof value !== 'boolean' || (def[key] !== undefined && def[key] !== value)) {
+        def.reusable = false
+        def.scoped = false
+        def.configUnavailable = true
+        return def
+      }
+      def[key] = value
+    }
     for (const key of ['name', 'description', 'version', 'usage', 'panel'] as const) {
       if (def[key] && key !== 'panel') continue
       const value = data.get(key)
@@ -171,14 +189,29 @@ export function panelMetadata(source: UserModule): ModuleDef {
         )
     }
     if (!def.settings?.length && (data.has('config') || data.has('Config'))) {
-      const schema = data.get(data.has('config') ? 'config' : 'Config')
+      const key = data.has('config') ? 'config' : 'Config'
+      let schema = data.get(key)
+      const ref = data.reexports.get(key)
+      // 只跟随一层插件目录内的相对重导出，不加载模块或执行任意函数。
+      if (ref && /^\.\/[\w/-]+\.(?:m?js|ts)$/.test(ref.file)) {
+        const entry = resolve(dirname(file), ref.file)
+        const ts = entry.replace(/\.js$/, '.ts')
+        const src = file.endsWith('.ts') && statSync(ts, { throwIfNoEntry: false })?.isFile() ? ts : entry
+        const actual = realpathSync(src)
+        const rel = relative(realpathSync(source.dir), actual)
+        const info = statSync(actual)
+        if (!isAbsolute(rel) && !rel.startsWith('..' + sep) && info.isFile() && info.size <= 2 * 1024 * 1024) {
+          const text = readFileSync(actual, 'utf8')
+          schema = declarations(actual.endsWith('.ts') ? stripTypeScriptTypes(text) : text).get(ref.key)
+        }
+      }
       if (isSchema(schema)) {
         def.config = schema
         def.settings = schemaToSettings(schema)
       } else def.configUnavailable = true
     }
   } catch {
-
+    if (!def.settings?.length) def.configUnavailable = true
   }
   return def
 }

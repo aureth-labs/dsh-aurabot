@@ -1,3 +1,5 @@
+import { filterGroup } from '../helpers/canvas-filter.js'
+import { createContributions } from '../../src/core/module/kernel/contributions.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Context as CordisContext } from 'cordis'
@@ -416,30 +418,26 @@ test('指令调用真实会话工具，动态验权、过滤器及作用域结�
   let level = 5,
     call,
     hit = 0
-  const cfg = {
-    enabled: true,
-    pluginFilters: { other: { expression: 'session.userId === "44444"' } },
-  }
+  const cfg = { enabled: true }
+  const { set, allows } = filterGroup('balance', bot)
+  const balance = { key: 'balance', moduleId: 'balance', source: 'user', def: {}, tools: [
+    { name: 'balance_now', description: '查余额', execute(args) { hit++; return { message: args.source } } },
+  ] }
+  const registry = createContributions(new Map([[balance.key, balance]]), () => cfg, assert.fail, assert.fail, allows)
   const invoke = (s, name, args) =>
     runCommandTool(
       s,
       name,
       args,
       () => cfg,
-      (where, native, allowed) => {
-        assert.equal(allowed({ source: 'user', moduleId: 'other', def: {} }), false)
+      (where) => {
+        assert.deepEqual(where.actors(), ['22222'])
+        assert.deepEqual(where.target, target)
+        assert.equal(where.session.authority, 5)
         assert.equal(where.chat.chatId, 'private:22222#qq/a')
         assert.equal(where.session.messageId, '8')
         assert.equal(sessionOwner(where.sessionId), true)
-        return [
-          {
-            name: 'aura-tool-balance_now',
-            execute(args) {
-              hit++
-              return { message: args.source }
-            },
-          },
-        ]
+        return registry.buildTools(where)
       },
       { read: () => level },
     )
@@ -447,6 +445,9 @@ test('指令调用真实会话工具，动态验权、过滤器及作用域结�
   ctx.command('验收.官方余额').action(async (argv) => {
     call = argv.callTool
     assert.equal((await call('qq_api_call')).ok, false)
+    set({ field: 'userId', op: 'eq', value: '44444' })
+    assert.equal((await call('balance_now', { source: 'official' })).ok, false)
+    set({ field: 'userId', op: 'eq', value: '22222' })
     assert.equal((await call('balance_now', { source: 'official' })).message, 'official')
     level = 1
     assert.equal((await call('balance_now')).ok, false)

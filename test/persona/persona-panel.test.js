@@ -12,6 +12,7 @@ import { createMemoryStore } from '../helpers/memory-engine.js'
 import { readMemoryState } from '../helpers/memory-state.js'
 import { startMockOneBot } from '../helpers/mock-onebot.js'
 import { createFakeDsh } from '../helpers/fake-dsh.js'
+import { createSessionStore } from '../../packages/modules/chat/store/sessions.ts'
 import { createConversationArchive } from '../../packages/modules/chat/recall.ts'
 import { clientBundleText, injectExports, PanelScript } from '../helpers/client-bundle.js'
 import { cleanupDir } from '../helpers/cleanup.js'
@@ -726,6 +727,7 @@ test('面板一键清理按 QQ 隔离，旧流水不再读入，下一条私聊�
       setupDone: true,
       owners: [{ platform: 'qq', userId: String(OWNER) }],
       inboundAccess: {
+        groups: [{ platform: 'qq', botId: 'adapter-onebot', id: '777' }],
         privateUsers: [ALICE, BOB].map((id) => ({ platform: 'qq', botId: 'adapter-onebot', id })),
       },
       workspaceDir: join(dir, 'workspace'),
@@ -753,7 +755,10 @@ test('面板一键清理按 QQ 隔离，旧流水不再读入，下一条私聊�
     const archive = createConversationArchive({
       store: () => Promise.resolve(evidence),
       directory: join(dir, 'conversation-context'),
-      namespace: api.getConfig().persona.current,
+      namespace: createSessionStore({
+        scope: { platform: 'qq', botId: 'adapter-onebot' },
+        getConfig: api.getConfig,
+      }).archiveNamespace('20000002'),
     })
     await archive.append(chatId, {
       role: 'user',
@@ -862,6 +867,9 @@ test('面板一键清理按 QQ 隔离，旧流水不再读入，下一条私聊�
         .map((message) => message.content),
       ['其他人的群消息'],
     )
+    assert.deepEqual(api.hub.filterHistory('group:778#qq/adapter-onebot', [
+      { userId: BOB, createdAt: cutoff + 1, content: '未放行的群消息' },
+    ]), [])
     api.setConfig({ ...api.getConfig() })
     const bot = api.bots.list().find((entry) => entry.platform === 'qq')
     gateway.state.history = [

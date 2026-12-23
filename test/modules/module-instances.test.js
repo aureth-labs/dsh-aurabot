@@ -1,5 +1,7 @@
+import { bindInstances, emptyTree } from '../../src/core/config/canvas/tree.ts'
 import { tempV2Dir } from '../helpers/v2-data.js'
-import { resolveChatModel } from '../../src/core/config/chat-model.ts'
+import { modelPreferences } from '../../packages/modules/llm/selection.ts'
+import { targetOfRoom } from '../../src/core/bot/room.ts'
 import { registerModuleRoutes } from '../../packages/app/panel/system/modules.ts'
 import { registerConnectionRoutes } from '../../packages/app/panel/platform/connect.ts'
 import { qqScanSessions } from '../../packages/adapters/qq/qq-official/src/qr.ts'
@@ -18,7 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 const silent = { info() {}, debug() {}, warn() {}, error() {} }
 
-function fixture(t, ext = {}, builtins = [], core = {}) {
+function fixture(t, ext = {}, builtins = [], core = {}, readGroups) {
   const dir = tempV2Dir(join(tmpdir(), 'aurabot-instances-'))
   const previousDir = process.env.AURABOT_DATA_DIR
   process.env.AURABOT_DATA_DIR = dir
@@ -39,6 +41,7 @@ function fixture(t, ext = {}, builtins = [], core = {}) {
     logger: { child: () => ({ ...silent, warn: (...args) => warnings.push(args.join(' ')) }) },
     version: 'test',
     builtins,
+    readGroups,
   })
   t.after(() => {
     modules.dispose()
@@ -230,12 +233,13 @@ test('内置适配器与独立包共用异步启动、实例配置及卸载', as
   assert.deepEqual(f.modules.instances('transport'), ['other'])
   assert.equal((await remove('transport@other')).ok, true)
   await applied
-  assert.deepEqual(cfg.ext.transport.instances, [])
+  assert.equal(cfg.ext.transport, undefined)
+  assert.equal(cfg.modules.transport, undefined)
   assert.deepEqual(cfg.owners, [])
   assert.deepEqual(stopped.sort(), ['transport', 'transport@other'])
 })
 
-test('添加机器人保存账号与人格，私聊验证后再绑定主人，相同请求与删除均按实例隔离', async (t) => {
+test('添加机器人不写人格绑定，私聊验证后再绑定主人，相同请求与删除均按实例隔离', async (t) => {
   const { listPersonas, savePersona } = await import('../../src/persona/personas.ts')
   const { normalize } = await import('../../src/core/config/index.ts')
   const { boundPersona } = await import('../../src/persona/bindings.ts')
@@ -273,27 +277,28 @@ test('添加机器人保存账号与人格，私聊验证后再绑定主人，�
         newAccount: true,
         adapterId: 'transport',
         platform: 'sample',
-        persona: cards[0].id,
         requestId: '1'.repeat(32),
         settings: { token: 'first' },
         ...opts,
       },
     })
   for (const bad of [
+    { setupModel: { provider: 'local', model: 'sample' } },
     { setupModel: { provider: 'broken', model: '' } },
     { adapterId: 'multi-protocol', platform: 'undeclared' },
     { adapterId: 'multi-protocol', platform: 'sample' },
     { platform: 'another' },
     { ownerIds: ['unverified'] },
+    { persona: cards[0].id },
     { persona: 'unknown-card' },
     { settings: { token: '' } },
   ]) {
     assert.equal((await create(bad)).ok, false)
     assert.equal(writes, 0)
   }
-  const main = await create({ setupModel: { provider: 'local', model: 'sample' } })
+  const main = await create({})
   assert.deepEqual(cfg.inboundAccess.privateUsers, [])
-  assert.equal(cfg.chatModels.pendingBots[main.instance].model, 'sample')
+  assert.equal(cfg.chatModels.pendingBots, undefined)
   assert.notEqual(cfg.model.model, 'sample')
   assert.match(main.instance, /^transport@[0-9a-f-]{36}$/)
   assert.equal(writes, 1)
@@ -302,7 +307,6 @@ test('添加机器人保存账号与人格，私聊验证后再绑定主人，�
   assert.equal(writes, 1)
   const second = await create({
     requestId: '2'.repeat(32),
-    persona: cards[1].id,
     settings: { token: 'second' },
   })
   assert.notEqual(second.instance, main.instance)
@@ -310,14 +314,11 @@ test('添加机器人保存账号与人格，私聊验证后再绑定主人，�
   assert.equal(cfg.ext.transport.instances[0].config.token, 'first')
   assert.equal(cfg.ext.transport.instances[1].config.token, 'second')
   const role = (botId) => boundPersona(cfg, { platform: 'sample', botId, type: 'private', id: 'a' })
-  assert.equal(role(main.instance), cards[0].id)
-  assert.equal(role(second.instance), cards[1].id)
+  assert.equal(role(main.instance), cfg.persona.current)
+  assert.equal(role(second.instance), cfg.persona.current)
   assert.deepEqual(cfg.owners, [])
   await routes.get('/panel/connect/remove')({ method: 'POST', body: { instance: main.instance } })
-  assert.deepEqual(
-    cfg.persona.bindings.map((row) => row.botId),
-    [second.instance],
-  )
+  assert.equal(cfg.persona.bindings, undefined)
   assert.deepEqual(cfg.owners, [])
   assert.deepEqual(cfg.inboundAccess.privateUsers, [])
   assert.equal((await create({ adapterId: 'multi-protocol', platform: 'another' })).ok, true)
@@ -415,8 +416,7 @@ test('B站扫码从面板建号，凭据留在服务端并绑定到对应实例'
   assert.equal(readSession(file), 'synthetic-cookie')
 })
 
-test('扫码授权回调直接启动 AppID 实例，人格可并行保存，只有上线后才签发绑定码', async (t) => {
-  const { listPersonas } = await import('../../src/persona/personas.ts')
+test('扫码授权回调直接启动 AppID 实例，只有上线后才签发绑定码', async (t) => {
   const { normalize } = await import('../../src/core/config/index.ts')
   const id = 'adapter-qq-official'
   const started = []
@@ -479,7 +479,6 @@ test('扫码授权回调直接启动 AppID 实例，人格可并行保存，只�
     newAccount: true,
     adapterId: id,
     platform: 'qq',
-    persona: listPersonas()[0].id,
     requestId,
     scanTicket: ticket,
   }
@@ -495,21 +494,19 @@ test('扫码授权回调直接启动 AppID 实例，人格可并行保存，只�
   assert.equal(state.instance, instanceKey)
   assert.equal(state.connection, 'connecting')
   assert.deepEqual(started, [[instanceKey, '102131053']])
-  assert.equal(
-    cfg.persona.bindings.some((b) => b.botId === instanceKey),
-    false,
-  )
+  assert.equal(cfg.persona.bindings, undefined)
   assert.ok(!JSON.stringify(state).includes('test-secret'))
   assert.equal((await call('/panel/connect', { ...body, requestId: '2'.repeat(32) })).ok, false)
   assert.equal(qqScans.credentials(ticket, requestId), undefined)
   assert.equal(cfg.ext[id].instances[0].config.clientSecret, 'test-secret')
   await scan('cancel', ticket)
-  const persona = { ...body, phase: 'persona', instanceKey }
-  delete persona.scanTicket
-  assert.equal((await call('/panel/connect', persona)).instance, instanceKey)
+  const again = { ...body, phase: 'connect', instanceKey }
+  delete again.scanTicket
+  assert.equal((await call('/panel/connect', { ...again, phase: 'persona' })).ok, false)
+  assert.equal((await call('/panel/connect', again)).instance, instanceKey)
   await sync
-  assert.equal((await call('/panel/connect', persona)).instance, instanceKey)
-  assert.equal(cfg.persona.bindings.find((b) => b.botId === instanceKey)?.persona, body.persona)
+  assert.equal((await call('/panel/connect', again)).instance, instanceKey)
+  assert.equal(cfg.persona.bindings, undefined)
   assert.equal(started.length, 1)
   const owner = { instance: instanceKey, platform: 'qq', botId: instanceKey, selfId: 'long-openid' }
   assert.equal((await call('/panel/connect/owner', owner)).ok, false)
@@ -763,7 +760,16 @@ test('必需服务按实例启停，冲突插件等待原提供者退出', async
   assert.equal(f.modules.has('consumer'), false)
 })
 
-test('复用适配器复制所选账号的参数；新实例停用且不返回连接凭据', async () => {
+test('复用适配器复制所选账号的非敏感参数，新实例停用且不复制连接凭据', async t => {
+  const { canvasCatalog, writeSettings, cloneCanvasGroup } = await import('../../src/core/config/state/files.ts')
+  const { prepareStorage } = await import('../../src/core/store/layout.ts')
+  const previous = process.env.AURABOT_DATA_DIR
+  process.env.AURABOT_DATA_DIR = tempV2Dir(join(tmpdir(), 'canvas-copy-'))
+  t.after(() => {
+    if (previous === undefined) delete process.env.AURABOT_DATA_DIR
+    else process.env.AURABOT_DATA_DIR = previous
+  })
+  prepareStorage()
   const routes = new Map()
   const id = 'adapter-test'
   const source = { endpoint: 'local-second', token: 'fixture-second' }
@@ -788,21 +794,34 @@ test('复用适配器复制所选账号的参数；新实例停用且不返回�
       },
     },
   }
+  writeSettings(cfg, {})
   registerModuleRoutes({
     http: { route: (key, fn) => routes.set(key, fn), readBody: (req) => req.body },
-    mods: { status: () => [def] },
-    getConfig: () => cfg,
-    setConfig: (value) => {
-      cfg = value
+    mods: {
+      status: () => [def],
+      cloneGroup(request) {
+        const result = cloneCanvasGroup(request, new Map([[id, {
+          adapter: true, reusable: def.reusable, fields: def.settings,
+        }]]))
+        cfg = result.raw
+        return result.summary
+      },
     },
+    getConfig: () => cfg,
   })
-  const copy = (instance) =>
-    routes.get('/modules/instance/copy')({ method: 'POST', body: { id, instance } })
+  const copy = (instance) => {
+    const tree = canvasCatalog()
+    const uuid = tree.instances.find(row => row.instance === instance)?.id
+    return routes.get('/modules/instance/copy')({ method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: { id, instance, uuid, revision: tree.revision } })
+  }
   const result = await copy('second')
   assert.deepEqual(Object.keys(result).sort(), ['instance', 'ok'])
   const row = cfg.ext[id].instances.find((item) => item.id === result.instance)
   assert.equal(row.enabled, false)
-  assert.deepEqual(row.config, source)
+  assert.deepEqual(row.config, { endpoint: source.endpoint })
+  assert.equal(row.detached, true)
+  assert.equal(source.token, 'fixture-second')
   assert.match(row.id, /^[0-9a-f-]{36}$/)
   assert.deepEqual(cfg.modules[id].instanceBotIds, [id + '@' + row.id])
   const copyRange = cfg.adapterRanges[id + '@' + row.id]
@@ -820,38 +839,54 @@ test('复用适配器复制所选账号的参数；新实例停用且不返回�
 test('聊天与后台思考按目标机器人选模型，同号会话可通过房间键找到实例', async () => {
   const { createSessionModels } = await import('../../packages/modules/chat/session/models.ts')
   const selection = (model) => ({ provider: 'fixture', model })
-  const config = {
-    model: selection('global'),
-    chatModels: {
-      bots: {
-        '["qq","first","bot-a"]': selection('one'),
-        '["qq","second","bot-b"]': selection('two'),
-      },
-    },
-  }
+  const file = join(tempV2Dir(join(tmpdir(), 'chat-pref-')), 'chat-models.json')
+  const models = modelPreferences(file, async () => [])
+  const first = targetOfRoom('private:42#qq/first')
+  const second = { ...first, botId: 'second' }
+  models.set(first, 'bot-a', selection('one'))
+  models.set(second, 'bot-b', selection('two'))
   const { targetModel } = createSessionModels({
-    dsh: {},
-    getConfig: () => config,
-    resolveBot: (id, platform) => ({ id, platform, selfId: id === 'first' ? 'bot-a' : 'bot-b' }),
+    dsh: {}, getConfig: () => ({ model: selection('global') }),
+    hooks: { model: (_, chat) => {
+      const target = targetOfRoom(chat.chatId)
+      return models.get(target, target.botId === 'first' ? 'bot-a' : 'bot-b')
+    } },
   })
-  assert.equal(
-    targetModel({ chatId: 'private:42#qq/first', kind: 'private', userId: '42' }).model,
-    'one',
-  )
-  const target = { platform: 'qq', botId: 'second', type: 'private', id: '42' }
-  const thinking = { kind: 'system', chatId: 'system:job', roomTarget: target }
+  assert.equal(targetModel({ chatId: 'private:42#qq/first', kind: 'private', userId: '42' }).model, 'one')
+  const thinking = { kind: 'system', chatId: 'system:job', roomTarget: second }
   assert.equal(targetModel(thinking).model, 'two')
-  config.chatModels.privates = { 42: selection('person') }
+  models.set(second, 'bot-b', selection('person'))
   assert.equal(targetModel(thinking).model, 'person')
 })
 
-test('适配器切换登录账号后独立选择模型', () => {
-  const chat = { kind: 'private', platform: 'qq', botId: 'satori', selfId: '100' }
-  const config = {
-    chatModels: { bots: { '["qq","satori","100"]': { provider: 'p', model: 'a' } } },
-  }
-  assert.equal(resolveChatModel(config, chat)?.model, 'a')
-  assert.equal(resolveChatModel(config, { ...chat, selfId: '101' }), null)
+test('同号偏好与档位按模型实例、平台、登录账号和会话类型独立保存，失效引用不能覆盖', async () => {
+  const root = tempV2Dir(join(tmpdir(), 'chat-select-'))
+  const file = join(root, 'chat-models.json')
+  const target = targetOfRoom('group:42#qq/satori')
+  const choice = { provider: 'p', model: 'a' }
+  let active = true
+  let finish
+  const initial = modelPreferences(file, () => new Promise(resolve => { finish = resolve }), () => active)
+  initial.set(target, '100', choice)
+  initial.setEffort(target, '100', choice, 'xhigh')
+  const pending = initial.list()
+  active = false
+  finish([choice])
+  assert.deepEqual(await pending, [])
+  assert.equal(initial.get(target, '100'), null)
+  assert.throws(() => initial.set(target, '100', null), /已卸载/)
+  const models = modelPreferences(file, async () => [])
+  assert.deepEqual(models.get(target, '100'), { ...choice, reasoningEffort: 'xhigh' })
+  assert.equal(models.get(target, '101'), null)
+  assert.equal(models.get({ ...target, platform: 'telegram' }, '100'), null)
+  assert.equal(models.get({ ...target, type: 'private' }, '100'), null)
+  assert.equal(modelPreferences(join(root, 'other.json'), async () => []).get(target, '100'), null)
+  assert.throws(() => models.setEffort(target, '100', choice, 'not valid'), /无效/)
+  models.set(target, '100', { ...choice, model: 'b' })
+  assert.throws(() => models.setEffort(target, '100', choice, 'high'), /已更改/)
+  assert.equal(models.get(target, '100').reasoningEffort, undefined)
+  await models.list()
+  assert.equal(models.get(target, '100'), null)
 })
 
 test('重载撤销旧实例的等待并重新注册声明式工具', async (t) => {
@@ -1125,4 +1160,96 @@ test('同名服务按实际开启顺序，后开者报错并回收已注册服�
   f.config().modules['zz-first'].enabled = false
   await f.modules.sync()
   assert.equal(f.modules.services.get('tts')?.id, 'second')
+})
+
+test('冻结祖先时只回收子树实例，恢复不重启同包其他分组的实例，也不改写开关', async t => {
+  const id = 'transport'
+  const parent = randomUUID()
+  const child = randomUUID()
+  const tree = bindInstances(emptyTree(), ['', 'other', 'off'].map(instance =>
+    ({ id, instance, uuid: randomUUID() })))
+  tree.groups.push(
+    { id: parent, parentId: tree.rootId, enabled: false, label: '父组', order: 4 },
+    { id: child, parentId: parent, enabled: true, label: '子组', order: 0 },
+  )
+  tree.instances[0].groupId = child
+  tree.instances[2].groupId = child
+  const started = []
+  const stopped = []
+  const f = fixture(t, {
+    transport: { instances: [{ id: 'other' }, { id: 'off', enabled: false }] },
+  }, [{
+    id, kind: 'adapter', reusable: true,
+    apply(ctx) {
+      started.push(ctx.instanceId)
+      return { dispose() { stopped.push(ctx.instanceId) } }
+    },
+  }], {}, () => tree)
+  const switches = structuredClone(f.config())
+  await f.modules.boot()
+  assert.deepEqual(started, ['transport@other'])
+  tree.groups[1].enabled = true
+  await f.modules.refreshGroups()
+  assert.deepEqual(stopped, [])
+  assert.deepEqual(started, ['transport@other', 'transport'])
+  tree.groups[1].enabled = false
+  await f.modules.refreshGroups()
+  await f.modules.sync()
+  assert.deepEqual(stopped, ['transport'])
+  assert.deepEqual(f.modules.instances(id), ['other'])
+  assert.deepEqual(f.config(), switches)
+})
+
+test('冻结分组不执行独立包入口，恢复后只导入一次，停用整个分组清理路由', async t => {
+  const tree = bindInstances(emptyTree(), [{ id: 'multi', uuid: randomUUID() }])
+  const group = { id: randomUUID(), parentId: tree.rootId, enabled: false, label: '隔离', order: 1 }
+  tree.groups.push(group)
+  tree.instances[0].groupId = group.id
+  const f = fixture(t, {}, [], {}, () => tree)
+  const key = '__aurabot_instances_' + randomUUID()
+  const s = state(t, f.modules, key)
+  f.write('multi', multiModuleSource(key) + '\nstate.imported = (state.imported || 0) + 1')
+  await f.modules.boot()
+  assert.equal(s.get().imported, undefined)
+  group.enabled = true
+  await f.modules.refreshGroups()
+  assert.equal(s.get().imported, 1)
+  assert.equal(f.modules.hasRoute('/aurabot/api/ext/multi/who'), true)
+  group.enabled = false
+  await f.modules.refreshGroups()
+  assert.equal(s.get().disposed, 1)
+  assert.equal(f.modules.hasRoute('/aurabot/api/ext/multi/who'), false)
+  assert.equal(f.config().modules.multi.enabled, true)
+})
+
+test('同一开发插件的主配置和副配置在不同组，冻结任一组均不重连另一份', async t => {
+  const tree = bindInstances(emptyTree(), ['', 'backup'].map(instance =>
+    ({ id: 'multi', uuid: randomUUID(), instance })))
+  const group = { id: randomUUID(), parentId: tree.rootId, enabled: true, label: '本地', order: 2 }
+  tree.groups.push(group)
+  tree.instances[0].groupId = group.id
+  const f = fixture(t, { multi: { tag: 'base', instances: [{ id: 'backup', config: { tag: 'extra' } }] } },
+    [], {}, () => tree)
+  const key = '__aurabot_instances_' + randomUUID()
+  const s = state(t, f.modules, key)
+  f.write('multi', multiModuleSource(key))
+  await f.modules.boot()
+  group.enabled = false
+  await f.modules.refreshGroups()
+  assert.equal(s.get().disposed, 1)
+  assert.deepEqual(f.modules.instances('multi'), ['backup'])
+  group.enabled = true
+  await f.modules.refreshGroups()
+  assert.equal(s.get().disposed, 1)
+  assert.deepEqual(s.get().runs.map(item => item.tag), ['base', 'extra', 'base'])
+  tree.instances[0].groupId = tree.rootId
+  await f.modules.refreshGroups()
+  assert.equal(s.get().disposed, 2)
+  assert.deepEqual(s.get().runs.map(item => item.tag), ['base', 'extra', 'base', 'base'])
+  tree.instances[1].groupId = group.id
+  group.enabled = false
+  await f.modules.refreshGroups()
+  assert.equal(s.get().disposed, 3)
+  assert.deepEqual(f.modules.instances('multi'), [])
+  assert.equal(f.modules.hasRoute('/aurabot/api/ext/multi/who'), true)
 })

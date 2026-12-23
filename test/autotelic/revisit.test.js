@@ -10,7 +10,7 @@ import { defineTool } from '../../src/tools/index.ts'
 import { toolFeature } from '../../src/core/config/permissions.ts'
 import { defaultInboundAccess } from '../../src/chat/inbound/filter/global-access.ts'
 
-function setup(t) {
+function setup(t, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'aurabot-revisit-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const target = { type: 'group', platform: 'qq', botId: 'one', id: '100' }
@@ -65,8 +65,8 @@ function setup(t) {
         root: { config: cfg },
         config: { awakeFrom: 0, awakeTo: 24 },
         logger: { debug() {}, warn: assert.fail },
-        chat: { ...chat, muted: () => state.muted },
-        bots: { get: () => ({ selfId: '99' }) },
+        chat: { ...chat, muted: () => state.muted, backgroundScope: options.scopeFor },
+        bots: { get: () => ({ selfId: state.login || '99' }) },
         defineTool,
         dataDir: (name) => join(dir, name),
         setInterval(fn) {
@@ -148,4 +148,30 @@ test('模型决定沉默、思考时有人接话、禁言、切换人格及过�
   }
   assert.equal(state.calls.length, 2)
   assert.equal(state.sent.length, 0)
+})
+
+test('同群两份聊天分别安排回看，重启后跳过原实例已被替换或换号的计划', async t => {
+  const uuids = new Map([['chat', 'one'], ['chat@work', 'two']])
+  const { where, state, schedule, start } = setup(t, {
+    scopeFor: (_target, { chat, senders }) => {
+      assert.deepEqual(senders, ['12'])
+      return { chat, persona: 'test', identity: uuids.get(chat) }
+    },
+  })
+  where.chatInstance = 'chat'
+  assert.ok((await schedule()).ok)
+  where.chatInstance = 'chat@work'
+  assert.ok((await schedule()).ok)
+  assert.equal((await schedule()).ok, false)
+  uuids.set('chat', 'replacement')
+  start()
+  state.now += 900000
+  await state.tick()
+  assert.equal(state.calls.length, 1)
+  assert.equal(state.sent.length, 1)
+  assert.ok((await schedule()).ok)
+  state.login = 'other'
+  state.now += 900000
+  await state.tick()
+  assert.equal(state.calls.length, 1)
 })

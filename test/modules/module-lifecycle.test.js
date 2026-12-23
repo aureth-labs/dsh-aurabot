@@ -911,7 +911,7 @@ test('主动发言只在指定实例确认收件后记入该会话', async (t) =
   )
 })
 
-test('重名指令和工具回滚后启用的插件，释放部分注册并保留冲突双方', async (t) => {
+test('重名指令仍回滚，跨实例重名工具可同时注册，实例内部不可重复', async (t) => {
   const pipeline = new Pipeline()
   const f = fixture(t, { core: { pipeline } })
   f.write(
@@ -921,8 +921,8 @@ test('重名指令和工具回滚后启用的插件，释放部分注册并保�
   await f.modules.boot()
   for (const [id, register] of [
     ['command-dupe', "ctx.command('PING', () => {})"],
-    ['tool-dupe', "ctx.tool(() => [{name:'probe'}])"],
-    ['declared-dupe', "ctx.tool(() => [], ['probe'])"],
+    ['tool-dupe', "ctx.tool(() => [{name:'probe'},{name:'probe'}])"],
+    ['declared-dupe', "ctx.tool(() => [], ['probe']); ctx.tool(() => [], ['probe'])"],
   ]) {
     f.write(id, "export function apply(ctx) { ctx.command('partial', () => {}); " + register + ' }')
     await f.modules.sync()
@@ -930,7 +930,7 @@ test('重名指令和工具回滚后启用的插件，释放部分注册并保�
     const row = f.modules.status().find((m) => m.id === id)
     assert.equal(row.enabled, false)
     assert.equal(row.running, null)
-    assert.equal(row.conflictWith, 'original')
+    assert.equal(row.conflictWith, id === 'command-dupe' ? 'original' : id)
     assert.deepEqual(
       pipeline.list().map((c) => c.name),
       ['ping'],
@@ -938,7 +938,7 @@ test('重名指令和工具回滚后启用的插件，释放部分注册并保�
   }
 })
 
-test('旧式工厂在真实会话才生成同名工具时，后开启者退出并释放自己的其他工具', async (t) => {
+test('旧式工厂在真实会话才生成同名工具时，双方保留且已注册的工具不丢失', async (t) => {
   const f = fixture(t)
   f.write(
     'first-tool',
@@ -948,14 +948,14 @@ test('旧式工厂在真实会话才生成同名工具时，后开启者退出�
   f.write('second-tool', "export function apply(ctx) { ctx.tool([{name:'orphan'},{name:'late'}]) }")
   await f.modules.sync()
   const tools = f.modules.buildTools({ sessionId: 'real', chat: { kind: 'group' } })
-  assert.deepEqual(
-    tools.map((t) => t.name),
-    ['aura-tool-late'],
-  )
+  const names = tools.map(t => t.name)
+  assert.equal(new Set(names).size, 3)
+  assert.match(names[0], /^aura-tool-late__i[0-9a-f]{24}$/)
+  assert.equal(names[1], 'aura-tool-orphan')
+  assert.match(names[2], /^aura-tool-late__i[0-9a-f]{24}$/)
   const status = f.modules.status()
-  assert.deepEqual(status.find((m) => m.id === 'first-tool').tools, ['aura-tool-late'])
-  assert.deepEqual(status.find((m) => m.id === 'second-tool').tools, [])
-  assert.equal(status.find((m) => m.id === 'second-tool').conflictWith, 'first-tool')
+  assert.deepEqual(status.find(m => m.id === 'first-tool').tools, names.slice(0, 1))
+  assert.deepEqual(status.find(m => m.id === 'second-tool').tools, names.slice(1))
 })
 
 test('已启用的社区插件先校验必填项，补齐后自动启动并重新发布能力', async (t) => {
@@ -1129,7 +1129,11 @@ test('开发工程在已运行框架中新建 TypeScript 插件、刷新、停�
   const waitFor = async (check) => {
     for (let i = 0; i < 100 && !check(); i++) await sleep(50)
   }
-  await waitFor(() => row()?.running)
+  await waitFor(() => row()?.localDevelopment)
+  assert.equal(row()?.running, null)
+  assert.equal(f.config().modules['team/sample'], undefined)
+  f.setConfig({ ...f.config(), modules: { ...f.config().modules, 'team/sample': { enabled: true } } })
+  await f.modules.sync()
   assert.equal(row()?.running, 'user', JSON.stringify(row()))
   assert.equal(row().name, '示例')
   const panel = f.modules.panelSource('team/sample')
@@ -1242,6 +1246,9 @@ test('平级开发仓库优先于安装包，跨插件 TS 依赖可重载，数�
       .map((c) => c.name)
       .sort()
   assert.ok(!f.modules.status().some((s) => s.id === 'team/ignored'))
+  assert.deepEqual(commands(), ['local'])
+  f.setConfig({ ...f.config(), modules: { ...f.config().modules, 'team/subscriber': { enabled: true } } })
+  await f.modules.sync()
   assert.deepEqual(commands(), ['first', 'local'], f.warnings.join('\n'))
   update('second')
   for (let i = 0; i < 100 && !commands().includes('second'); i++) await sleep(50)
@@ -1407,4 +1414,24 @@ test('社区生图插件通过连接探测后进入动态单选，热停用移�
   await f.modules.stop('demo-image')
   assert.equal(gen.enabled(), false)
   assert.deepEqual(await options(), base)
+})
+
+test('适配器冷启动时 Hook、根 Clash 与分组 Clash 都已经初始化', async t => {
+  const started = []
+  const record = async ctx => {
+    await Promise.resolve()
+    started.push(ctx.instanceId)
+  }
+  const f = fixture(t, { builtins: [
+    { id: 'adapter-probe', kind: 'adapter', apply(ctx) { started.push(ctx.instanceId) } },
+    { id: 'http', kind: 'service', reusable: true, apply: record },
+    { id: 'hook', apply: record },
+  ] })
+  f.setConfig({
+    ...f.config(),
+    modules: { 'adapter-probe': { enabled: true }, hook: { enabled: true }, http: { enabled: true } },
+    ext: { http: { instances: [{ id: 'child', enabled: true, detached: true, config: {} }] } },
+  })
+  await f.modules.boot()
+  assert.deepEqual(started, ['hook', 'http', 'http@child', 'adapter-probe'])
 })

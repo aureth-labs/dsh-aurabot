@@ -180,6 +180,7 @@ test('Persona teaching binds the rule and permission to the initiating message a
     }
     const ctx = {
       root: { config: { persona: { current: 'tester' }, owners: [{ platform: 'onebot', botId: 'b1', userId: 'owner' }] } },
+      chat: { providePolicy(value) { assert.deepEqual(value, { personaId: null }) } },
       prompt: { section(_, entry) { reminders.push(entry) } },
       tool(factory) { registered.push(factory) },
       provide(_name, value) { service = value },
@@ -331,8 +332,9 @@ test('Gallery module is built-in, isolated per persona, supports multi-source sa
     assert.equal(image({persona:'bob', ...item}).status, 404)
     assert.equal(image({persona:'alice', ...item}).mime, 'image/png')
     assert.throws(()=>browse({persona:'../alice'}))
-    const toolsOf = (authority) =>
+    const toolsOf = (authority, personaId) =>
       registered[0]({
+        personaId,
         chat: { chatId: 'onebot#b1/group:100', kind: 'group' },
         target: { type: 'group', id: '100', botId: 'b1', platform: 'onebot' },
         session: { authority, userId: 'u1' },
@@ -363,6 +365,12 @@ test('Gallery module is built-in, isolated per persona, supports multi-source sa
       .execute({ category: '群友女装照' })
     assert.equal(listRes.ok, true)
     assert.equal(listRes.matched, 1)
+    const otherList = await toolsOf(1, 'alice')
+      .find((t) => t.name === 'aura-tool-gallery_list')
+      .execute({ category: '群友女装照', query: '张三女装' })
+    assert.equal(otherList.personaId, 'alice')
+    assert.equal(otherList.root, aliceDir)
+    assert.equal(otherList.matched, 0)
 
     const sendRes = await memberTools
       .find((t) => t.name === 'aura-tool-gallery_send')

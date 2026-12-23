@@ -1,12 +1,14 @@
+import { withRenderTarget } from '../../src/core/module/context/execution.ts'
+import { canvasTree } from '../../src/core/config/state/files.ts'
 import { MissingVoiceRenderer } from '../../src/core/message/element/voice-element.ts'
 import { processClock } from '../../src/core/support/time/time-zone.ts'
 import { lifecycle } from './runtime/lifecycle.ts'
 import { registerBehavior } from './panel/system/behavior.ts'
 import { migrateSessionTitles } from '../modules/chat/session/ownership.ts'
-import { botAccountKey } from '../../src/core/bot/account-key.ts'
 import { createOwnerPairing } from '../../src/core/bot/owner-pairing.ts'
 import { createIdentityDirectory } from '../../src/core/store/identity.ts'
 import { createBotProfiles } from '../../src/core/store/bot-profiles.ts'
+import { createSessionStore } from '../modules/chat/store/sessions.ts'
 import { createChatEngines, createChatHub } from './runtime/chat-engine.ts'
 import { createPluginJournal } from './runtime/journal.ts'
 import { createOutboundRuntime } from './runtime/outbound.ts'
@@ -51,6 +53,8 @@ import { randomUUID } from 'node:crypto'
 import {
   loadConfig,
   commitConfig,
+  commitGroupClone,
+  commitNewInstance,
   publicConfig,
   ownerAuthorizationRevision,
 } from '../../src/core/config/index.ts'
@@ -75,7 +79,8 @@ import { roomOf } from '../../src/core/bot/room.ts'
 import { childGuard, hostProgram, toolDenial } from '../modules/chat/subagent/policy.ts'
 import { listHostModels } from '../../src/core/llm/catalog.ts'
 import { credentialFailure, resetModelAvailability } from '../../src/core/llm/availability.ts'
-import { defaultModel, type AskModelOptions } from '../../src/core/llm/index.ts'
+import { chatPolicy } from '../../src/core/module/context/chat-policy.ts'
+import { askModel, defaultModel, type AskModelOptions } from '../../src/core/llm/index.ts'
 import { sandboxAdapterId } from '../../src/core/bot/sandbox.ts'
 import { acceptsInbound } from '../../src/chat/inbound/filter/global-access.ts'
 import { ownerRoom, isOwnerOf, ownerId, setOwnerBots } from '../../src/core/config/owners.ts'
@@ -100,6 +105,7 @@ import {
   personaNow,
 } from '../../src/persona/personas.ts'
 import { readLook, lookReferences, appearanceBlock } from '../../src/persona/persona-look.ts'
+import { initialSwitches, restorePolicy } from '../../src/core/module/kernel/sources.ts'
 import { createModules, API_VERSION } from '../../src/core/module/index.ts'
 import { createCommunity } from '../../src/core/module/market/community.ts'
 import { proxyOptions } from '../../src/core/config/github-mirrors.ts'
@@ -189,12 +195,12 @@ function startAuraBot(ctx) {
   let modsReady = false
 
   try {
-    const restored = applyPendingRestore()
+    const restored = applyPendingRestore(Date.now(), restorePolicy(BUILTINS))
     if (restored) log.info(`已恢复备份：${restored} 个文件，原来的文件在 backups/ 里留了底`)
   } catch (error) {
     log.error('恢复备份失败：', error.message)
   }
-  let cfg = loadConfig()
+  let cfg = loadConfig(restorePolicy(BUILTINS), initialSwitches(BUILTINS))
   const serverTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
   const setTimeZone = processClock()
   ctx.effect(() => {
@@ -237,13 +243,12 @@ function startAuraBot(ctx) {
     getConfig().security && getConfig().security.ssrfMode === 'loose' ? 'loose' : 'strict',
   )
   const secrets = () => {
-    registerSecret(cfg.voice?.fishApiKey)
-    for (const pool of Object.values(cfg.voice?.keyPools || {})) {
-      for (const account of pool.accounts || []) registerSecret(account.apiKey)
-    }
-    for (const entry of Object.values(cfg.botOverrides?.voice || {})) {
-      const vc: Record<string, any> = entry?.config || {}
+    const extraVoices = cfg.ext?.voice?.instances
+    for (const vc of [cfg.voice, ...(Array.isArray(extraVoices) ? extraVoices.map(row => row?.config) : [])]) {
+      if (!vc) continue
       registerSecret(vc.fishApiKey)
+      registerSecret(vc.asrApi?.apiKey)
+      registerSecret(vc.asrApi?.modelscopeToken)
       registerSecret(vc.volcano?.apiKey)
       registerSecret(vc.minimax?.apiKey)
       registerSecret(vc.breeze?.key)
@@ -263,7 +268,7 @@ function startAuraBot(ctx) {
   const setConfig = (next, seededPlugin?: string) => {
     const before = cfg
 
-    cfg = commitConfig(migrateBilibiliSessions(next), before)
+    cfg = commitConfig(migrateBilibiliSessions(next), before, mods?.isReusable)
     setTimeZone(cfg.timeZone)
     if (before.timeZone !== cfg.timeZone) mods?.rescheduleCron()
     hub?.recheckTasks?.()
@@ -315,6 +320,10 @@ function startAuraBot(ctx) {
           const prior = { ...before.ext }
           if (seededPlugin) prior[seededPlugin] = after[seededPlugin]
           for (const id of started) prior[id] = after[id]
+          if (moduleChanges.some(id => id === 'filter' || !nextModules[id]) ||
+              Object.keys(prior).some(id => Array.isArray(prior[id]?.instances) &&
+                (!Array.isArray(after[id]?.instances) || prior[id].instances.length !== after[id].instances.length)) ||
+              JSON.stringify(before.ext?.filter) !== JSON.stringify(after.filter)) await mods.refreshGroups()
           await mods.reloadOnConfigChange(prior, after)
           if (globalChange) await mods.sync()
           else if (moduleChanges.length) await mods.syncSelected(moduleChanges)
@@ -346,6 +355,8 @@ function startAuraBot(ctx) {
   }
   variable('aurabot_system', () => rewrite('system', aurabotSystemPrompt()))
   variable('aurabot_persona', () => {
+    const policy = chatPolicy.getStore()
+    if (policy ? !policy.personaInstance : !mods?.services.get('persona')) return ''
     const id = resolvePersonaId(personaNow(cfg))
     return rewrite('persona', currentPersonaText(id) + appearanceBlock(id))
   })
@@ -380,7 +391,9 @@ function startAuraBot(ctx) {
   const messageFeed = createMessageFeed(() => getConfig().local.ffmpegPath)
   onRunning(() => messageFeed.clear, '实时消息')
   const sendEvents = createSendEvents(
-    (name, data) => mods?.claim(name, data) ?? Promise.resolve(false),
+    (name, data) => mods && !mods.canSend(data)
+      ? Promise.resolve(true)
+      : mods?.claim(name, data) ?? Promise.resolve(false),
     async (name, data) => {
       messageFeed.sent(data)
       try {
@@ -413,6 +426,27 @@ function startAuraBot(ctx) {
     getConfig,
     personaMemoryRuntime,
     engines: () => engines,
+    matching: input => (mods?.chatInstances() ?? []).filter(item => mods.accepts(item.key, input)),
+    basic: session => {
+      const selected = mods?.basicPolicy(session)
+      if (!selected) return
+      const { policy, lifetime } = selected
+      if (!policy.modelInstance) {
+        log.warn('没有可响应的模型，请在当前分组或上级分组启用模型插件')
+        return Promise.resolve()
+      }
+      const account = session.bot.selfId
+      const persona = policy.personaInstance ? policy.personaId || cfg.persona.current : ''
+      return askModel(ctx, {
+        cfg, text: session.content, system: persona ? currentPersonaText(persona) : '',
+        model: policy.model, signal: lifetime,
+      }).then(async text => {
+        if (!text?.trim() || lifetime?.aborted || session.bot.selfId !== account ||
+            adapterRegistry.get(session.bot.id, session.bot.platform) !== session.bot ||
+            mods?.basicPolicy(session)?.policy.signature !== policy.signature) return
+        await session.send(text)
+      }).catch(error => { if (!lifetime?.aborted) log.warn('基础问答失败', error.message) })
+    },
     claimReply: (chat, userId, text) =>
       dangerGuard?.handleReply(chat, userId, text) ||
       approvalRelay?.handleReply(chat, userId, text),
@@ -433,15 +467,17 @@ function startAuraBot(ctx) {
       hasListeners: (event) => mods?.hasListeners(event) ?? false,
       emitAsync: (event, data) => mods?.emitAsync(event, data) ?? Promise.resolve(),
       sendEvents,
+      acceptsGroup: input => mods?.accepts(undefined, input) ?? true,
+      canSend: input => mods?.canSend(input) ?? true,
       onReceive: messageFeed.receive,
       beforeMessage: (bot, message) => {
         if (message.userId !== bot.selfId) messageCounts.stats.bump('received')
         return gateway.beforeMessage(bot, message)
       },
       beforeEvent: (event, data, bot, enqueue) =>
-        mods?.has('chat') ? gateway.beforeEvent(event, data, bot, enqueue) : undefined,
+        gateway.beforeEvent(event, data, bot, enqueue),
       respond: (session) => {
-        const claimed = mods?.has('chat') && gateway.respond(session, adapterRegistry)
+        const claimed = withRenderTarget(session, () => gateway.respond(session, adapterRegistry))
         return claimed ? claimed.result : mods?.emitAsync('llm', session)
       },
     })
@@ -450,20 +486,6 @@ function startAuraBot(ctx) {
     adapterRegistry.onChange(() => {
       const liveConnections = adapterRegistry.connections()
       void botProfiles.sync(liveConnections)
-      const models = cfg.chatModels
-      if (!models || !Object.keys(models.pendingBots).length) return
-      const pendingBots = { ...models.pendingBots }
-      const bots = { ...models.bots }
-      let bound = false
-      for (const row of liveConnections) {
-        const account = botAccountKey(row)
-        if (row.status !== 'online' || !account || !Object.hasOwn(pendingBots, row.instance))
-          continue
-        bots[account] ??= pendingBots[row.instance]
-        delete pendingBots[row.instance]
-        bound = true
-      }
-      if (bound) setConfig({ ...cfg, chatModels: { ...models, bots, pendingBots } })
     }),
   )
   onRunning(() => botRegistry.on('online', (bot) => mods?.emit('bot/online', bot)))
@@ -479,8 +501,7 @@ function startAuraBot(ctx) {
   async function listModels() {
     if (!runtime || !cfg.enabled) return []
     const current = runtime
-    const catalog = mods?.services.get('llm')?.config?.model
-    const out = catalog ? await catalog.list() : await listHostModels(ctx)
+    const out = await listHostModels(ctx)
     if (current.signal.aborted) return []
     modelCache = out
     return out
@@ -524,9 +545,11 @@ function startAuraBot(ctx) {
     }
   }
   const tts = {
+    canRender: input => mods?.hasRenderer('voice', input) ?? false,
+    renderInTransport: () => true,
     speak: async (text, opts?) => {
-      const v = mods?.services.get('voice')
-      if (!v?.speak) throw new MissingVoiceRenderer('没有插件提供 voice 服务（语音插件关着？）')
+      const v = mods?.use('voice')
+      if (!v?.speak) throw new MissingVoiceRenderer('当前没有语音渲染器')
       return v.speak(text, opts)
     },
   }
@@ -546,8 +569,14 @@ function startAuraBot(ctx) {
     registry: botRegistry,
     log: logger.child('chat'),
     ownerChat: () => ownerRoom(getConfig()),
-    create: (bot, scope) =>
+    instances: () => mods?.chatInstances() ?? [],
+    modules: () => mods, getConfig,
+    configured: () => mods?.configuredChats() ?? [],
+    dsh: ctx,
+    openStore: (instance, scope) => createSessionStore({ getConfig, scope, instance }),
+    create: (bot, scope, binding) =>
       createChatHub({
+        binding,
         recentSent,
         bot,
         scope,
@@ -645,7 +674,6 @@ function startAuraBot(ctx) {
     outbound,
     ask: generate,
 
-    tts,
     listModels,
     defaultModel: () => defaultModel(ctx, { model: {} }),
     http: { body: readBody, raw: readRaw, query, send },
@@ -688,13 +716,25 @@ function startAuraBot(ctx) {
     ctx,
     core,
     deliverModule,
-    chatLog: createPluginJournal(hub),
+    chatLog: createPluginJournal(engines.journalFor),
     isRunning: () => Boolean(runtime),
     getConfig,
     setConfig,
     logger,
     version: VERSION,
     builtins: BUILTINS,
+    readGroups: canvasTree,
+    writeGroups: canvasTree,
+    insertInstance(request, reusable) {
+      const { config, uuid } = commitNewInstance(request, reusable)
+      cfg = config
+      return uuid
+    },
+    copyGroup(request, catalog) {
+      const { config, summary } = commitGroupClone(request, catalog)
+      if (config) cfg = config
+      return summary
+    },
     personaMemoryRuntime,
     initialServices: {
       dialogue,
@@ -936,6 +976,12 @@ function startAuraBot(ctx) {
       },
   })
   onRunning(() => mods.listen('bot/online', () => flushOutbox()))
+  onRunning(() => botRegistry.on('online', bot => {
+    if (modsReady) engines.restoreTasks(bot)
+  }))
+  onRunning(() => mods.listen('module/start', (id, key) => {
+    if (modsReady && id === 'chat') engines.restoreTasks(undefined, key)
+  }))
   async function restorePending(signal: AbortSignal) {
     const left = []
     for (const id of pendingModules()) {
@@ -968,6 +1014,7 @@ function startAuraBot(ctx) {
     }
     if (current.signal.aborted) return
     modsReady = true
+    engines.restoreTasks()
     wirePolicySources()
     bridge.refresh()
     if (cfg.debug)
@@ -1089,6 +1136,7 @@ function startAuraBot(ctx) {
       ok: true,
       version: VERSION,
       serverTimeZone,
+      serverTime: Date.now(),
       sourceCheckout: process.env.AURABOT_DEV === '1',
       startedAt: STARTED_AT,
       apiVersion: API_VERSION,
@@ -1122,11 +1170,11 @@ function startAuraBot(ctx) {
       voice: { edgeInstalled: use('voice')?.edgeInstalled?.() ?? false },
       ...(includeDiagnostics && { song: use('song')?.status?.() ?? null }),
       sessions: hub.sessions(),
+      ...(includeDiagnostics && { chatInstanceSessions: engines.instanceSessions() }),
       sessionHealth: hub.sessionHealth(),
       workspaceDir: workspaceDirOf(cfg),
       workspaceReal: realWorkspace(workspaceDirOf(cfg)),
       personas: listPersonas(),
-      profileServices: mods.services.catalogue(),
       persona: {
         current: cfg.persona.current,
       },
@@ -1372,6 +1420,7 @@ function startAuraBot(ctx) {
     bridge,
   })
   registerPersonaRoutes({
+    usesPersona: id => mods?.usesPersona(id) ?? false,
     http,
     ctx,
     generate,
@@ -1403,6 +1452,8 @@ function startAuraBot(ctx) {
   registerLocalRoutes({ http, local, openFolder, getConfig })
   registerContributors({ http, log })
   registerModuleRoutes({
+    waitPlugins: () => pluginConfigApplied,
+    directory,
     bots: botRegistry,
     http,
     mods,

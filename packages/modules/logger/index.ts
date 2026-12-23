@@ -5,7 +5,6 @@ import { createArchive } from './archive.ts'
 
 export { Config, Config as config } from './config.ts'
 export const name = '日志'
-export const botScoped = false
 export const usage =
   '选择日志级别，查看对应的运行记录。排查插件启动问题时，可按插件名查找出错前后的消息。'
 export const version = '3.0.0'

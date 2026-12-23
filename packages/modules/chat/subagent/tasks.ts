@@ -1,3 +1,4 @@
+import { originalToolName } from '../../../../src/tools/instance.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
@@ -23,6 +24,7 @@ const labels: Record<State, string> = {
   failed: '失败', cancelled: '已取消', timeout: '超时', interrupted: '中断',
 }
 export interface Task extends Collaboration {
+  route?: string
   id: string
   child: string
   sid: string
@@ -64,9 +66,29 @@ const summary = (t: Task) =>
     active(t) ? '已用 ' + Math.floor((Date.now() - t.created) / 1000) + ' 秒 ' + (t.progress || '') :
       t.evidence.slice(0, 600), t.cleanup, t.next && '后续任务 ' + t.next].filter(Boolean).join(' · ')
 
-export function createTasks({ scope, getConfig, botOf, dsh, rankOf, current, wake, sendFile, log, buildTools = undefined, collaboration = undefined }) {
+export function taskFile(scope: { platform: string; botId: string }, instance = '') {
   const key = createHash('sha256').update(JSON.stringify([scope?.platform, scope?.botId])).digest('hex')
-  const file = dataDir('modules-data', 'chat', 'tasks', key + '.json')
+  return dataDir('modules-data', 'chat', ...(instance ? ['instances', instance] : []), 'tasks', key + '.json')
+}
+
+// 仅在接入账号、恢复分组或启动时检查，空队列和已完成的历史记录无需创建引擎。
+export function hasPendingTasks(scope: { platform: string; botId: string }, instance?: string) {
+  const file = taskFile(scope, instance)
+  const pending = (path: string, match: (row: any) => boolean) => {
+    if (!existsSync(path)) return false
+    try {
+      return JSON.parse(readFileSync(path, 'utf8')).some(match)
+    } catch {
+      // 交给任务模块报告损坏并阻止覆盖。
+      return true
+    }
+  }
+  return pending(file + '.schedules', () => true) ||
+    pending(file, row => active(row) || row.notice === 'pending' || row.notice === 'sending')
+}
+
+export function createTasks({ scope, instance = '', getConfig, botOf, dsh, rankOf, current, wake, sendFile, log, buildTools = undefined, collaboration = undefined }) {
+  const file = taskFile(scope, instance)
   const jobs = new Map<string, Task>()
   const live = new Map<string, Live>()
   const notifying = new Set<string>()
@@ -85,11 +107,11 @@ export function createTasks({ scope, getConfig, botOf, dsh, rankOf, current, wak
     }
   }
   const service = () => dsh.get?.('subagents') ?? dsh.subagents
-  function eligible(t: Pick<Task, 'room' | 'user' | 'login' | 'sid' | 'rank' | 'scope'>) {
+  function eligible(t: Pick<Task, 'room' | 'user' | 'login' | 'sid' | 'rank' | 'scope' | 'route'>) {
     const bot = botOf()
     const target = targetForAccount(t.room, bot)
     const cfg = getConfig()
-    if (stopped || !target || !bot?.selfId || bot.selfId !== t.login || !current(t.room, t.sid) ||
+    if (stopped || !target || !bot?.selfId || bot.selfId !== t.login || !current(t.room, t.sid, t) ||
         !inRange(cfg.adapterRanges?.[target.botId], target.type, target.id) ||
         !checkAllowed(cfg, { kind: target.type, groupId: target.id, channelId: target.id,
           platform: target.platform, botId: target.botId, userId: t.user }).allowed) return false
@@ -314,7 +336,7 @@ export function createTasks({ scope, getConfig, botOf, dsh, rankOf, current, wak
     const id = randomUUID().slice(0, 12)
     const created = Date.now()
     const ms = (cfg.delegatedTaskMinutes || 180) * 60000
-    const t: Task = { id, room, user, sid, rank, scope: accessMode, login: botOf().selfId,
+    const t: Task = { id, room, user, sid, rank, route: ctx.route, scope: accessMode, login: botOf().selfId,
       scopedChanges: previous?.scopedChanges,
       instruction: goal, filename, scheduleId: ctx.scheduleId ?? previous?.scheduleId, previous: previous?.id, created, deadline: created + ms,
       state: 'starting', evidence: '', notice: 'none', child: randomUUID() }
@@ -333,6 +355,7 @@ export function createTasks({ scope, getConfig, botOf, dsh, rankOf, current, wak
     const allowPlugin = (name: string) => {
       if (!name.startsWith('aura-tool-') || t.scopedChanges) return false
       const current = getConfig()
+      name = originalToolName(name)
       const tool = stripAuraToolPrefix(name)
       if (!permitsTool(current, rank, tool)) return false
       if (tool === 'load_tools') return true
@@ -418,8 +441,8 @@ export function createTasks({ scope, getConfig, botOf, dsh, rankOf, current, wak
     return { ok: true, id, message: '已接单 ' + id + '，正在后台派发。现在结束本轮，不要等待或轮询。' }
   }
 
-  const owned = (room, sid, user) => [...jobs.values()].filter(t =>
-    t.room === room && t.user === user && t.sid === sid && t.login === botOf()?.selfId)
+  const owned = ({ room, sid, user, route }) => [...jobs.values()].filter(t =>
+    t.room === room && t.user === user && t.sid === sid && t.route === route && t.login === botOf()?.selfId)
 
   async function steer(t: Task, goal: string, label = '发起人补充', scoped = false) {
     const run = live.get(t.id)
@@ -482,7 +505,7 @@ export function createTasks({ scope, getConfig, botOf, dsh, rankOf, current, wak
         if (damaged && action !== 'cancel' && action !== 'status')
           throw Error('任务记录读写异常，已暂停派遣，请主人查看聊天模块日志。')
         if (!ctx) throw Error('本轮没有可核验的任务发起人。')
-        const { room, sid, user, review } = ctx
+        const { room, user, review } = ctx
         if (review && plans.get(review)) {
           if (action !== 'start' || (id && id !== review)) throw Error('定时触发仅能执行本次既定任务')
           const plan = plans.take(review)
@@ -494,7 +517,7 @@ export function createTasks({ scope, getConfig, botOf, dsh, rankOf, current, wak
           return plans.manage(ctx, { action, id, goal, cron, at })
         if (action === 'start')
           return start(ctx, String(goal || ''), filename ? String(filename) : undefined)
-        const rows = owned(room, sid, user).filter(t => !id || t.id === id)
+        const rows = owned(ctx).filter(t => !id || t.id === id)
         if (action === 'status') return { ok: true, message: rows.slice(-10).reverse().map(summary).join('\n') || '没有对应的任务' }
         const restarting = action === 'resume' || action === 'retry'
         const matches = rows.filter(t => {

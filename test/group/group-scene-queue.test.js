@@ -1,3 +1,4 @@
+import { chatPolicy } from '../../src/core/module/context/chat-policy.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { normalize } from '../../src/core/config/index.ts'
@@ -9,7 +10,7 @@ const chat = { kind: 'group', chatId: 'room', groupId: '1' }
 const scope = 'scope'
 const photo = { type: 'image', mediaType: 'image/png', data: 'cGhvdG8=' }
 
-function harness(t, { read, submit, history = [] } = {}) {
+function harness(t, { read, submit, history = [], mustMaxPerHour = 1 } = {}) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 })
   const rows = [],
     calls = [],
@@ -24,7 +25,7 @@ function harness(t, { read, submit, history = [] } = {}) {
     groupMusts: new Map(),
     groupInterjects: new Map(),
   }
-  const config = normalize({ group: { mustMaxPerHour: 1 } })
+  const config = normalize({ group: { mustMaxPerHour } })
   const prompt = createGroupPromptBuilder({
     ...groups,
     groupBuf: new Map([[chat.chatId, rows]]),
@@ -307,4 +308,21 @@ test('群聊同话题的普通补充不取消思考，另一位群友直接唤�
   assert.equal(calls[0].turn.delivery.signal.aborted, true)
   hold.resolve()
   await tick(1000)
+})
+
+test('同群同话题在排序切换后拆成两轮，提交沿用各自入队时的策略', async t => {
+  const commits = []
+  const { say, tick, calls, errors } = harness(t, {
+    mustMaxPerHour: 5,
+    submit: turn => commits.push([turn.policy, chatPolicy.getStore()?.signature]),
+  })
+  chatPolicy.run({ signature: 'game' }, () => say('1', '甲', '第一轮', { waitMs: 10 }))
+  chatPolicy.run({ signature: 'friend' }, () => say('2', '甲', '第二轮', { waitMs: 20 }))
+  await tick(11)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].turn.sourceIds, ['1'])
+  await tick(12)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(commits, [['game', 'game'], ['friend', 'friend']])
+  assert.deepEqual(calls[1].turn.sourceIds, ['2'])
 })

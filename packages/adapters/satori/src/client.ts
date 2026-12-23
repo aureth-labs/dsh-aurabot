@@ -1,3 +1,4 @@
+import { executingPlugin, runPlugin } from '../../../../src/core/module/context/execution.ts'
 import { standaloneTimers } from '../../../../src/core/module/kernel/scheduler.ts'
 import type { AdapterRuntime } from '../../../../src/types/adapter/adapter.ts'
 
@@ -110,6 +111,8 @@ export function satoriEndpoints(endpoint: string): Endpoints {
 }
 
 export class SatoriClient {
+  // 查询和发送可能来自其他分组，网关凭据与连接始终使用适配器自己的出口。
+  private readonly owner = executingPlugin()
   private readonly options: SatoriClientOptions
   private readonly endpoints: Endpoints
   private socket: WebSocket | null = null
@@ -176,11 +179,11 @@ export class SatoriClient {
     if (platform) headers['satori-platform'] = platform
     if (selfId) headers['satori-user-id'] = selfId
 
-    const response = await fetch(`${this.endpoints.http}/v1/${route}`, {
+    const response = await runPlugin(this.owner, () => fetch(`${this.endpoints.http}/v1/${route}`, {
       method: 'POST',
       headers,
       body: JSON.stringify(params ?? {}),
-    })
+    }))
     const text = await response.text()
     if (!response.ok) throw new SatoriHttpError(response.status, route, text)
     let body: Record<string, any> = {}
@@ -209,7 +212,7 @@ export class SatoriClient {
         error ? reject(error) : resolve(logins ?? [])
       }
 
-      const socket = new this.WebSocketImpl(this.endpoints.ws)
+      const socket = runPlugin(this.owner, () => new this.WebSocketImpl(this.endpoints.ws))
       this.socket = socket
       this.cancelHandshake = () => finish(new Error('Satori 连接已关闭'))
 

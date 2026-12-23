@@ -29,11 +29,14 @@ export function apply(ctx, config) {
   })
   ctx.scheduler.every('预约提醒', '5s', () => purpose.tickAppointments())
   ctx.scheduler.every('主动私聊', '60s', () => purpose.tick())
-  const ownerEngine = ({ chat, target }) => {
+  const sameChat = ({ target, chatInstance }) =>
+    !chatInstance || !ctx.chat.backgroundScope || (!!target && ctx.chat.backgroundScope(target)?.chat === chatInstance)
+  const ownerEngine = ({ chat, target, chatInstance }) => {
     if (
       isSandboxBot(target) ||
       chat?.kind !== 'private' ||
       target?.type !== 'private' ||
+      !sameChat({ target, chatInstance }) ||
       String(chat.userId) !== target.id ||
       !(
         ctx.services.get('identity-directory')?.level({
@@ -193,7 +196,7 @@ export function apply(ctx, config) {
     return { ok: true, targets: purpose.targets(), preview: engine && (await engine.preview()) }
   })
   ctx.prompt.context('drives', (where) => {
-    if (where.chat.kind === 'system') return ''
+    if (where.chat.kind === 'system' || !sameChat(where)) return ''
     return (where.target && purpose.select(where.target))?.drivesRule() || ''
   })
   return purpose

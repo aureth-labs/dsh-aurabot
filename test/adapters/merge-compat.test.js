@@ -125,7 +125,7 @@ function setup(t, { config = {}, brain = async () => '', hooks = {}, buildTools 
     hub.dispose()
     fake.dispose()
   })
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   let messageId = 0
   const send = async (text = '你好', message) => {
     await hub.onMessage({
@@ -169,7 +169,7 @@ test('按聊天选模与视觉降级共存（含模块覆盖、手动声明和�
       const s = setup(t, {
         config: {
           model: { provider: 'p', model: c.global, vision: c.vision || 'auto' },
-          chatModels: { privates: { [OWNER]: { provider: 'p', model: c.selected } } },
+          chatModels: { privateDefault: { provider: 'p', model: c.selected } },
         },
         hooks: c.hook ? { model: () => ({ provider: 'p', model: c.hook }) } : {},
       })
@@ -185,7 +185,7 @@ test('聊天选模后思考强度仍按实际模型能力收敛', async (t) => {
   const s = setup(t, {
     config: {
       chatModels: {
-        privates: { [OWNER]: { provider: 'p', model: 'reason', reasoningEffort: 'max' } },
+        privateDefault: { provider: 'p', model: 'reason', reasoningEffort: 'max' },
       },
     },
   })
@@ -194,7 +194,7 @@ test('聊天选模后思考强度仍按实际模型能力收敛', async (t) => {
   assert.deepEqual(s.agent().selection, { provider: 'p', model: 'reason', reasoningEffort: 'low' })
   s.set({
     chatModels: {
-      privates: { [OWNER]: { provider: 'p', model: 'blind', reasoningEffort: 'high' } },
+      privateDefault: { provider: 'p', model: 'blind', reasoningEffort: 'high' },
     },
   })
   await s.send('切换')
@@ -325,17 +325,12 @@ test('长任务超过四分钟仍在运行时，私聊补充等待原轮结束�
   a.steer = async (msg) => {
     a.steered.push(msg)
   }
-  const now = Date.now
-  try {
-    Date.now = () => now() + 5 * 60_000
-    await s.send('还要补充')
-    await settle()
-    assert.equal(a.steered.length, 0)
-    assert.match(s.hub.lastTextOf(a.id), /^开始长任务/)
-    assert.equal(s.fake.agents.size, 1)
-  } finally {
-    Date.now = now
-  }
+  t.mock.timers.tick(5 * 60_000)
+  await s.send('还要补充')
+  await settle()
+  assert.equal(a.steered.length, 0)
+  assert.match(s.hub.lastTextOf(a.id), /^开始长任务/)
+  assert.equal(s.fake.agents.size, 1)
   work.resolve('')
   await settle()
   assert.match(s.fake.turns.at(-1).userText, /还要补充/)
@@ -367,7 +362,7 @@ test('群聊图片直接投递给该群的最终模型，长任务不扩权', as
           group: { ownerTools: 'off' },
           inboundAccess: { groups: [{ platform: 'qq', id: '777' }] },
           model: { provider: 'p', model: model === 'see' ? 'blind' : 'see' },
-          chatModels: { groups: { 777: { provider: 'p', model } } },
+          chatModels: { groupDefault: { provider: 'p', model } },
         },
       })
       await s.hub.onMessage({

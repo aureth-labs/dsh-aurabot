@@ -1,17 +1,16 @@
 import { createHash } from 'node:crypto'
 import { targetOfRoom } from '../../../../../src/core/bot/room.ts'
 import { isOwnerRoom, isSandboxRoom } from '../../../../../src/core/config/owners.ts'
-import { profileFor } from '../../../../../src/core/config/runtime-profiles.ts'
 import { boundPersona } from '../../../../../src/persona/bindings.ts'
 import { checkAllowed } from '../../../../../src/chat/policy/rules/access.ts'
 
-export function observationScope(cfg, chatId: string) {
+export function observationScope(cfg, chatId: string, identity?: string) {
   const target = targetOfRoom(chatId)
   if (!target || isSandboxRoom(chatId)) return ''
   if (target.type === 'private' && !isOwnerRoom(cfg, chatId)) return ''
   if (!checkAllowed(cfg, { chatId, kind: target.type, groupId: target.type === 'group' ? target.id : '',
     userId: target.type === 'private' ? target.id : '', channelId: target.id }).allowed) return ''
-  return JSON.stringify([chatId, boundPersona(cfg, target), profileFor(cfg, target)?.id || ''])
+  return JSON.stringify([chatId, identity || boundPersona(cfg, target)])
 }
 
 const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')

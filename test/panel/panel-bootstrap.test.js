@@ -156,6 +156,34 @@ const jsonOf = async (path) => (await fake.call(path)).json()
 
 import { registerBootstrap } from '../../packages/app/panel/system/bootstrap.ts'
 
+test('分组只读目录按 UUID 定位持久化配置，不返回插件设置、凭据和本机路径', async () => {
+  const result = await callRaw('/modules/tree')
+  assert.equal(result.status, 200)
+  const data = result.json
+  assert.ok(data.ok)
+  assert.ok(data.groups.some(group => group.id === data.rootId && group.parentId === null))
+  assert.equal(data.instances.some(row => row.moduleId === 'filter'), false)
+  assert.ok(!data.instances.some(row => row.moduleId === 'server-satori'))
+  for (const [moduleId, value] of [['adapter-sandbox', true], ['chat', true], ['imagegen', false]]) {
+    const matches = data.instances.filter(row => row.moduleId === moduleId)
+    assert.equal(matches.length, 1)
+    assert.equal(matches[0].enabled, value)
+  }
+  for (const instance of data.instances) {
+    assert.ok(data.groups.some(group => group.id === instance.groupId))
+    assert.ok(data.packages.some(pkg => pkg.id === instance.packageId))
+    const { enabled, label, ...identity } = instance
+    if (enabled !== undefined) assert.equal(typeof enabled, 'boolean')
+    if (label !== undefined) assert.equal(typeof label, 'string')
+    assert.deepEqual(Object.keys(identity).sort(), ['groupId', 'id', 'instance', 'moduleId', 'order', 'packageId'])
+  }
+  assert.doesNotMatch(result.raw(), /apiKey|wsToken|settings|userDir|packageDir/)
+  assert.equal((await callRaw('/modules/tree', { body: {} })).json.ok, false)
+  const chat = api.modules.status().find(item => item.id === 'chat')
+  assert.equal(chat.scoped, true)
+  assert.equal(chat.reusable, true)
+})
+
 test('面板开关、测试按钮和业务调用各自按实际请求更新可用性', async () => {
   const calls = globalThis.__aurabotProbeMeter
   const toggle = (enabled) =>
@@ -165,7 +193,11 @@ test('面板开关、测试按钮和业务调用各自按实际请求更新可�
   await toggle(false)
   assert.equal(calls.real, 0)
   assert.equal((await toggle(true)).json.ok, true)
-  assert.deepEqual(api.modules.status().find((m) => m.id === 'voice')?.renderers?.reply, ['voice'])
+  const voice = () => api.modules.status().find(m => m.id === 'voice')
+  assert.deepEqual(voice()?.renderers?.components, ['voice'])
+  assert.equal(voice()?.renderers?.reply, undefined)
+  assert.equal(api.modules.services.get('voice'), null)
+  assert.equal(api.modules.services.get('tts'), null)
   const components = () => api.modules.status().find((m) => m.id === 'metered-service')?.renderers?.components
   assert.deepEqual(components(), ['meter-demo'])
   assert.equal(calls.real, 1)

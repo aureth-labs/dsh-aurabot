@@ -84,3 +84,76 @@
 .ab-root[data-scheme] :is(.ab-badge.ok,.ab-pill.ok,.ab-service-ready){color:var(--ok);background:var(--ok-bg);border-color:var(--ok)}.ab-root[data-scheme] :is(.ab-pill.warn,.ab-badge.warn){color:var(--warn);background:var(--warn-bg)}.ab-root[data-scheme] :is(.ab-pill.err,.ab-badge.err){color:var(--err);background:var(--err-bg)}
 .v2-preview,.ab-root[data-scheme] :is(.ab-card,.ab-topbar,.v2-nav){transition:background-color 110ms,color 110ms}
 @media(prefers-reduced-motion:reduce){.ab-root *,.ab-root *:before,.ab-root *:after,.ab-root:before,.ab-root:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* Runtime groups keep long labels on one line and cap indentation on narrow screens. */
+.ab-root .v2-nav .v2-folder .v2-group-head { position:relative; gap:1px }
+.ab-root .v2-nav .v2-folder .v2-group-head>button:first-child,
+.ab-root .v2-nav .v2-item[data-canvas-id]>button:first-child { min-width:0; flex:1 }
+.ab-root .v2-nav .v2-folder .v2-label { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.ab-root .v2-nav .v2-folder { position:relative }
+.ab-root .v2-nav .v2-folder[data-deep]>.v2-folder-body { border-left:0; padding-left:0 }
+.ab-root .v2-nav .v2-folder-body { border-left:1px solid var(--hair2); padding-left:3px }
+.ab-root .v2-nav .v2-folder[data-paused] :is(.v2-item,.v2-group-head) { opacity:.52 }
+.ab-root .v2-nav .v2-folder .v2-symbol { touch-action:none; cursor:grab }
+.ab-root .v2-nav [data-insert=inside] { background:var(--acc-wash); outline:2px solid var(--acc); outline-offset:-2px; border-radius:9px }
+.ab-root .v2-nav [data-insert=inside]::before { display:none }
+.ab-root .v2-nav [data-canvas-id] { user-select:none; -webkit-touch-callout:none }
+@media (prefers-reduced-motion:no-preference) {
+  .ab-root .v2-nav .v2-drag-ghost { transition:top 70ms cubic-bezier(.22,1,.36,1) }
+  .ab-root .v2-nav [data-canvas-id] { transition:background-color .13s,opacity .13s }
+}
+
+.ab-group-picker .ab-picker-heading,.ab-group-picker .ab-picker-list button { display:flex; align-items:center; justify-content:space-between; gap:12px }
+.ab-group-picker .ab-picker-heading h3 { margin:0; overflow-wrap:anywhere }
+.ab-group-picker .ab-picker-heading { margin-bottom:12px }
+.ab-group-picker button { cursor:pointer; border:none; color:inherit; font:inherit; background:transparent; text-align:left; padding:8px 10px; border-radius:8px }
+.ab-group-picker button:disabled { opacity:.55; cursor:default }
+.ab-group-picker button:enabled:hover { background:var(--acc-wash) }
+.ab-group-picker .ab-picker-list { margin-top:12px; max-height:48dvh; overflow:auto; overscroll-behavior:contain }
+.ab-group-picker .ab-picker-list button { width:100% }
+.ab-group-picker .ab-picker-list small { display:block; color:var(--ab-sub); overflow-wrap:anywhere }
+.ab-group-picker .ab-picker-list button>small { flex:none }
+.ab-group-picker .ab-picker-list span { overflow-wrap:anywhere; min-width:0 }
+
+.ab-rule,.ab-condition,.ab-operands{display:grid;min-width:0;gap:10px;grid-template-columns:minmax(0,1fr);justify-items:start;width:100%}
+.ab-condition-row,.ab-condition>.ab-condition{padding-left:10px;border-left:2px solid var(--hair2);box-sizing:border-box}
+.ab-condition-row,.ab-predicate,.ab-operands>div,.ab-target-picker,.ab-condition-actions{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;min-width:0;width:100%}
+.ab-predicate>.ab-operands,.ab-condition-row>.ab-condition,.ab-operands .ab-target-picker{flex:1 1 280px}
+.ab-target-picker>.ab-sel{flex:1 1 138px;min-width:0;max-width:100%}
+.ab-target-picker small,.ab-rule small{flex-basis:100%;color:var(--sub);line-height:1.6}
+.ab-rule .ab-input{min-width:0;width:100%;max-width:22rem}
+
+/* 分组详情与插件工具栏沿用宿主主题变量。 */
+.ab-root .v2-nav .v2-folder .v2-group-head>button.v2-folder-toggle {
+  flex:0 0 26px; width:26px; min-height:34px; padding:0; justify-content:center;
+}
+.ab-root .v2-folder-toggle svg { width:15px; height:15px }
+.ab-root .v2-folder-toggle[aria-expanded=true] svg { transform:rotate(90deg) }
+.ab-root .v2-nav .v2-folder-link {
+  display:flex; align-items:center; min-width:0; flex:1; gap:6px; padding:5px;
+  font:inherit; text-align:left; border-radius:7px; min-height:36px;
+}
+.ab-root .v2-nav .v2-folder-link[aria-current=page] { background:var(--acc-wash); color:var(--acc) }
+.ab-root .v2-nav .v2-folder-link .v2-status { margin-left:auto }
+.ab-root .v2-nav[data-collapsed] .v2-folder .v2-folder-toggle { display:none }
+.ab-root .v2-nav[data-collapsed] .v2-folder-link { justify-content:center }
+.ab-root .ab-view-heading .ab-action-strip {
+  display:flex; gap:4px; width:auto; max-width:100%; align-items:center; justify-content:end; flex-wrap:wrap;
+}
+.ab-action-strip .ab-action-icon, .ab-group-picker .ab-action-icon {
+  display:grid; place-items:center; background:transparent; color:inherit; padding:0; width:34px; height:34px;
+  border:0; border-radius:7px; cursor:pointer;
+}
+.ab-action-strip .ab-action-icon svg { width:19px; height:19px }
+.ab-action-strip .ab-action-icon[aria-pressed=true] { color:var(--acc); background:var(--acc-wash) }
+.ab-action-strip .ab-action-icon:enabled:hover, .ab-picker-categories [aria-pressed=true] { background:var(--acc-wash); color:var(--acc) }
+.ab-action-strip .ab-action-icon:disabled, .ab-nav-menu button:disabled { opacity:.45; cursor:default }
+.ab-canvas-add { position:relative }
+.ab-canvas-add .ab-reset-options { width:max-content; min-width:140px; right:0 }
+.ab-canvas-add .ab-reset-options button {background:transparent; border:0; font:inherit; color:inherit; cursor:pointer}
+.ab-picker-categories { display:flex; flex-wrap:wrap; margin-top:8px; font-size:13px }
+.ab-root .ab-view-heading .ab-view-title { overflow-wrap:anywhere; min-width:0 }
+.ab-root .ab-crumbs .ab-canvas-path { flex-wrap:nowrap; overflow-x:auto; white-space:nowrap; max-width:100% }
+@media (pointer:coarse) {
+  .ab-action-strip .ab-action-icon { width:40px; height:40px }
+}

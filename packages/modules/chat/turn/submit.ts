@@ -1,4 +1,5 @@
-import { bindProfile, activeProfile } from '../../../../src/core/service/profile-scope.ts'
+import { chatPolicy } from '../../../../src/core/module/context/chat-policy.ts'
+import { captureTarget } from '../../../../src/core/bot/target-scope.ts'
 import { privacyScope } from '../../../../src/chat/memory-sharing.ts'
 import { personaScope } from '../../../../src/persona/personas.ts'
 import { stageInput } from './principals.ts'
@@ -441,7 +442,14 @@ export function createTurnSubmission({
       st.turnToken = turnToken
       st.toolRound = Symbol()
     }
-    st.runProfile = bindProfile(getConfig(), chat.roomTarget ?? chat.chatId)
+    const runTarget = captureTarget(chat.roomTarget ?? chat.chatId).run
+    if (queuedNextTurn) {
+      st.pendingChatPolicy = chatPolicy.getStore()
+      st.pendingRunTarget = runTarget
+    } else if (!steer) {
+      st.chatPolicy = chatPolicy.getStore()
+      st.runTarget = runTarget
+    }
     turnState.set(key, st)
     refreshTools?.(key)
     // 时间、本轮来源、权限提示和轮次提醒都随这条消息下发，运行时上下文保持不变。
@@ -501,8 +509,8 @@ export function createTurnSubmission({
 
   return {
     pushToSession: (...args: Parameters<typeof pushToSession>) =>
-      bindProfile(getConfig(), args[0].roomTarget ?? args[0].chatId)(() => {
-        const persona = activeProfile()?.persona
+      captureTarget(args[0].roomTarget ?? args[0].chatId).run(() => {
+        const persona = chatPolicy.getStore()?.personaId
         return persona ? personaScope.run(persona, () => pushToSession(...args)) : pushToSession(...args)
       }),
     clearSeed: (key: string) => historySeeded.delete(key),

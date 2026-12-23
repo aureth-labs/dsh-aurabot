@@ -3,7 +3,6 @@ import { permits, toolFeature } from '../../config/permissions.ts'
 import { roomKey } from '../../bot/room.ts'
 import { withSessionOwner } from '../../llm/session-turn.ts'
 import { resolveTurnTool } from '../../llm/tool-turn.ts'
-import { matchesPluginFilter, supportsPluginFilter } from '../filter.ts'
 import type { SessionLike } from '../../../types/core/session.ts'
 import type { createContributions } from './contributions.ts'
 
@@ -98,10 +97,6 @@ export async function runCommandTool(
           ...(type === 'group' ? { groupId: channelId } : {}),
         },
       },
-      false,
-      (rec) =>
-        !supportsPluginFilter(rec.source === 'builtin', rec.def.filter) ||
-        matchesPluginFilter(cfg.pluginFilters?.[rec.moduleId], session),
     )
     const tool = resolveTurnTool<any>(tools, name)
     if (!tool)

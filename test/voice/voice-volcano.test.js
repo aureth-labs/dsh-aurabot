@@ -239,50 +239,40 @@ test('复刻音色遇到额度错误时优先提示额度，切换预置音色�
   assert.equal(JSON.parse(hits.at(-1).body).req_params.speaker, 'S_Test')
 })
 
-test('同一适配器下的方案试听和正式合成使用各自的密钥、音色和 HTTP 服务', async () => {
+test('两份实例的试听和正式合成按实例取音色、密钥和 HTTP 服务，忽略原运行方案', async () => {
   const { apply } = await import('../../packages/modules/voice/index.ts')
-  const { bindProfile, activeProfile } = await import('../../src/core/service/profile-scope.ts')
-  const { profileKey } = await import('../../src/core/config/runtime-profiles.ts')
   const bot = { platform: 'qq', botId: 'adapter-onebot' }
-  const profiles = ['a', 'b'].map(id => ({
-    id, name: id, persona: '', isolate: ['voice'], services: {},
-    proxy: 'http://proxy-' + id + '.test',
-    bindings: [{ ...bot, groupId: id }],
-  }))
-  const voice = {}
-  for (const { id } of profiles) {
-    voice[profileKey(id)] = {
-      platform: '@profile', botId: id,
-      config: { volcano: { customVoiceType: 'S_' + id, apiKey: 'key-' + id } },
-    }
-  }
+  const voice = id => ({ engine: 'volcano', volcano: conf({ customVoiceType: 'S_' + id, apiKey: 'key-' + id }) })
   const cfg = normalize({
-    voice: { engine: 'volcano', volcano: conf({ apiKey: 'base' }) },
-    runtimeProfiles: profiles,
-    botOverrides: { voice },
+    voice: voice('a'),
+    botOverrides: { voice: {
+      [JSON.stringify(['qq', bot.botId])]: { ...bot, config: voice('stale') },
+    } },
   })
-  const routes = new Map()
-  const calls = []
-  const service = apply({
-    root: { config: cfg },
-    get: () => undefined,
-    server: { get() {}, post(path, fn) { routes.set(path, fn) }, body: async req => req },
-    provide() {},
-    http: {
-      async fetch(url, init) {
-        const data = JSON.parse(init.body)
-        calls.push([activeProfile()?.proxy, data.req_params.speaker, init.headers['X-Api-Key']])
-        return new Response(stream())
+  for (const id of ['a', 'b']) {
+    const routes = new Map()
+    const calls = []
+    const service = apply({
+      id: 'voice', instanceId: id === 'a' ? 'voice' : 'voice@b',
+      root: { config: cfg },
+      get: () => undefined,
+      server: { get() {}, post(path, fn) { routes.set(path, fn) }, body: async req => req },
+      http: {
+        async fetch(url, init) {
+          const data = JSON.parse(init.body)
+          calls.push([id, data.req_params.speaker, init.headers['X-Api-Key']])
+          return new Response(stream())
+        },
       },
-    },
-  }, {})
-  for (const { id, proxy } of profiles) {
-    const result = await routes.get('/voice/volcano-preview')({ bot: profileKey(id), apiKey: '' })
+    }, id === 'a' ? {} : voice(id))
+    const preview = routes.get('/voice/volcano-preview')
+    const stale = await preview({ bot: '["@profile","old"]' })
+    assert.equal(stale.ok, false)
+    assert.match(stale.message, /刷新/)
+    const result = await preview({ apiKey: '' })
     assert.equal(result.ok, true, result.message)
-    await bindProfile(cfg, { ...bot, id, type: 'group' })(() => service.speak('测试', { bot }))
-    const expected = [proxy, 'S_' + id, 'key-' + id]
-    assert.deepEqual(calls.splice(0), [expected, expected])
+    await service.speak('测试', { bot })
+    const expected = [id, 'S_' + id, 'key-' + id]
+    assert.deepEqual(calls, [expected, expected])
   }
-  await service.speak('测试', { bot })
-  assert.deepEqual(calls, [[undefined, cfg.voice.volcano.voiceType, 'base']])
 })

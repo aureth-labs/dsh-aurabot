@@ -17,7 +17,6 @@ export {
   RATIOS,
   RESOLUTIONS,
 } from './providers.ts'
-export const filter = true
 export const name = '生视频'
 export const usage =
   '视频生成需要二级及以上权限。先配置服务，再在聊天中描述所需的视频。按当前会话的提示确认后，生成结果会发回该会话。\n\n' +

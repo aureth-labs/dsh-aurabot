@@ -222,8 +222,11 @@ test(
     assert.equal(archives.length, 1)
     const archive = join(backupDir, archives[0])
     assert.ok(existsSync(join(archive, 'data/modules', 'reset-probe', 'index.mjs')))
+    const index = JSON.parse(readFileSync(join(archive, 'mappings/plugin-instances.json'), 'utf8'))
+    const probe = index.find(row => row.id === 'reset-probe' && !row.instance)
+    assert.ok(probe)
     assert.equal(
-      readFileSync(join(archive, 'data/plugins/@local', 'reset-probe', 'handle.txt'), 'utf8'),
+      readFileSync(join(archive, 'data/instances', probe.uuid, 'data/handle.txt'), 'utf8'),
       'old instance',
     )
   },

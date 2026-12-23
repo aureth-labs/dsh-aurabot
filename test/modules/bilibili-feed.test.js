@@ -31,6 +31,8 @@ function fixture() {
   const tasks = new Set(),
     events = []
   const host = {
+    instanceId: 'bilibili-browse@first',
+    instanceUuid: 'a06e2097-56a4-4d1f-be52-b001bca5d501',
     signal: stop.signal,
     root: { config: { enabled: true } },
     logger: { warn() {}, debug() {} },
@@ -94,6 +96,8 @@ test('关注流使用服务登录态，首次静默，带基线翻页，按时�
   )
   assert.deepEqual(events[0].images, ['https://i0.hdslb.com/a.jpg'])
   assert.equal(events[0].accountUid, '42')
+  assert.equal(service.instanceId, host.instanceUuid)
+  assert.equal(events[0].sourceInstance, service.instanceId)
   assert.equal(events[0].text, '标题\n文字')
   off()
   off()

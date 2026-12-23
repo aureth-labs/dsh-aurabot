@@ -51,6 +51,7 @@ test('没有可用模型时不创建聊天或后台会话', async () => {
   const { ctx } = fixture()
   const manager = createSessionManager({
     dsh: ctx, store: { pnow: () => 'test' }, getConfig: () => ({ model }),
+    scope: { platform: 'onebot', botId: 'a' }, resolveBot: () => ({ selfId: '10001' }),
     checkTurn() {}, systemFailures: new Map(), sessionToChat: new Map(),
   })
   for (const kind of ['private', 'group', 'system']) {

@@ -58,7 +58,7 @@ const MENTION_WORDS = {
 }
 
 const AURABOT_MODULES_PATH_RE =
-  /plugins-data[\\/]+aurabot[\\/]+(?:v2[\\/]+)?(?:modules(?:-data)?|data[\\/]+(?:modules|plugins|homes))(?:[\\/]|["'\s;]|$)/i
+  /plugins-data[\\/]+aurabot[\\/]+(?:(?:v2|canvas)[\\/]+)?(?:modules(?:-data)?|data[\\/]+(?:modules|plugins|homes|instances))(?:[\\/]|["'\s;]|$)/i
 const AURABOT_MODULES_ACTION_RE =
   /\b(?:Remove-Item|Move-Item|Rename-Item|rm|del|erase|rd|rmdir|mv|move|ren|rename)\b/i
 const AURABOT_MODULES_DANGER = '删除/移动 Aurabot 模块目录'
