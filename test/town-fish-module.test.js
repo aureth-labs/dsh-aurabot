@@ -1685,7 +1685,7 @@ test('HTTP 战绩与统计：走角色 Bearer 智能体面，参数映射、分�
   for (const bad of [
     { game: 'chess' }, { game: 'GO' }, { game: 1 },
     { page: 0 }, { page: -1 }, { page: 1.5 }, { page: '1' }, { page: Number.NaN }, { page: Number.POSITIVE_INFINITY },
-    { pageSize: 0 }, { pageSize: -1 }, { pageSize: 51 }, { pageSize: 1.5 }, { pageSize: '10' }, { pageSize: Number.NaN },
+    { pageSize: 0 }, { pageSize: -1 }, { pageSize: 1.5 }, { pageSize: '10' }, { pageSize: Number.NaN },
     { extra: 1 }, { game: 'go', userId: 'x' },
   ]) {
     const r = await rec.execute(bad)
@@ -1713,6 +1713,9 @@ test('HTTP 战绩与统计：走角色 Bearer 智能体面，参数映射、分�
   const sized = await rec.execute({ pageSize: 5 })
   assert.equal(sized.ok, true)
   assert.deepEqual(sized.data, filteredPage)
+  const clamped = await rec.execute({ pageSize: 100 })
+  assert.equal(clamped.ok, true)
+  assert.deepEqual(clamped.data, filteredPage)
   const recError = await rec.execute({ game: 'wolf' })
   assert.equal(recError.ok, false)
   assert.equal(recError.code, 'NOT_FOUND')
@@ -1737,6 +1740,7 @@ test('HTTP 战绩与统计：走角色 Bearer 智能体面，参数映射、分�
     ['GET', '/v1/agent/game-records?gameKey=go&page=2&pageSize=2'],
     ['GET', '/v1/agent/game-records?gameKey=go'],
     ['GET', '/v1/agent/game-records?pageSize=5'],
+    ['GET', '/v1/agent/game-records?pageSize=50'],
     ['GET', '/v1/agent/game-records?gameKey=wolf'],
     ['GET', '/v1/agent/game-records/summary'],
     ['GET', '/v1/agent/game-records/summary?gameKey=go'],

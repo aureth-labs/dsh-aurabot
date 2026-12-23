@@ -1445,7 +1445,7 @@ test('MCP 战绩与统计：schema、分页筛选、本地校验失败、town_ca
   const badRecords = [
     { game: 'chess' }, { game: 'GO' }, { game: 1 }, { game: null },
     { page: 0 }, { page: -1 }, { page: 1.5 }, { page: '1' }, { page: Number.NaN }, { page: Number.POSITIVE_INFINITY }, { page: null },
-    { pageSize: 0 }, { pageSize: -1 }, { pageSize: 51 }, { pageSize: 1.5 }, { pageSize: '10' }, { pageSize: Number.NaN }, { pageSize: Number.POSITIVE_INFINITY }, { pageSize: null },
+    { pageSize: 0 }, { pageSize: -1 }, { pageSize: 1.5 }, { pageSize: '10' }, { pageSize: Number.NaN }, { pageSize: Number.POSITIVE_INFINITY }, { pageSize: null },
     { extra: 1 }, { game: 'go', userId: 'x' },
   ]
   for (const bad of badRecords) {
@@ -1483,6 +1483,9 @@ test('MCP 战绩与统计：schema、分页筛选、本地校验失败、town_ca
   const onlyGame = await rec.execute({ game: 'go' })
   assert.equal(onlyGame.ok, true)
   assert.deepEqual(onlyGame.data, filteredPage)
+  const clamped = await rec.execute({ pageSize: 100 })
+  assert.equal(clamped.ok, true)
+  assert.deepEqual(clamped.data, filteredPage)
   const recError = await rec.execute({ game: 'wolf' })
   assert.equal(recError.ok, false)
   assert.equal(recError.code, 'NOT_FOUND')
@@ -1510,6 +1513,7 @@ test('MCP 战绩与统计：schema、分页筛选、本地校验失败、town_ca
     { name: 'town_game_records', arguments: { game: 'go', page: 1, pageSize: 5 } },
     { name: 'town_game_records', arguments: { page: 2, pageSize: 2 } },
     { name: 'town_game_records', arguments: { game: 'go' } },
+    { name: 'town_game_records', arguments: { pageSize: 50 } },
     { name: 'town_game_records', arguments: { game: 'wolf' } },
     { name: 'town_game_stats', arguments: {} },
     { name: 'town_game_stats', arguments: { game: 'go' } },
