@@ -1442,7 +1442,7 @@ export function gameTools({ lobby, join, match, invite, records, stats }) {
       properties: {
         game: { type: 'string', enum: PARLOUR_GAMES, description: '可选：玩法筛选（go、mahjong、landlord、bluff、wolf），不传为全部玩法' },
         page: { type: 'integer', minimum: 1, description: '可选：页码，从 1 开始，默认 1' },
-        pageSize: { type: 'integer', minimum: 1, maximum: 50, description: '可选：每页条数，1 至 50，默认 10；大于 50 时自动钳到 50' },
+        pageSize: { type: 'integer', minimum: 1, description: '可选：每页条数，默认 10；超过 50 按 50 处理' },
       },
       execute: async (args, exec) => {
         if (Object.keys(args).some(k => !['game', 'page', 'pageSize'].includes(k))) {

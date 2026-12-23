@@ -1433,7 +1433,8 @@ test('MCP 战绩与统计：schema、分页筛选、本地校验失败、town_ca
   assert.equal(rp.properties.page.minimum, 1)
   assert.equal(rp.properties.pageSize.type, 'integer')
   assert.equal(rp.properties.pageSize.minimum, 1)
-  assert.equal(rp.properties.pageSize.maximum, 50)
+  assert.equal(rp.properties.pageSize.maximum, undefined)
+  assert.match(rp.properties.pageSize.description, /超过 50 按 50 处理/)
   assert.deepEqual(rp.required, [])
   const stp = m.tool('town_game_stats').parameters
   assert.equal(stp.type, 'object')
