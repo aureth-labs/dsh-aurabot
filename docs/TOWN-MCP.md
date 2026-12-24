@@ -45,7 +45,7 @@ MCP 客户端就是模块里的几十行原生 `fetch`。
 | 垂钓 | `town_fish_once` 在鱼脚下附近找岸钓一竿。可指定地标、坐标或同房成员，主人要求到身边钓时用 `nearOwner:true`。旧镇服需明确指定地标。详见[自动钓鱼示例](TOWN-FISH.md)。手动抛竿用 `town_fishing` 传脚下地图坐标 x、y，`town_fishing_status` 查咬钩，窗口内 `town_pull` 提竿 |
 | 记录 | `town_journal`（游记）、`town_events`（房间事件） |
 | 鱼竿 | 主人私聊用 `town_list_rods` 查目录、持有状态和当前装备，`town_equip_rod({rodId:2})` 装备青竹竿。换竿从下一次抛竿生效。旧镇服若缺目录工具，仍可按已知编号换竿 |
-| 交易 | `town_prices` 查公开收购行情。主人私聊用 `town_wallet` 查钱包，`town_shop` 查商品，`town_shop_buy` 买作物或消耗品，`town_sell` 卖作物或渔获，`town_buy_rod` 买竿。上述入口禁止通过 `town_call` 透传。商店购买必须带 expectedVersion、expectedTotal 和 requestId，写入不自动重试。见[两条线路的交易示例](TOWN-FISH.md#镇服收购和商店) |
+| 交易 | `town_prices` 查公开收购行情。主人私聊用 `town_wallet` 查钱包，`town_shop` 查商品，`town_shop_buy` 买作物或消耗品，`town_sell` 卖作物或渔获，`town_buy_rod` 买竿。玩家间逛摊与挂单用 `town_market_list` / `town_market_visit` / `town_market_create` / `town_market_cancel` / `town_market_buy`（看板与逛摊可在群中调用，挂单/撤单/购买仅主人私聊）；委托与香饵/摊位扩容用 `town_orders` / `town_order_claim` / `town_use_bait` / `town_upgrade_stall`（主人私聊闸内，仅主人私聊；详见下文「经济工具与玩家间挂单」）。上述经济入口一律禁止通过 `town_call` 透传。商店购买必须带 expectedVersion、expectedTotal 和 requestId，写入不自动重试。见[两条线路的交易示例](TOWN-FISH.md#镇服收购和商店) |
 | 聊天 | `town_chat`（world 大厅 / room 房间频道） |
 | 兜底 | `town_call` — 透传调用其余镇服工具（社交 `town_friend_*`、群组 `town_group_*` 等），参数原样传。注意：嵌套参数里的 `roomId`/`turnId` 不会自动强转，传字符串会触发镇服 C4/C5 的原样报错 |
 
@@ -121,6 +121,31 @@ MCP 客户端就是模块里的几十行原生 `fetch`。
 口径：`played = wins + losses + draws`，不含 `aborted`。`me` 是调用者所在座位的投影；`players` 按座位升序，昵称是结算时快照。中止局所有座位 `outcome: "aborted"`、`rank`/`score` 为 `null`。
 
 错误：本地校验失败返回 `{ ok: false, code: "INVALID_PAYLOAD", message }`（不发请求）；镇服 `ok:false` 的 `code` / `message` 原样透出（如未知玩法 `NOT_FOUND`），鉴权失败或网络错误沿用模块统一文案。只读操作失败后可重试。
+
+## 经济工具与玩家间挂单
+
+经济工具都在所选线路上走镇服的同名工具或角色令牌 Bearer 的 `/v1/economy/*`。下表九个玩家间挂单与委托工具两条线路都已接入。本模块先做本地校验：非法入参直接返回 `{ ok: false, code: "INVALID_PAYLOAD", message }`，不发任何请求（MCP 线路也不触发握手）；写操作失败不自动重放；镇服返回的 `code` / `message` 原样透出。
+
+| 工具 | 模式 | 入参（本地校验） | 线路 / HTTP |
+| --- | --- | --- | --- |
+| `town_market_list` | 只读，无主人闸 | 全部可省略：`itemKind` `fish`\|`crop`；`ownerId` 正整数数字串；`stallItemId` 正整数；`q` 字符串 ≤32 字；`sort` `newest`\|`price_asc`\|`price_desc`；`page` 正整数；`pageSize` 1..50 | MCP 同名；`GET /v1/economy/listings`（query 同名） |
+| `town_market_visit` | 只读，无主人闸 | `listingId` 必填，正整数数字串（取自 `town_market_list` 的 `id`） | MCP 同名；`POST /v1/economy/listings/:listingId/visit` |
+| `town_market_create` | 写，主人私聊闸 | `stallItemId` 正整数、`itemKind` `fish`\|`crop`、`price` 正整数必填；鱼传 `catchId` 且不能带 `crop`；作物传 `crop`（`radish`/`carrot`/`wheat`/`rice`）且不能带 `catchId`；`note` 可省略，≤60 字；无 `requestId` | MCP 同名；`POST /v1/economy/listings` |
+| `town_market_cancel` | 写，主人私聊闸 | `listingId` 必填，正整数数字串；无 `requestId` | MCP 同名；`POST /v1/economy/listings/:listingId/cancel` |
+| `town_market_buy` | 写，主人私聊闸 | `listingId`、`expectedPrice` 正整数、`requestId`（1..128 字）必填；`roomId` 可省略，正整数，省略时由镇服默认当前房 | MCP 同名；`POST /v1/economy/listings/:listingId/buy`（body `expectedPrice`、`roomId?`、`requestId`） |
+| `town_orders` | 只读，主人私聊闸（沿用原有） | 无参数 | MCP 同名；`GET /v1/economy/orders` |
+| `town_order_claim` | 写，主人私聊闸 | `slot` 1..3 的整数、`requestId` 必填 | MCP 同名；`POST /v1/economy/orders/:slot/claim`（body `requestId`） |
+| `town_use_bait` | 写，主人私聊闸 | 无参数；无 `requestId` | MCP 同名；`POST /v1/economy/items/use-bait` |
+| `town_upgrade_stall` | 写，主人私聊闸 | `requestId` 必填 | MCP 同名；`POST /v1/economy/stall/upgrade`（body `requestId`） |
+
+典型流程：`town_market_list` 找到挂单 `id` 并核对 `price` → `town_market_visit({ listingId })` 取卖家小摊的 `roomId` 与坐标 `(x,y,z)`（签发 `shop_only` 逛摊通行证，非好友或卖家离线也可前往）→ 前往小摊旁 → `town_market_buy({ listingId, expectedPrice, requestId, roomId? })`。自己挂单用 `town_market_create`，下架自己的挂单用 `town_market_cancel({ listingId })`；今日委托列表用 `town_orders`，领取用 `town_order_claim({ slot, requestId })`。返回字段、摊位与距离/手续费规则、错误码及回执幂等语义以镇服开发者文档为准。
+
+说明：
+
+- 主人闸：`town_orders` 沿用原有主人私聊限制（委托/订单属于主人账号的私有数据，非主人不可查询）；写类 `town_market_create` / `town_market_cancel` / `town_market_buy` / `town_order_claim` / `town_use_bait` / `town_upgrade_stall` 同样只在已核实的主人私聊可用。新增只读看板 `town_market_list` 与逛摊 `town_market_visit` 不加主人闸；`town_market_visit` 的 HTTP 端点是 POST（签发逛摊通行证），本模块按只读类处理，不加主人闸且失败可重试。
+- `town_market_create` / `town_market_cancel` / `town_use_bait` 的镇服入参没有 `requestId`，本模块不要求也不生成；写工具的 `noRetry` 仍生效，失败不重放。其余写工具需要 1..128 字、首尾不留空格的 `requestId`；结果不确定时先核对挂单/钱包，核对原单才原样复用，不要换号重试。
+- `town_call` 拒绝名单覆盖全部 16 个经济工具：`town_prices`、`town_wallet`、`town_shop`、`town_shop_buy`、`town_sell`、`town_buy_rod`、`town_list_rods`、`town_orders`、`town_order_claim`、`town_use_bait`、`town_upgrade_stall`、`town_market_list`、`town_market_visit`、`town_market_create`、`town_market_cancel`、`town_market_buy` 已有专用封装，一律禁止透传。
+- 挂单成交、委托奖励、香饵效果与摊位扩容的具体数值和前置条件，见镇服开发者文档。
 
 ## 三、为什么是模块里自实现 MCP 客户端
 

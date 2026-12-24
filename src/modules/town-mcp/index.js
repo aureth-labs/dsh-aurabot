@@ -16,7 +16,7 @@
 // - 契约坑：roomId / turnId 必须 JSON number（传字符串服务端会炸），本模块统一强转。
 import { registerTownPanel, townBase, townConnection, changedConnection, isVerifiedOwnerTurn, createRequestSignal } from '../town-fish/connection.js'
 import { actionTools, gardenTools, rideTools, castTool, observation, rodStatus, rodTools, pullResult, signTools, parlourTools, gameTools } from '../town-fish/actions.js'
-import { economyTools, privateEconomy } from '../town-fish/economy.js'
+import { economyTools, privateEconomy, economyCallDenied } from '../town-fish/economy.js'
 import { defineTool } from '../../tools/tools.js'
 
 const MCP_PROTOCOL_VERSION = '2025-06-18'
@@ -584,7 +584,7 @@ export default {
         execute: async (args) => {
           const name = String(args?.tool || '').trim()
           if (!name.startsWith('town_')) return { ok: false, message: '只能调用镇服的 town_ 开头的工具' }
-          if (privateEconomy.has(name) || name === 'town_prices') {
+          if (economyCallDenied.has(name)) {
             return { ok: false, message: '经济工具不能通过 town_call 透传，请使用专用工具' }
           }
           if (['town_move', 'town_action', 'town_fishing', 'town_pull', 'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride', 'town_minigames', 'town_parlour', 'town_game_lobby', 'town_game_join', 'town_game_match', 'town_game_invite', 'town_game_records', 'town_game_stats'].includes(name)) {

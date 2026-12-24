@@ -290,8 +290,30 @@ export default {
               town_prices: 'prices', town_wallet: 'wallet' + (args.limit ? `?limit=${args.limit}` : ''),
               town_shop: 'shop', town_shop_buy: 'shop/buy', town_sell: 'sell', town_buy_rod: 'rods/buy',
             }
-            const write = ['town_shop_buy', 'town_sell', 'town_buy_rod'].includes(name)
-            return call(write ? 'POST' : 'GET', '/v1/economy/' + paths[name], write ? args : undefined, opts)
+            if (paths[name]) {
+              const write = ['town_shop_buy', 'town_sell', 'town_buy_rod'].includes(name)
+              return call(write ? 'POST' : 'GET', '/v1/economy/' + paths[name], write ? args : undefined, opts)
+            }
+            if (name === 'town_market_list') {
+              const q = new URLSearchParams()
+              for (const key of ['itemKind', 'ownerId', 'stallItemId', 'q', 'sort', 'page', 'pageSize']) {
+                if (args[key] !== undefined) q.set(key, String(args[key]))
+              }
+              const qs = q.toString()
+              return call('GET', `/v1/economy/listings${qs ? `?${qs}` : ''}`, undefined, opts)
+            }
+            if (name === 'town_orders') return call('GET', '/v1/economy/orders', undefined, opts)
+            if (name === 'town_market_create') return call('POST', '/v1/economy/listings', args, opts)
+            if (name === 'town_market_visit') return call('POST', `/v1/economy/listings/${args.listingId}/visit`, undefined, opts)
+            if (name === 'town_market_cancel') return call('POST', `/v1/economy/listings/${args.listingId}/cancel`, undefined, opts)
+            if (name === 'town_market_buy') {
+              const body = { expectedPrice: args.expectedPrice, ...(args.roomId !== undefined ? { roomId: args.roomId } : {}), requestId: args.requestId }
+              return call('POST', `/v1/economy/listings/${args.listingId}/buy`, body, opts)
+            }
+            if (name === 'town_order_claim') return call('POST', `/v1/economy/orders/${args.slot}/claim`, { requestId: args.requestId }, opts)
+            if (name === 'town_use_bait') return call('POST', '/v1/economy/items/use-bait', undefined, opts)
+            if (name === 'town_upgrade_stall') return call('POST', '/v1/economy/stall/upgrade', { requestId: args.requestId }, opts)
+            return call('GET', '/v1/economy/' + paths[name], undefined, opts)
           },
         }),
         ...signTools({ withdrawSign: signId => call('DELETE', `/v1/signs/${signId}`) }),

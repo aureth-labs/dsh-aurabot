@@ -81,7 +81,9 @@ test('房间、移动、聊天和钓鱼工具使用跨平台命名', (t) => {
     'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride',
     'town_minigames', 'town_parlour', 'town_game_lobby', 'town_game_join', 'town_game_match', 'town_game_invite', 'town_game_records', 'town_game_stats',
     'town_prices', 'town_wallet', 'town_shop', 'town_shop_buy',
-    'town_sell', 'town_buy_rod', 'town_withdraw_sign',
+    'town_sell', 'town_buy_rod', 'town_market_list', 'town_market_visit',
+    'town_market_create', 'town_market_cancel', 'town_market_buy',
+    'town_orders', 'town_order_claim', 'town_use_bait', 'town_upgrade_stall', 'town_withdraw_sign',
   ])
   for (const def of m.tools) {
     assert.equal(def.parameters.type, 'object')
@@ -1788,4 +1790,142 @@ test('HTTP 战绩与统计：走角色 Bearer 智能体面，参数映射、分�
   assert.ok(m.calls.every(c => c.method === 'GET' && c.body === undefined))
   assert.ok(m.calls.every(c => c.headers.authorization === 'Bearer tok-1'))
   assert.deepEqual(allPage.items, [goRecord, abortedRecord])
+})
+
+test('HTTP 玩家间挂单九工具：路径与入参、本地 INVALID_PAYLOAD 不发请求、错误透出与失败不重放', async t => {
+  const m = loadModule({ routes: {
+    'GET /v1/economy/listings': { data: { listings: [{ id: '123', price: 120 }], total: 1 } },
+    'POST /v1/economy/listings': { data: { id: '124', status: 'active', price: 88 } },
+    'POST /v1/economy/listings/123/visit': { data: { listingId: '123', roomId: 7, x: 1.5, y: 2, z: 3 } },
+    'POST /v1/economy/listings/123/cancel': { data: { listingId: '123', status: 'cancelled' } },
+    'POST /v1/economy/listings/456/cancel': () => new Response(JSON.stringify({ ok: false, error: 'FORBIDDEN', message: '只能下架自己的商品' }), { status: 403 }),
+    'POST /v1/economy/listings/123/buy': { data: { replayed: false, listingId: '123', price: 120 } },
+    'POST /v1/economy/listings/999/buy': () => new Response('bad gateway', { status: 502 }),
+    'GET /v1/economy/orders': { data: { orders: [{ slot: 1, canClaim: true }] } },
+    'POST /v1/economy/orders/1/claim': { data: { slot: 1, reward: 50 } },
+    'POST /v1/economy/items/use-bait': { data: { owned: 2, armedBaitCharges: 1 } },
+    'POST /v1/economy/stall/upgrade': { data: { cost: 100, extraSlots: 1 } },
+  } })
+  t.after(m.restore)
+  const run = (name, args = {}) => m.tool(name).execute(args)
+  const invalid = [
+    ['town_market_list', { account: 'other' }],
+    ['town_market_list', { itemKind: 'item' }],
+    ['town_market_list', { ownerId: 'abc' }],
+    ['town_market_list', { stallItemId: 0 }],
+    ['town_market_list', { q: 'x'.repeat(33) }],
+    ['town_market_list', { sort: 'hot' }],
+    ['town_market_list', { page: 0 }],
+    ['town_market_list', { pageSize: 51 }],
+    ['town_market_visit', {}],
+    ['town_market_visit', { listingId: '12a' }],
+    ['town_market_visit', { listingId: '9223372036854775808' }],
+    ['town_market_create', { stallItemId: 0, itemKind: 'fish', catchId: '7', price: 10 }],
+    ['town_market_create', { stallItemId: 5, itemKind: 'fish', catchId: '0', price: 10 }],
+    ['town_market_create', { stallItemId: 5, itemKind: 'fish', crop: 'rice', catchId: '7', price: 10 }],
+    ['town_market_create', { stallItemId: 5, itemKind: 'crop', crop: 'gold', price: 10 }],
+    ['town_market_create', { stallItemId: 5, itemKind: 'crop', crop: 'rice', catchId: '7', price: 10 }],
+    ['town_market_create', { stallItemId: 5, itemKind: 'crop', crop: 'rice', price: 0 }],
+    ['town_market_create', { stallItemId: 5, itemKind: 'crop', crop: 'rice', price: 10, note: 'x'.repeat(61) }],
+    ['town_market_create', { stallItemId: 5, itemKind: 'crop', crop: 'rice' }],
+    ['town_market_cancel', {}],
+    ['town_market_cancel', { listingId: '0' }],
+    ['town_market_buy', { listingId: '123', expectedPrice: 120 }],
+    ['town_market_buy', { listingId: '123', expectedPrice: 120, requestId: ' bad' }],
+    ['town_market_buy', { listingId: '123', expectedPrice: '120', requestId: 'buy-1' }],
+    ['town_market_buy', { listingId: '123', expectedPrice: 120, roomId: 0, requestId: 'buy-1' }],
+    ['town_orders', { userId: 1 }],
+    ['town_order_claim', { slot: 4, requestId: 'claim-1' }],
+    ['town_order_claim', { slot: 1 }],
+    ['town_order_claim', { slot: 1, requestId: 'claim-1 ' }],
+    ['town_use_bait', { userId: 1 }],
+    ['town_upgrade_stall', {}],
+    ['town_upgrade_stall', { requestId: '' }],
+  ]
+  for (const [name, args] of invalid) {
+    const res = await run(name, args)
+    assert.equal(res.ok, false, `${name} ${JSON.stringify(args)}`)
+    assert.equal(res.code, 'INVALID_PAYLOAD', `${name} ${JSON.stringify(args)}`)
+  }
+  assert.equal(m.calls.length, 0)
+
+  const listArgs = { itemKind: 'fish', ownerId: '42', stallItemId: 9, q: 'carp', sort: 'price_asc', page: 2, pageSize: 10 }
+  const list = await run('town_market_list', listArgs)
+  assert.equal(list.ok, true)
+  assert.equal(list.data.total, 1)
+  assert.match(list.message, /^镇服查询结果：/)
+  const visit = await run('town_market_visit', { listingId: '123' })
+  assert.equal(visit.data.roomId, 7)
+  assert.match(visit.message, /^镇服查询结果：/)
+  const create = { stallItemId: 5, itemKind: 'crop', crop: 'rice', price: 88, note: '新米' }
+  const created = await run('town_market_create', create)
+  assert.equal(created.data.id, '124')
+  assert.match(created.message, /^镇服交易回执：/)
+  const cancelled = await run('town_market_cancel', { listingId: '123' })
+  assert.equal(cancelled.data.status, 'cancelled')
+  assert.match(cancelled.message, /^镇服交易回执：/)
+  const buy = { listingId: '123', expectedPrice: 120, roomId: 7, requestId: 'buy-1' }
+  const bought = await run('town_market_buy', buy)
+  assert.equal(bought.data.price, 120)
+  assert.match(bought.message, /^镇服交易回执：/)
+  const orders = await run('town_orders')
+  assert.equal(orders.data.orders[0].canClaim, true)
+  assert.match(orders.message, /^镇服查询结果：/)
+  const claimed = await run('town_order_claim', { slot: 1, requestId: 'claim-1' })
+  assert.equal(claimed.data.reward, 50)
+  const baited = await run('town_use_bait')
+  assert.equal(baited.data.armedBaitCharges, 1)
+  const upgraded = await run('town_upgrade_stall', { requestId: 'up-1' })
+  assert.equal(upgraded.data.extraSlots, 1)
+  assert.deepEqual(m.calls.map(c => [c.method, c.path, c.body]), [
+    ['GET', '/v1/economy/listings?itemKind=fish&ownerId=42&stallItemId=9&q=carp&sort=price_asc&page=2&pageSize=10', undefined],
+    ['POST', '/v1/economy/listings/123/visit', undefined],
+    ['POST', '/v1/economy/listings', create],
+    ['POST', '/v1/economy/listings/123/cancel', undefined],
+    ['POST', '/v1/economy/listings/123/buy', { expectedPrice: 120, roomId: 7, requestId: 'buy-1' }],
+    ['GET', '/v1/economy/orders', undefined],
+    ['POST', '/v1/economy/orders/1/claim', { requestId: 'claim-1' }],
+    ['POST', '/v1/economy/items/use-bait', undefined],
+    ['POST', '/v1/economy/stall/upgrade', { requestId: 'up-1' }],
+  ])
+  assert.ok(m.calls.every(c => c.headers.authorization === 'Bearer tok-1'))
+
+  const before = m.calls.length
+  const forbidden = await run('town_market_cancel', { listingId: '456' })
+  assert.deepEqual({ ok: forbidden.ok, code: forbidden.code, message: forbidden.message },
+    { ok: false, code: 'FORBIDDEN', message: '只能下架自己的商品' })
+  const gateway = await run('town_market_buy', { listingId: '999', expectedPrice: 120, requestId: 'buy-2' })
+  assert.equal(gateway.ok, false)
+  assert.equal(m.calls.length, before + 2)
+})
+
+test('HTTP 主人私聊闸：挂单/撤单/购买/领取委托/香饵/扩容及委托查询仅主人私聊，看板/逛摊不加闸', async t => {
+  const m = loadModule({ mount: { chat: { kind: 'private', chatId: 'private:2', userId: '2' } }, routes: {
+    'GET /v1/economy/listings': { data: { listings: [] } },
+    'POST /v1/economy/listings/123/visit': { data: { listingId: '123', roomId: 7 } },
+    'GET /v1/economy/orders': { data: { orders: [] } },
+  } })
+  t.after(m.restore)
+  const writes = [
+    ['town_market_create', { stallItemId: 5, itemKind: 'crop', crop: 'rice', price: 88 }],
+    ['town_market_cancel', { listingId: '123' }],
+    ['town_market_buy', { listingId: '123', expectedPrice: 120, requestId: 'buy-1' }],
+    ['town_order_claim', { slot: 1, requestId: 'claim-1' }],
+    ['town_use_bait', {}],
+    ['town_upgrade_stall', { requestId: 'up-1' }],
+    ['town_orders', {}],
+  ]
+  for (const [name, args] of writes) {
+    const res = await m.tool(name).execute(args)
+    assert.equal(res.ok, false, name)
+    assert.match(res.message, /主人私聊/, name)
+  }
+  assert.equal(m.calls.length, 0)
+  for (const [name, args] of [['town_market_list', {}], ['town_market_visit', { listingId: '123' }]]) {
+    assert.equal((await m.tool(name).execute(args)).ok, true, name)
+  }
+  assert.equal(m.calls.length, 2)
+  assert.deepEqual(m.calls.map(c => [c.method, c.path]), [
+    ['GET', '/v1/economy/listings'], ['POST', '/v1/economy/listings/123/visit'],
+  ])
 })

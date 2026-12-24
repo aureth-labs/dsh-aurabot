@@ -1,18 +1,28 @@
 import { defineTool } from '../../tools/tools.js'
 
 // 两种线路共用权限边界。其余涉及账户资产的交易工具也不能用 town_call 绕过。
+// 主人私聊闸：账户资产、交易写操作与既有的 town_orders（账号私有委托数据，沿用原闸）。
+// 新增只读看板/逛摊不加闸；只读不加闸仅针对新增封装，不得放宽既有行为。
 export const privateEconomy = new Set([
   'town_wallet', 'town_shop', 'town_shop_buy', 'town_sell', 'town_buy_rod', 'town_list_rods',
   'town_orders', 'town_order_claim', 'town_use_bait', 'town_upgrade_stall',
   'town_market_create', 'town_market_cancel', 'town_market_buy',
+])
+// 已有专用封装的经济工具一律禁止通过 town_call 透传（含只读查询与 town_prices）。
+export const economyCallDenied = new Set([
+  ...privateEconomy, 'town_prices', 'town_market_list', 'town_market_visit',
 ])
 const crops = ['radish', 'carrot', 'wheat', 'rice']
 const itemKeys = ['bait', 'fertilizer', ...crops]
 const requestId = { type: 'string', minLength: 1, maxLength: 128, description: '每笔交易唯一编号，核对原单须原样复用' }
 const count = maximum => ({ type: 'integer', minimum: 1, maximum })
 const inRange = (value, max) => Number.isSafeInteger(value) && value >= 1 && value <= max
+const positive = value => Number.isSafeInteger(value) && value >= 1
 const catchId = { type: 'string', pattern: '^[1-9][0-9]{0,18}$', description: '渔获实例编号，不能用鱼种编号' }
 const validCatch = id => typeof id === 'string' && /^[1-9][0-9]{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n
+const listingId = { type: 'string', pattern: '^[1-9][0-9]{0,18}$', description: '挂单编号，取自 town_market_list 返回的 id' }
+const validListingId = id => typeof id === 'string' && /^[1-9][0-9]{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n
+const sortOptions = ['newest', 'price_asc', 'price_desc']
 
 function validSale(args) {
   const { itemKind, crop, qty, catchId, catchIds } = args
@@ -25,6 +35,27 @@ function validSale(args) {
     && catchIds.every(validCatch) && new Set(catchIds).size === catchIds.length
 }
 
+function validMarketQuery(args) {
+  const { itemKind, ownerId, stallItemId, q, sort, page, pageSize } = args
+  if (itemKind !== undefined && !['fish', 'crop'].includes(itemKind)) return false
+  if (ownerId !== undefined && !validListingId(ownerId)) return false
+  if (stallItemId !== undefined && !positive(stallItemId)) return false
+  if (q !== undefined && (typeof q !== 'string' || q.length > 32)) return false
+  if (sort !== undefined && !sortOptions.includes(sort)) return false
+  if (page !== undefined && !positive(page)) return false
+  if (pageSize !== undefined && !inRange(pageSize, 50)) return false
+  return true
+}
+
+function validMarketCreate(args) {
+  const { stallItemId, itemKind, catchId, crop, price, note } = args
+  if (!positive(stallItemId) || !positive(price)) return false
+  if (note !== undefined && (typeof note !== 'string' || note.length > 60)) return false
+  if (itemKind === 'fish') return crop === undefined && validCatch(catchId)
+  if (itemKind === 'crop') return catchId === undefined && crops.includes(crop)
+  return false
+}
+
 export function economyTools({ invoke, recheck }) {
   function tool(name, description, properties, validate, required = [], write = false) {
     return defineTool({
@@ -32,13 +63,13 @@ export function economyTools({ invoke, recheck }) {
       execute: async (args, exec) => {
         if (Object.keys(args).some(key => !Object.hasOwn(properties, key))
           || required.some(key => !Object.hasOwn(args, key))) {
-          return { ok: false, message: '请按工具说明提供完整参数，不要指定账号或角色' }
+          return { ok: false, code: 'INVALID_PAYLOAD', message: '请按工具说明提供完整参数，不要指定账号或角色' }
         }
-        if (write && (typeof args.requestId !== 'string' || !args.requestId.trim()
+        if (write && Object.hasOwn(properties, 'requestId') && (typeof args.requestId !== 'string' || !args.requestId.trim()
           || args.requestId.trim() !== args.requestId || args.requestId.length > 128 || args.requestId.includes('\0'))) {
-          return { ok: false, message: '请提供 1 至 128 字的唯一 requestId，首尾不留空格' }
+          return { ok: false, code: 'INVALID_PAYLOAD', message: '请提供 1 至 128 字的唯一 requestId，首尾不留空格' }
         }
-        if (!validate(args)) return { ok: false, message: '参数不合法，请核对商品、数量、报价或渔获编号' }
+        if (!validate(args)) return { ok: false, code: 'INVALID_PAYLOAD', message: '参数不合法，请核对商品、数量、报价或渔获编号' }
         const result = await invoke(name, args, { signal: exec?.signal, noRetry: write })
         const denied = await recheck()
         if (denied) return denied
@@ -71,5 +102,40 @@ export function economyTools({ invoke, recheck }) {
     tool('town_buy_rod', '仅主人私聊确认后购买鱼竿。先用 town_list_rods 查编号、售价与拥有状态，按成交时价格扣款。禁止自动重试。', {
       rodId: count(32767), requestId,
     }, a => inRange(a.rodId, 32767), ['rodId', 'requestId'], true),
+    tool('town_market_list', '查询全镇小摊公开挂单看板（只读，可在群聊查看）。可按鱼/作物、卖家账号、摊位、关键词、排序与分页筛选；返回挂单 id、卖家小摊坐标、参考价与成交数等，入参细节见镇服开发者文档。', {
+      itemKind: { type: 'string', enum: ['fish', 'crop'] },
+      ownerId: { type: 'string', description: '卖家账号编号（数字串）' },
+      stallItemId: { type: 'integer', minimum: 1 },
+      q: { type: 'string', maxLength: 32 },
+      sort: { type: 'string', enum: sortOptions },
+      page: { type: 'integer', minimum: 1 }, pageSize: count(50),
+    }, validMarketQuery),
+    tool('town_market_visit', '先用 town_market_list 找到挂单 id，再看摊。向镇服申请逛摊通行证（shop_only）并返回卖家小摊所在 roomId 与坐标 (x,y,z)；非好友或卖家离线也可前往。更多语义见镇服开发者文档。', {
+      listingId,
+    }, ({ listingId }) => validListingId(listingId), ['listingId']),
+    tool('town_market_create', '仅主人私聊确认后挂单。把自己小摊上的鱼（传 catchId）或作物（传 crop）按正整数价格挂出；不需要 requestId。超时不重发，先查 town_market_list 或我的挂单核对，禁止自动重试。其余语义见镇服开发者文档。', {
+      stallItemId: { type: 'integer', minimum: 1 },
+      itemKind: { type: 'string', enum: ['fish', 'crop'] },
+      catchId, crop: { type: 'string', enum: crops },
+      price: { type: 'integer', minimum: 1 },
+      note: { type: 'string', maxLength: 60 },
+    }, validMarketCreate, ['stallItemId', 'itemKind', 'price'], true),
+    tool('town_market_cancel', '仅主人私聊确认后下架自己的挂单。用 town_market_list 查到的 listingId；不需要 requestId。超时不重发，先重新查看挂单状态，禁止自动重试。其余语义见镇服开发者文档。', {
+      listingId,
+    }, ({ listingId }) => validListingId(listingId), ['listingId'], true),
+    tool('town_market_buy', '仅主人私聊确认后购买。先用 town_market_visit 到卖家小摊旁再提交 listingId、expectedPrice 与唯一 requestId；roomId 可省略（默认当前房）。变价或失败先重新核对看板，禁止自动重试。距离、同房校验与回执细节见镇服开发者文档。', {
+      listingId,
+      expectedPrice: { type: 'integer', minimum: 1 },
+      roomId: { type: 'integer', minimum: 1 }, requestId,
+    }, a => validListingId(a.listingId) && positive(a.expectedPrice) && (a.roomId === undefined || positive(a.roomId)),
+    ['listingId', 'expectedPrice', 'requestId'], true),
+    tool('town_orders', '查询今日委托任务列表（只读，可在群聊查看）：各槽位的委托状态、是否拥有、是否已领取与能否领取。', {}, () => true),
+    tool('town_order_claim', '仅主人私聊确认后领取指定委托槽位奖励（slot 为 1~3，须带唯一 requestId）。超时先查 town_orders 与钱包确认是否已领取，禁止自动重试。', {
+      slot: count(3), requestId,
+    }, a => inRange(a.slot, 3), ['slot', 'requestId'], true),
+    tool('town_use_bait', '仅主人私聊确认后使用香饵。无入参；超时先查钱包/状态确认是否生效，禁止自动重试。其余语义见镇服开发者文档。', {}, () => true, [], true),
+    tool('town_upgrade_stall', '仅主人私聊确认后扩容摊位（须带唯一 requestId）。扣费、槽位上限与已满错误见镇服开发者文档；超时先重新查询，禁止自动重试。', {
+      requestId,
+    }, () => true, ['requestId'], true),
   ]
 }

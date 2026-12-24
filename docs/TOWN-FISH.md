@@ -178,7 +178,7 @@ HTTP 快照或 MCP 观察返回 `nearbyFishingVersion: 1` 时，工具提交 `sh
 
 ### 镇服收购和商店
 
-两条线路共用下列工具。公开行情可在群中查看。钱包、商店、鱼竿目录和所有交易只允许已核实的主人私聊调用，群内即使是主人本人也不能查询个人资产。HTTP 路径均相对于 `/v1/economy`，MCP 使用同名工具。交易无需入房。
+两条线路共用下列工具。公开行情、全镇挂单看板与逛摊通行证可在群聊或非主人私聊查看；钱包、商店、鱼竿目录、今日委托查询与交易写操作只允许已核实的主人私聊调用，群内即使是主人本人也不能查询个人资产。HTTP 路径均相对于 `/v1/economy`，MCP 使用同名工具。镇服收购、商店与鱼竿交易无需入房；玩家间购买须在卖家小摊旁，见下文。
 
 | 工具 | HTTP | 用法 |
 | --- | --- | --- |
@@ -188,8 +188,21 @@ HTTP 快照或 MCP 观察返回 `nearbyFishingVersion: 1` 时，工具提交 `sh
 | `town_shop_buy({itemKey:"wheat",qty:2,expectedVersion:7,expectedTotal:32,requestId:"buy-001"})` | POST /shop/buy | 示例假定商品 version 为 7、price 为 16。购买 1 至 20 件，作物和消耗品均须填写实际版本和单价乘数量所得总价 |
 | `town_sell({itemKind:"crop",crop:"rice",qty:3,requestId:"sell-001"})` | POST /sell | 作物一次 1 至 99 份。卖鱼用 itemKind 为 fish，另传字符串 catchId 或最多 50 个不重复的字符串 catchIds。超出当日全价额度可能折价 |
 | `town_buy_rod({rodId:2,requestId:"rod-001"})` | POST /rods/buy | 先查鱼竿目录并与主人确认。按镇服成交时价格扣款，购买后可装备 |
+| `town_market_list({itemKind:"fish",sort:"price_asc",page:1,pageSize:20})` | GET /listings?... | 查全镇公开挂单看板，全部条件可省略：`itemKind` fish/crop、`ownerId`、`stallItemId`、`q`（≤32 字）、`sort` newest/price_asc/price_desc、`page`、`pageSize` 1..50。每条挂单的 `id` 用于逛摊、下架与购买；返回字段见镇服开发者文档 |
+| `town_market_visit({listingId:"101"})` | POST /listings/101/visit | 签发 `shop_only` 逛摊通行证，返回卖家小摊的 `roomId` 与坐标 `(x,y,z)`；非好友或卖家离线也可前往。`listingId` 是正整数数字串，取自挂单 `id` |
+| `town_market_create({stallItemId:1,itemKind:"fish",catchId:"101",price:120,note:"自钓"})` | POST /listings | 在自己私人世界的小摊挂单出售鱼或作物，自由定价。`stallItemId`、`itemKind`、`price` 必填；鱼须 `itemKind:"fish"` + `catchId`，作物须 `itemKind:"crop"` + `crop`（radish/carrot/wheat/rice）；`note` ≤60 字。无 `requestId` 入参，前置条件与回执见镇服开发者文档 |
+| `town_market_cancel({listingId:"101"})` | POST /listings/101/cancel | 下架自己的挂单（作物原样退回背包、鱼解除锁定）。只能下架自己的商品；`listingId` 必填，无 `requestId` 入参 |
+| `town_market_buy({listingId:"101",expectedPrice:120,requestId:"buy-101"})` | POST /listings/101/buy | 在卖家小摊旁购买。`listingId`、`expectedPrice` 正整数、`requestId` 必填；`roomId` 可省略（镇服默认当前房）。镇服校验同房与距离并核对 `expectedPrice`；距离、手续费与回执见镇服开发者文档 |
+| `town_orders({})` | GET /orders | 查看今日委托列表（主人私聊，沿用原有闸；只读，无参数）：各槽位 `slot` 及拥有/已领/可领状态等 |
+| `town_order_claim({slot:1,requestId:"claim-001"})` | POST /orders/1/claim | 交付委托领奖。`slot` 取 1 至 3，`requestId` 必填；奖励与重复领取规则见镇服开发者文档 |
+| `town_use_bait({})` | POST /items/use-bait | 使用香饵，无参数、无 `requestId` 入参。效果与可用条件见镇服开发者文档 |
+| `town_upgrade_stall({requestId:"stall-001"})` | POST /stall/upgrade | 扩容小摊，`requestId` 必填。花费、增加与生效槽位见回执（`cost`、`extraSlots`、`effectiveSlots`），规则见镇服开发者文档 |
 
-作物键为 radish、carrot、wheat、rice，消耗品为 bait、fertilizer。交易前请主人明确确认商品、数量和价格。每笔写入须给唯一 requestId，两条线路均不会自动重试。若收到 PRICE_CHANGED，重新读取商店并请主人确认。若连接中断，先核对钱包和库存，核对原单时保留原请求号和全部参数，避免换号重复扣款。
+玩家间挂单与购买：先 `town_market_list` 找到挂单 `id` 并核对 `price`，再按 `town_market_visit({listingId})` 返回的卖家小摊 `roomId` 与坐标 `(x,y,z)` 前往小摊旁，最后调用 `town_market_buy({listingId,expectedPrice,requestId})`（需要时可显式带 `roomId`）。自己挂单用 `town_market_create`，下架用 `town_market_cancel({listingId})`。`town_market_buy` 等写操作前请主人确认；看到 `PRICE_CHANGED` 或结果不确定时，先重新查看看板/委托与钱包，核对原单才原样复用 `requestId` 与全部参数，不换号重试。
+
+闸门口径：公开行情、`town_market_list`、`town_market_visit` 不加主人闸，群聊或非主人私聊也可调用（`town_market_visit` 的 HTTP 端点是 POST 签发通行证，本模块按只读类处理，失败可重试）。钱包、商店、鱼竿目录、既有 `town_orders` 委托查询（委托数据属于主人账号的私有数据，沿用原闸）以及 `town_market_create`、`town_market_cancel`、`town_market_buy`、`town_order_claim`、`town_use_bait`、`town_upgrade_stall` 等写操作只在已核实的主人私聊可用。上述 16 个经济工具已有专用封装，`town_call` 一律拒绝透传。
+
+作物键为 radish、carrot、wheat、rice，消耗品为 bait、fertilizer。交易前请主人明确确认商品、数量和价格。本地校验失败直接返回 `INVALID_PAYLOAD`，不发请求。`town_shop_buy`、`town_sell`、`town_buy_rod`、`town_market_buy`、`town_order_claim`、`town_upgrade_stall` 每笔写入须给 1..128 字、首尾不留空格且唯一的 `requestId`；`town_market_create`、`town_market_cancel`、`town_use_bait` 的入参没有 `requestId`，不需要也不生成。两条线路的写操作都不会自动重试。若收到 PRICE_CHANGED，重新读取商店或看板并请主人确认。若连接中断，先核对钱包、库存或挂单状态，核对原单时保留原请求号和全部参数，避免换号重复扣款。
 
 ## 四、通过 MCP 接入
 
