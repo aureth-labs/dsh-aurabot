@@ -83,6 +83,7 @@ test('房间、移动、聊天和钓鱼工具使用跨平台命名', (t) => {
     'town_prices', 'town_wallet', 'town_shop', 'town_shop_buy',
     'town_sell', 'town_buy_rod', 'town_market_list', 'town_market_visit',
     'town_market_create', 'town_market_cancel', 'town_market_buy',
+    'town_market_trades', 'town_market_listings_mine',
     'town_orders', 'town_order_claim', 'town_use_bait', 'town_upgrade_stall', 'town_withdraw_sign',
   ])
   for (const def of m.tools) {
@@ -1954,6 +1955,56 @@ test('HTTP 玩家间挂单九工具：路径与入参、本地 INVALID_PAYLOAD �
   assert.equal(m.calls.length, before + 2)
 })
 
+test('HTTP 交易账本查询（E03）：走角色面 agent economy、本地 INVALID_PAYLOAD 不发请求、错误透出', async t => {
+  const m = loadModule({ routes: {
+    'GET /v1/agent/economy/market/trades': ({ path }) => {
+      const q = new URLSearchParams(path.slice(path.indexOf('?') + 1))
+      if (q.get('role') === 'seller') {
+        return new Response(JSON.stringify({ ok: false, error: 'INVALID_PAYLOAD', message: '时间范围无效：from 不能晚于 to。' }), { status: 400, headers: { 'content-type': 'application/json' } })
+      }
+      return { data: { items: [{ listingId: '88', itemKind: 'fish', species: '青鳞鱼', price: 60, totalAmount: 60, taxAmount: 6, sellerReceived: 54, role: q.get('role') || 'all' }], total: 1, page: Number(q.get('page') || 1), pageSize: Number(q.get('pageSize') || 20) } }
+    },
+    'GET /v1/agent/economy/market/listings/mine': ({ path }) => {
+      const q = new URLSearchParams(path.slice(path.indexOf('?') + 1))
+      return { data: { items: [{ id: '90', itemKind: 'crop', crop: 'rice', price: 25, status: q.get('status') || 'all' }], total: 1, page: 1, pageSize: Number(q.get('pageSize') || 20) } }
+    },
+  } })
+  t.after(m.restore)
+  const run = (name, args = {}) => m.tool(name).execute(args)
+  const invalid = [
+    ['town_market_trades', { role: 'owner' }],
+    ['town_market_trades', { itemKind: 'item' }],
+    ['town_market_trades', { crop: 'gold' }],
+    ['town_market_trades', { species: 'x'.repeat(65) }],
+    ['town_market_trades', { from: '昨天' }],
+    ['town_market_trades', { from: '2026-12-31T00:00:00Z', to: '2026-12-01T00:00:00Z' }],
+    ['town_market_trades', { minPrice: '-1' }],
+    ['town_market_trades', { minPrice: '30', maxPrice: '10' }],
+    ['town_market_trades', { pageSize: 101 }],
+    ['town_market_listings_mine', { status: 'sold,active' }],
+    ['town_market_listings_mine', { page: 0 }],
+  ]
+  for (const [name, args] of invalid) {
+    const res = await run(name, args)
+    assert.equal(res.ok, false, `${name} ${JSON.stringify(args)}`)
+    assert.equal(res.code, 'INVALID_PAYLOAD', `${name} ${JSON.stringify(args)}`)
+  }
+  assert.equal(m.calls.length, 0)
+  const trades = await run('town_market_trades', { role: 'buyer', itemKind: 'fish', species: '青鳞', minPrice: '10', maxPrice: '99.5', page: 2, pageSize: 20 })
+  assert.equal(trades.ok, true)
+  assert.equal(trades.data.items[0].role, 'buyer')
+  assert.match(trades.message, /^镇服查询结果：/)
+  const mine = await run('town_market_listings_mine', { status: 'active', from: '2026-12-01T00:00:00Z', to: '2026-12-31T00:00:00Z', page: 1, pageSize: 10 })
+  assert.equal(mine.ok, true)
+  assert.equal(mine.data.items[0].status, 'active')
+  assert.deepEqual(m.calls.map(c => [c.method, c.path, c.headers.authorization]), [
+    ['GET', '/v1/agent/economy/market/trades?role=buyer&itemKind=fish&species=%E9%9D%92%E9%B3%9E&minPrice=10&maxPrice=99.5&page=2&pageSize=20', 'Bearer tok-1'],
+    ['GET', '/v1/agent/economy/market/listings/mine?status=active&from=2026-12-01T00%3A00%3A00Z&to=2026-12-31T00%3A00%3A00Z&page=1&pageSize=10', 'Bearer tok-1'],
+  ])
+  const bad = await run('town_market_trades', { role: 'seller', from: '2026-12-01T00:00:00Z' })
+  assert.deepEqual({ ok: bad.ok, code: bad.code, message: bad.message },
+    { ok: false, code: 'INVALID_PAYLOAD', message: '时间范围无效：from 不能晚于 to。' })
+})
 test('HTTP 主人私聊闸：挂单/撤单/购买/领取委托/香饵/扩容及委托查询仅主人私聊，看板/逛摊不加闸', async t => {
   const m = loadModule({ mount: { chat: { kind: 'private', chatId: 'private:2', userId: '2' } }, routes: {
     'GET /v1/economy/listings': { data: { listings: [] } },

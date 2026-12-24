@@ -316,6 +316,24 @@ export default {
               const body = { expectedPrice: args.expectedPrice, ...(args.roomId !== undefined ? { roomId: args.roomId } : {}), requestId: args.requestId }
               return call('POST', `/v1/economy/listings/${args.listingId}/buy`, body, opts)
             }
+            // E03 交易账本查询走角色面 /v1/agent/economy/*：玩家面 /v1/economy/market/*
+            // 只认网页会话（requirePlayerEconomyAuth），角色令牌一律 401。
+            if (name === 'town_market_trades') {
+              const q = new URLSearchParams()
+              for (const key of ['role', 'itemKind', 'crop', 'species', 'from', 'to', 'minPrice', 'maxPrice', 'page', 'pageSize']) {
+                if (args[key] !== undefined) q.set(key, String(args[key]))
+              }
+              const qs = q.toString()
+              return call('GET', `/v1/agent/economy/market/trades${qs ? `?${qs}` : ''}`, undefined, opts)
+            }
+            if (name === 'town_market_listings_mine') {
+              const q = new URLSearchParams()
+              for (const key of ['status', 'from', 'to', 'page', 'pageSize']) {
+                if (args[key] !== undefined) q.set(key, String(args[key]))
+              }
+              const qs = q.toString()
+              return call('GET', `/v1/agent/economy/market/listings/mine${qs ? `?${qs}` : ''}`, undefined, opts)
+            }
             if (name === 'town_order_claim') return call('POST', `/v1/economy/orders/${args.slot}/claim`, { requestId: args.requestId }, opts)
             if (name === 'town_use_bait') return call('POST', '/v1/economy/items/use-bait', undefined, opts)
             if (name === 'town_upgrade_stall') return call('POST', '/v1/economy/stall/upgrade', { requestId: args.requestId }, opts)

@@ -108,6 +108,7 @@ test('镇服 MCP 工具与共用动作齐备且符合命名规范', (t) => {
     'town_game_lobby', 'town_game_join', 'town_game_match', 'town_game_invite', 'town_game_records', 'town_game_stats',
     'town_prices', 'town_wallet', 'town_shop', 'town_shop_buy', 'town_sell', 'town_buy_rod',
     'town_market_list', 'town_market_visit', 'town_market_create', 'town_market_cancel', 'town_market_buy',
+    'town_market_trades', 'town_market_listings_mine',
     'town_orders', 'town_order_claim', 'town_use_bait', 'town_upgrade_stall',
     'town_withdraw_sign', 'town_claim',
   ])
@@ -988,7 +989,8 @@ test('MCP 交易按原参数提交，502 不自动重放，所有经济入口禁
     { name: 'town_buy_rod', arguments: { rodId: 2, requestId: 'c' } },
   ]
   const denied = ['town_list_rods', 'town_orders', 'town_order_claim', 'town_use_bait', 'town_upgrade_stall',
-    'town_market_list', 'town_market_visit', 'town_market_create', 'town_market_cancel', 'town_market_buy']
+    'town_market_list', 'town_market_visit', 'town_market_create', 'town_market_cancel', 'town_market_buy',
+    'town_market_trades', 'town_market_listings_mine']
   for (const tool of [...query, ...writes.map(w => w.name), ...denied]) {
     const rejected = await m.tool('town_call').execute({ tool: ' ' + tool })
     assert.equal(rejected.ok, false)
@@ -1752,6 +1754,60 @@ test('MCP 玩家间挂单九工具：按原参数提交、本地 INVALID_PAYLOAD
   assert.deepEqual(m.calls.filter(c => c.body.method === 'tools/call').map(c => c.body.params), calls)
 })
 
+test('MCP 交易账本查询（E03）：按原参数提交、本地 INVALID_PAYLOAD 不握手、错误透出保留镇服 code', async t => {
+  const m = loadModule({ mcp: { handlers: {
+    town_market_trades: (args) => args.role === 'seller'
+      ? { ok: false, code: 'INVALID_PAYLOAD', message: '时间范围无效：from 不能晚于 to。' }
+      : { ok: true, data: { items: [{ listingId: '88', itemKind: 'fish', cropKey: null, species: '青鳞鱼', qty: 1, price: 60, totalAmount: 60, taxAmount: 6, sellerReceived: 54, role: args.role || 'all', counterparty: { userId: '2', nickname: '小满' }, closedAt: '2026-12-20T12:00:00.000Z' }], total: 1, page: 1, pageSize: 20 } },
+    town_market_listings_mine: { ok: true, data: { items: [{ id: '90', itemKind: 'crop', crop: 'rice', price: 25, status: 'active', createdAt: '2026-12-21T08:00:00.000Z', closedAt: null }], total: 1, page: 1, pageSize: 20 } },
+  } } })
+  t.after(m.restore)
+  const run = (name, args = {}) => m.tool(name).execute(args)
+  const tradesSchema = m.tool('town_market_trades').parameters
+  assert.equal(tradesSchema.additionalProperties, false)
+  assert.deepEqual(tradesSchema.properties.role.enum, ['buyer', 'seller', 'all'])
+  assert.deepEqual(tradesSchema.properties.crop.enum, ['radish', 'carrot', 'wheat', 'rice'])
+  assert.equal(tradesSchema.properties.pageSize.maximum, 100)
+  assert.deepEqual(m.tool('town_market_listings_mine').parameters.properties.status.enum, ['active', 'sold', 'cancelled', 'all'])
+  const invalid = [
+    ['town_market_trades', { role: 'owner' }],
+    ['town_market_trades', { itemKind: 'item' }],
+    ['town_market_trades', { crop: 'gold' }],
+    ['town_market_trades', { species: 'x'.repeat(65) }],
+    ['town_market_trades', { from: '昨天' }],
+    ['town_market_trades', { to: 'not-a-time' }],
+    ['town_market_trades', { from: '2026-12-31T00:00:00Z', to: '2026-12-01T00:00:00Z' }],
+    ['town_market_trades', { minPrice: '-1' }],
+    ['town_market_trades', { maxPrice: '1.2.3' }],
+    ['town_market_trades', { minPrice: '30', maxPrice: '10' }],
+    ['town_market_trades', { page: 0 }],
+    ['town_market_trades', { pageSize: 101 }],
+    ['town_market_listings_mine', { status: 'sold,active' }],
+    ['town_market_listings_mine', { from: '2026-12-31T00:00:00Z', to: '2026-12-01T00:00:00Z' }],
+    ['town_market_listings_mine', { pageSize: 0 }],
+  ]
+  for (const [name, args] of invalid) {
+    const res = await run(name, args)
+    assert.equal(res.ok, false, `${name} ${JSON.stringify(args)}`)
+    assert.equal(res.code, 'INVALID_PAYLOAD', `${name} ${JSON.stringify(args)}`)
+  }
+  assert.equal(m.calls.length, 0)
+  const tradesArgs = { role: 'buyer', itemKind: 'fish', species: '青鳞', minPrice: '10', maxPrice: '99.5', page: 2, pageSize: 20 }
+  const trades = await run('town_market_trades', tradesArgs)
+  assert.equal(trades.ok, true)
+  assert.equal(trades.data.total, 1)
+  assert.match(trades.message, /^镇服查询结果：/)
+  const mineArgs = { status: 'active', from: '2026-12-01T00:00:00Z', to: '2026-12-31T00:00:00Z', page: 1, pageSize: 10 }
+  const mine = await run('town_market_listings_mine', mineArgs)
+  assert.equal(mine.ok, true)
+  assert.equal(mine.data.items[0].id, '90')
+  assert.match(mine.message, /^镇服查询结果：/)
+  assert.deepEqual(m.calls.filter(c => c.body.method === 'tools/call').map(c => c.body.params),
+    [{ name: 'town_market_trades', arguments: tradesArgs }, { name: 'town_market_listings_mine', arguments: mineArgs }])
+  const bad = await run('town_market_trades', { role: 'seller', from: '2026-12-01T00:00:00Z' })
+  assert.deepEqual({ ok: bad.ok, code: bad.code, message: bad.message },
+    { ok: false, code: 'INVALID_PAYLOAD', message: '时间范围无效：from 不能晚于 to。' })
+})
 test('MCP 写类经济工具与委托查询需主人私聊，看板/逛摊不加闸', async t => {
   const m = loadModule({ mount: { chat: { kind: 'private', chatId: 'private:2', userId: '2' } }, mcp: { handlers: {
     town_market_list: { ok: true, data: { listings: [] } },

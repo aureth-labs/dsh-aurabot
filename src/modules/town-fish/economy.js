@@ -9,8 +9,10 @@ export const privateEconomy = new Set([
   'town_market_create', 'town_market_cancel', 'town_market_buy',
 ])
 // 已有专用封装的经济工具一律禁止通过 town_call 透传（含只读查询与 town_prices）。
+// E03 交易账本查询同样只读：走专用封装，town_call 透传仍拒绝。
 export const economyCallDenied = new Set([
   ...privateEconomy, 'town_prices', 'town_market_list', 'town_market_visit',
+  'town_market_trades', 'town_market_listings_mine',
 ])
 const crops = ['radish', 'carrot', 'wheat', 'rice']
 const itemKeys = ['bait', 'fertilizer', ...crops]
@@ -54,6 +56,41 @@ function validMarketCreate(args) {
   if (itemKind === 'fish') return crop === undefined && validCatch(catchId)
   if (itemKind === 'crop') return catchId === undefined && crops.includes(crop)
   return false
+}
+
+// E03：交易账本查询的本地校验（与服务端 economy_market_trades /
+// economy_market_listings_mine 的 parseEconomyTimeRange / parseEconomyPaging 对齐）。
+// 时间须为可解析的 ISO 8601 且 from 不晚于 to；价格区间沿用镇服契约的数字
+// 字符串（允许小数），minPrice 不得大于 maxPrice；pageSize 上限与服务端钳位一致。
+const tradeRoles = ['buyer', 'seller', 'all']
+const listingStatuses = ['active', 'sold', 'cancelled', 'all']
+const moneyText = value => typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value)
+const isoTime = value => typeof value === 'string' && !Number.isNaN(Date.parse(value))
+
+function validTimeAndPaging(args) {
+  if (args.from !== undefined && !isoTime(args.from)) return false
+  if (args.to !== undefined && !isoTime(args.to)) return false
+  if (args.from !== undefined && args.to !== undefined && Date.parse(args.from) > Date.parse(args.to)) return false
+  if (args.page !== undefined && !positive(args.page)) return false
+  if (args.pageSize !== undefined && !inRange(args.pageSize, 100)) return false
+  return true
+}
+
+function validMarketTrades(args) {
+  const { role, itemKind, crop, species, minPrice, maxPrice } = args
+  if (role !== undefined && !tradeRoles.includes(role)) return false
+  if (itemKind !== undefined && !['fish', 'crop'].includes(itemKind)) return false
+  if (crop !== undefined && !crops.includes(crop)) return false
+  if (species !== undefined && (typeof species !== 'string' || species.length > 64)) return false
+  if (minPrice !== undefined && !moneyText(minPrice)) return false
+  if (maxPrice !== undefined && !moneyText(maxPrice)) return false
+  if (minPrice !== undefined && maxPrice !== undefined && Number(minPrice) > Number(maxPrice)) return false
+  return validTimeAndPaging(args)
+}
+
+function validMineListings(args) {
+  if (args.status !== undefined && !listingStatuses.includes(args.status)) return false
+  return validTimeAndPaging(args)
 }
 
 export function economyTools({ invoke, recheck }) {
@@ -129,6 +166,25 @@ export function economyTools({ invoke, recheck }) {
       roomId: { type: 'integer', minimum: 1 }, requestId,
     }, a => validListingId(a.listingId) && positive(a.expectedPrice) && (a.roomId === undefined || positive(a.roomId)),
     ['listingId', 'expectedPrice', 'requestId'], true),
+    tool('town_market_trades', '查询小镇摊位的成交记录账本（只含已成交订单，只读）。可按买卖方向（我买/我卖/双向）、鱼或作物、鱼种名、时间范围、单价区间筛选，返回双方昵称、成交价、税费与卖家实收，按成交时间倒序分页。', {
+      role: { type: 'string', enum: tradeRoles, description: 'buyer=我买入的，seller=我卖出的，all=双向（默认）' },
+      itemKind: { type: 'string', enum: ['fish', 'crop'] },
+      crop: { type: 'string', enum: crops },
+      species: { type: 'string', maxLength: 64, description: '鱼种名（精确匹配，查渔获成交时用）' },
+      from: { type: 'string', description: '开始时间（ISO 8601，如 2026-12-01T00:00:00Z）' },
+      to: { type: 'string', description: '结束时间（ISO 8601，不得早于 from）' },
+      minPrice: { type: 'string', pattern: '^\\d+(?:\\.\\d+)?$', description: '成交单价下限（允许小数）' },
+      maxPrice: { type: 'string', pattern: '^\\d+(?:\\.\\d+)?$', description: '成交单价上限（允许小数）' },
+      page: { type: 'integer', minimum: 1 },
+      pageSize: count(100),
+    }, validMarketTrades),
+    tool('town_market_listings_mine', '查询我自己在各摊位的挂单（只读，含在售/已售出/已下架）。可按状态与挂单时间范围筛选，返回挂单价、商品与状态，按挂单时间倒序分页。', {
+      status: { type: 'string', enum: listingStatuses, description: 'active=在售，sold=已售出，cancelled=已下架，all=全部（默认）' },
+      from: { type: 'string', description: '挂单时间下限（ISO 8601）' },
+      to: { type: 'string', description: '挂单时间上限（ISO 8601，不得早于 from）' },
+      page: { type: 'integer', minimum: 1 },
+      pageSize: count(100),
+    }, validMineListings),
     tool('town_orders', '查询今日委托任务列表（仅主人私聊可用，沿用主人闸）：各槽位的委托状态、是否拥有、是否已领取与能否领取。', {}, () => true),
     tool('town_order_claim', '仅主人私聊确认后领取指定委托槽位奖励（slot 为 1~3，须带唯一 requestId）。超时先查 town_orders 与钱包确认是否已领取，禁止自动重试。', {
       slot: count(3), requestId,
