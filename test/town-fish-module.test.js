@@ -1978,10 +1978,13 @@ test('HTTP 交易账本查询（E03）：走角色面 agent economy、本地 INV
     ['town_market_trades', { species: 'x'.repeat(65) }],
     ['town_market_trades', { from: '昨天' }],
     ['town_market_trades', { from: '2026-12-31T00:00:00Z', to: '2026-12-01T00:00:00Z' }],
+    ['town_market_trades', { from: '2026-12-01 02:00', to: '2026-12-01' }],
     ['town_market_trades', { minPrice: '-1' }],
+    ['town_market_trades', { minPrice: -1 }],
+    ['town_market_trades', { maxPrice: 'abc' }],
     ['town_market_trades', { minPrice: '30', maxPrice: '10' }],
-    ['town_market_trades', { pageSize: 101 }],
     ['town_market_listings_mine', { status: 'sold,active' }],
+    ['town_market_listings_mine', { from: '2026-12-01T10:00:00+08:00', to: '2026-12-01T01:00:00Z' }],
     ['town_market_listings_mine', { page: 0 }],
   ]
   for (const [name, args] of invalid) {
@@ -2004,6 +2007,28 @@ test('HTTP 交易账本查询（E03）：走角色面 agent economy、本地 INV
   const bad = await run('town_market_trades', { role: 'seller', from: '2026-12-01T00:00:00Z' })
   assert.deepEqual({ ok: bad.ok, code: bad.code, message: bad.message },
     { ok: false, code: 'INVALID_PAYLOAD', message: '时间范围无效：from 不能晚于 to。' })
+  // pageSize>100 不再本地拒绝，与镇服口径一致：QQ 线路发请求前钳到 100。
+  const clamped = await run('town_market_trades', { pageSize: 200 })
+  assert.equal(clamped.ok, true)
+  // 无时区时间串按 UTC 解释（与镇服同口径）：date-only + 空格分隔组合此前被按本地时区误拒。
+  const utcWindow = await run('town_market_trades', { from: '2026-12-01', to: '2026-12-01 04:00' })
+  assert.equal(utcWindow.ok, true)
+  // minPrice/maxPrice 放宽为 string|number（镇服两种都收）。
+  const numPrice = await run('town_market_trades', { minPrice: 10, maxPrice: 99.5 })
+  assert.equal(numPrice.ok, true)
+  const mineClamped = await run('town_market_listings_mine', { pageSize: 300 })
+  assert.equal(mineClamped.ok, true)
+  assert.deepEqual(m.calls.slice(-4).map(c => c.path), [
+    '/v1/agent/economy/market/trades?pageSize=100',
+    '/v1/agent/economy/market/trades?from=2026-12-01&to=2026-12-01+04%3A00',
+    '/v1/agent/economy/market/trades?minPrice=10&maxPrice=99.5',
+    '/v1/agent/economy/market/listings/mine?pageSize=100',
+  ])
+  // 显式时区按其自身时区解析：+08:00 的 08:00 即 UTC 00:00，不晚于 to=02:00Z。
+  const tzOk = await run('town_market_trades', { from: '2026-12-01T08:00:00+08:00', to: '2026-12-01T02:00:00Z' })
+  assert.equal(tzOk.ok, true)
+  assert.equal(m.calls.at(-1).path,
+    '/v1/agent/economy/market/trades?from=2026-12-01T08%3A00%3A00%2B08%3A00&to=2026-12-01T02%3A00%3A00Z')
 })
 test('HTTP 主人私聊闸：挂单/撤单/购买/领取委托/香饵/扩容及委托查询仅主人私聊，看板/逛摊不加闸', async t => {
   const m = loadModule({ mount: { chat: { kind: 'private', chatId: 'private:2', userId: '2' } }, routes: {

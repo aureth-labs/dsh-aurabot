@@ -1780,9 +1780,12 @@ test('MCP 交易账本查询（E03）：按原参数提交、本地 INVALID_PAYL
     ['town_market_trades', { minPrice: '-1' }],
     ['town_market_trades', { maxPrice: '1.2.3' }],
     ['town_market_trades', { minPrice: '30', maxPrice: '10' }],
+    ['town_market_trades', { minPrice: -1 }],
+    ['town_market_trades', { maxPrice: 'abc' }],
+    ['town_market_trades', { from: '2026-12-01 02:00', to: '2026-12-01' }],
     ['town_market_trades', { page: 0 }],
-    ['town_market_trades', { pageSize: 101 }],
     ['town_market_listings_mine', { status: 'sold,active' }],
+    ['town_market_listings_mine', { from: '2026-12-01T10:00:00+08:00', to: '2026-12-01T01:00:00Z' }],
     ['town_market_listings_mine', { from: '2026-12-31T00:00:00Z', to: '2026-12-01T00:00:00Z' }],
     ['town_market_listings_mine', { pageSize: 0 }],
   ]
@@ -1807,6 +1810,17 @@ test('MCP 交易账本查询（E03）：按原参数提交、本地 INVALID_PAYL
   const bad = await run('town_market_trades', { role: 'seller', from: '2026-12-01T00:00:00Z' })
   assert.deepEqual({ ok: bad.ok, code: bad.code, message: bad.message },
     { ok: false, code: 'INVALID_PAYLOAD', message: '时间范围无效：from 不能晚于 to。' })
+  // pageSize>100 不再本地拒绝：MCP 线路按原参数透传，由镇服 parseEconomyPaging 钳到 100。
+  const bigPage = await run('town_market_trades', { pageSize: 200 })
+  assert.equal(bigPage.ok, true)
+  assert.deepEqual(m.calls.filter(c => c.body.method === 'tools/call').at(-1).body.params,
+    { name: 'town_market_trades', arguments: { pageSize: 200 } })
+  // 无时区时间串按 UTC 解释（与镇服同口径）：date-only 与空格分隔组合不能按本地时区误判。
+  const utcWindow = await run('town_market_trades', { from: '2026-12-01', to: '2026-12-01 04:00' })
+  assert.equal(utcWindow.ok, true)
+  // minPrice/maxPrice 放宽为 string|number（镇服 parseEconomyPriceRange 两种都收）。
+  const numPrice = await run('town_market_trades', { minPrice: 10, maxPrice: 99.5 })
+  assert.equal(numPrice.ok, true)
 })
 test('MCP 写类经济工具与委托查询需主人私聊，看板/逛摊不加闸', async t => {
   const m = loadModule({ mount: { chat: { kind: 'private', chatId: 'private:2', userId: '2' } }, mcp: { handlers: {

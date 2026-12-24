@@ -321,7 +321,10 @@ export default {
             if (name === 'town_market_trades') {
               const q = new URLSearchParams()
               for (const key of ['role', 'itemKind', 'crop', 'species', 'from', 'to', 'minPrice', 'maxPrice', 'page', 'pageSize']) {
-                if (args[key] !== undefined) q.set(key, String(args[key]))
+                if (args[key] === undefined) continue
+                // 与服务端口径一致：pageSize>100 不报错，钳到 100（本地校验已放行）。
+                const val = key === 'pageSize' ? Math.min(100, args[key]) : args[key]
+                q.set(key, String(val))
               }
               const qs = q.toString()
               return call('GET', `/v1/agent/economy/market/trades${qs ? `?${qs}` : ''}`, undefined, opts)
@@ -329,7 +332,9 @@ export default {
             if (name === 'town_market_listings_mine') {
               const q = new URLSearchParams()
               for (const key of ['status', 'from', 'to', 'page', 'pageSize']) {
-                if (args[key] !== undefined) q.set(key, String(args[key]))
+                if (args[key] === undefined) continue
+                const val = key === 'pageSize' ? Math.min(100, args[key]) : args[key]
+                q.set(key, String(val))
               }
               const qs = q.toString()
               return call('GET', `/v1/agent/economy/market/listings/mine${qs ? `?${qs}` : ''}`, undefined, opts)

@@ -61,18 +61,34 @@ function validMarketCreate(args) {
 // E03：交易账本查询的本地校验（与服务端 economy_market_trades /
 // economy_market_listings_mine 的 parseEconomyTimeRange / parseEconomyPaging 对齐）。
 // 时间须为可解析的 ISO 8601 且 from 不晚于 to；价格区间沿用镇服契约的数字
-// 字符串（允许小数），minPrice 不得大于 maxPrice；pageSize 上限与服务端钳位一致。
+// string|number（允许小数），minPrice 不得大于 maxPrice；pageSize 上限与
+// 服务端钳位一致（>100 放行，发请求前钳到 100）。
 const tradeRoles = ['buyer', 'seller', 'all']
 const listingStatuses = ['active', 'sold', 'cancelled', 'all']
-const moneyText = value => typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value)
-const isoTime = value => typeof value === 'string' && !Number.isNaN(Date.parse(value))
+const moneyText = value =>
+  (typeof value === 'number' && Number.isFinite(value) && value >= 0) ||
+  (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value))
+// 镇服把无时区的时间串按 UTC 解释，而裸 Date.parse 会把无时区的日期时间按本地
+// 时区解释（UTC+8 差 8 小时）。本地校验/比较一律归一化：无时区按 UTC 解析，
+// 带 Z 或 ±HH[:MM] 的串按其自身时区解析；请求参数仍原样透传给镇服。
+function parseTimeUtc(value) {
+  let s = value.trim().replace(' ', 'T')
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) return Date.parse(s)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) s += 'T00:00:00.000Z'
+  else if (/^\d{4}-\d{2}-\d{2}T\d{2}$/.test(s)) s += ':00:00.000Z'
+  else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s)) s += ':00.000Z'
+  else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(s)) s += 'Z'
+  else return NaN
+  return Date.parse(s)
+}
+const isoTime = value => typeof value === 'string' && !Number.isNaN(parseTimeUtc(value))
 
 function validTimeAndPaging(args) {
   if (args.from !== undefined && !isoTime(args.from)) return false
   if (args.to !== undefined && !isoTime(args.to)) return false
-  if (args.from !== undefined && args.to !== undefined && Date.parse(args.from) > Date.parse(args.to)) return false
+  if (args.from !== undefined && args.to !== undefined && parseTimeUtc(args.from) > parseTimeUtc(args.to)) return false
   if (args.page !== undefined && !positive(args.page)) return false
-  if (args.pageSize !== undefined && !inRange(args.pageSize, 100)) return false
+  if (args.pageSize !== undefined && !positive(args.pageSize)) return false
   return true
 }
 
@@ -173,8 +189,8 @@ export function economyTools({ invoke, recheck }) {
       species: { type: 'string', maxLength: 64, description: '鱼种名（精确匹配，查渔获成交时用）' },
       from: { type: 'string', description: '开始时间（ISO 8601，如 2026-12-01T00:00:00Z）' },
       to: { type: 'string', description: '结束时间（ISO 8601，不得早于 from）' },
-      minPrice: { type: 'string', pattern: '^\\d+(?:\\.\\d+)?$', description: '成交单价下限（允许小数）' },
-      maxPrice: { type: 'string', pattern: '^\\d+(?:\\.\\d+)?$', description: '成交单价上限（允许小数）' },
+      minPrice: { type: ['string', 'number'], description: '成交单价下限（允许小数；字符串或数字均可）' },
+      maxPrice: { type: ['string', 'number'], description: '成交单价上限（允许小数；字符串或数字均可）' },
       page: { type: 'integer', minimum: 1 },
       pageSize: count(100),
     }, validMarketTrades),
