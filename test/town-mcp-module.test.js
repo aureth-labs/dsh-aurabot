@@ -1886,10 +1886,19 @@ test('MCP 行情查询（E04）：同名工具按原参数提交、本地校验�
   const bad = await run('town_market_quote', { itemKind: 'fish', species: '镇服拒' })
   assert.deepEqual({ ok: bad.ok, code: bad.code, message: bad.message },
     { ok: false, code: 'INVALID_PAYLOAD', message: '时间范围无效：from 不能晚于 to。' })
+  // 时间口径（8e57d53 对齐）：无时区串按 UTC。from=date-only + to=无时区空格时间按 UTC 跨度
+  // = 7天8小时 > 7 天 → 拒（本地时区误读会算成恰 7 天而放行）；from 无时区 + to 显式 Z 恰 7 天 → 放行。
+  const utcOver = await run('town_market_quote', { itemKind: 'fish', bucket: 'hour', from: '2026-01-01', to: '2026-01-08 08:00' })
+  assert.equal(utcOver.ok, false)
+  assert.equal(utcOver.code, 'INVALID_PAYLOAD')
+  const utcEdgeArgs = { itemKind: 'fish', bucket: 'hour', from: '2026-01-01 00:00', to: '2026-01-08T00:00:00Z' }
+  const utcEdge = await run('town_market_quote', utcEdgeArgs)
+  assert.equal(utcEdge.ok, true)
   assert.deepEqual(m.calls.filter(c => c.body.method === 'tools/call').map(c => c.body.params),
     [{ name: 'town_market_quote', arguments: quoteArgs },
      { name: 'town_market_quote', arguments: { itemKind: 'fish', species: '空窗鱼' } },
-     { name: 'town_market_quote', arguments: { itemKind: 'fish', species: '镇服拒' } }])
+     { name: 'town_market_quote', arguments: { itemKind: 'fish', species: '镇服拒' } },
+     { name: 'town_market_quote', arguments: utcEdgeArgs }])
 })
 test('MCP 写类经济工具与委托查询需主人私聊，看板/逛摊不加闸', async t => {
   const m = loadModule({ mount: { chat: { kind: 'private', chatId: 'private:2', userId: '2' } }, mcp: { handlers: {

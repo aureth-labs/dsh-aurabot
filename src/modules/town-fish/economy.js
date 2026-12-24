@@ -113,6 +113,7 @@ function validMineListings(args) {
 // E04：行情查询的本地校验（与镇服契约 E04 对齐）：itemKind 必填 fish|crop；species 仅鱼、
 // crop 仅作物可选（省略=该大类全部合计）；bucket=hour|day（缺省按 day）；from/to 须可解析
 // 且 from ≤ to；两侧都给全才本地算跨度：按小时 ≤7 天、按日 ≤90 天，超出为 INVALID_PAYLOAD。
+// 时间解释与镇服同口径：无时区串按 UTC，带 Z 或 ±HH[:MM] 按自身时区（复用 parseTimeUtc，
 const quoteBuckets = ['hour', 'day']
 const quoteSpanMs = { hour: 7 * 86400000, day: 90 * 86400000 }
 
@@ -130,8 +131,10 @@ function validMarketQuote(args) {
   if (from !== undefined && !isoTime(from)) return false
   if (to !== undefined && !isoTime(to)) return false
   if (from !== undefined && to !== undefined) {
-    if (Date.parse(from) > Date.parse(to)) return false
-    if (Date.parse(to) - Date.parse(from) > quoteSpanMs[bucket === 'hour' ? 'hour' : 'day']) return false
+    const t0 = parseTimeUtc(from)
+    const t1 = parseTimeUtc(to)
+    if (t0 > t1) return false
+    if (t1 - t0 > quoteSpanMs[bucket === 'hour' ? 'hour' : 'day']) return false
   }
   return true
 }

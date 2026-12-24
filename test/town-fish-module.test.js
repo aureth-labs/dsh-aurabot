@@ -2100,12 +2100,22 @@ test('HTTP 行情查询（E04）：走角色面 quote、本地校验与跨度上
   const bad = await run('town_market_quote', { itemKind: 'fish', species: '镇服拒' })
   assert.deepEqual({ ok: bad.ok, code: bad.code, message: bad.message },
     { ok: false, code: 'INVALID_PAYLOAD', message: '时间范围无效：from 不能晚于 to。' })
+  // 时间口径（8e57d53 对齐）：无时区串按 UTC 解释，不能按本地时区。from=date-only（UTC 零点）、
+  // to=无时区空格时间：按 UTC 跨度 = 7天8小时 > 7 天 → 本地拒；若按本地时区（UTC+8）解释 to
+  // 则跨度恰 7 天，会被误放行。
+  const utcOver = await run('town_market_quote', { itemKind: 'fish', bucket: 'hour', from: '2026-01-01', to: '2026-01-08 08:00' })
+  assert.equal(utcOver.ok, false)
+  assert.equal(utcOver.code, 'INVALID_PAYLOAD')
+  // from 无时区、to 显式 Z：按 UTC 跨度恰 7 天 → 放行；本地误读 from 会算成 7天8小时而误拒。
+  const utcEdge = await run('town_market_quote', { itemKind: 'fish', bucket: 'hour', from: '2026-01-01 00:00', to: '2026-01-08T00:00:00Z' })
+  assert.equal(utcEdge.ok, true)
   assert.deepEqual(m.calls.map(c => [c.method, c.path]), [
     ['GET', '/v1/agent/economy/market/quote?itemKind=fish&species=%E9%9D%92%E9%B3%9E&bucket=day'],
     ['GET', '/v1/agent/economy/market/quote?itemKind=fish&species=%E7%A9%BA%E7%AA%97%E9%B1%BC&bucket=day'],
     ['GET', '/v1/agent/economy/market/quote?itemKind=fish&bucket=hour&from=2026-12-18T00%3A00%3A00Z&to=2026-12-25T00%3A00%3A00Z'],
     ['GET', '/v1/agent/economy/market/quote?itemKind=crop&crop=rice&bucket=day&from=2026-09-26T00%3A00%3A00Z&to=2026-12-25T00%3A00%3A00Z'],
     ['GET', '/v1/agent/economy/market/quote?itemKind=fish&species=%E9%95%87%E6%9C%8D%E6%8B%92&bucket=day'],
+    ['GET', '/v1/agent/economy/market/quote?itemKind=fish&bucket=hour&from=2026-01-01+00%3A00&to=2026-01-08T00%3A00%3A00Z'],
   ])
 })
 test('HTTP 主人私聊闸：挂单/撤单/购买/领取委托/香饵/扩容及委托查询仅主人私聊，看板/逛摊不加闸', async t => {
