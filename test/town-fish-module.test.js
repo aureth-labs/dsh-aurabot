@@ -79,7 +79,7 @@ test('房间、移动、聊天和钓鱼工具使用跨平台命名', (t) => {
     'town_stop', 'town_look', 'town_say', 'town_fishing', 'town_fish_status', 'town_fish_pull',
     'town_list_rods', 'town_equip_rod',
     'town_world_travel', 'town_garden_inspect', 'town_garden_work', 'town_world_edit', 'town_ride',
-    'town_minigames', 'town_parlour', 'town_game_lobby', 'town_game_join', 'town_game_match', 'town_game_invite', 'town_game_records', 'town_game_stats',
+    'town_minigames', 'town_parlour', 'town_game_lobby', 'town_game_join', 'town_game_match', 'town_game_invite', 'town_game_records', 'town_game_stats', 'town_game_leaderboard', 'town_game_points',
     'town_prices', 'town_wallet', 'town_shop', 'town_shop_buy',
     'town_sell', 'town_buy_rod', 'town_market_list', 'town_market_visit',
     'town_market_create', 'town_market_cancel', 'town_market_buy',
@@ -1792,6 +1792,161 @@ test('HTTP 战绩与统计：走角色 Bearer 智能体面，参数映射、分�
   assert.deepEqual(allPage.items, [goRecord, abortedRecord])
 })
 
+test('HTTP 积分与排行榜：公开榜不带头、我的积分走角色 Bearer，参数映射、本地校验与错误透传', async (t) => {
+  const games = ['go', 'mahjong', 'landlord', 'bluff', 'wolf']
+  const rules = { win: 3, draw: 1, loss: 0 }
+  const periodAll = { key: 'all', startsAt: null, endsAt: null }
+  const periodWeekly = { key: 'weekly', startsAt: '2026-12-20T16:00:00.000Z', endsAt: '2026-12-27T16:00:00.000Z' }
+  const periodMonthly = { key: 'monthly', startsAt: '2026-11-30T16:00:00.000Z', endsAt: '2026-12-31T16:00:00.000Z' }
+  const board = {
+    items: [
+      { rank: 1, subjectKind: 'user', name: '小满', points: 10, played: 4, wins: 3, losses: 0, draws: 1 },
+      { rank: 2, subjectKind: 'actor', name: '阿鱼', points: 5, played: 5, wins: 1, losses: 2, draws: 2 },
+    ],
+    total: 2, page: 1, pageSize: 20, period: periodAll, rules,
+  }
+  const weeklyBoard = { ...board, total: 22, page: 2, period: periodWeekly }
+  const clampedBoard = { ...board, pageSize: 100 }
+  const emptyBoard = { items: [], total: 0, page: 1, pageSize: 20, period: periodAll, rules }
+  const allPoints = { points: 3, played: 2, wins: 1, losses: 1, draws: 0, rank: 1, total: 1, period: periodAll, rules }
+  const myPoints = { points: 11, played: 5, wins: 3, losses: 0, draws: 2, rank: 2, total: 3, period: periodMonthly, rules }
+  const unranked = { points: 0, played: 0, wins: 0, losses: 0, draws: 0, rank: null, total: 0, period: periodAll, rules }
+  const jsonError = (error, message) => new Response(JSON.stringify({ ok: false, error, message }), { status: 404, headers: { 'content-type': 'application/json' } })
+  const m = loadModule({ routes: {
+    'GET /v1/minigames/leaderboard': ({ path }) => {
+      if (path.includes('gameKey=wolf')) return jsonError('NOT_FOUND', '没有该玩法的排行榜')
+      if (path.includes('gameKey=bluff')) return { ok: true, data: { ...board, rules: null } }
+      if (path.includes('pageSize=150')) return { ok: true, data: clampedBoard }
+      if (path.includes('gameKey=go')) return { ok: true, data: weeklyBoard }
+      if (path.includes('scope=actors')) return { ok: true, data: emptyBoard }
+      return { ok: true, data: board }
+    },
+    'GET /v1/agent/game-points': ({ path }) => {
+      if (path.includes('gameKey=mahjong')) return jsonError('NOT_FOUND', '没有该玩法的积分')
+      if (path.includes('gameKey=landlord')) return { ok: true, data: { ...allPoints, rank: '2' } }
+      if (path.includes('gameKey=go')) return { ok: true, data: myPoints }
+      if (path.includes('scope=actors')) return { ok: true, data: unranked }
+      return { ok: true, data: allPoints }
+    },
+  } })
+  t.after(m.restore)
+  const lb = m.tool('town_game_leaderboard')
+  const pts = m.tool('town_game_points')
+  const lp = lb.parameters
+  assert.equal(lp.type, 'object')
+  assert.equal(lp.additionalProperties, false)
+  assert.deepEqual(Object.keys(lp.properties), ['game', 'scope', 'period', 'page', 'pageSize'])
+  assert.deepEqual(lp.properties.game.enum, games)
+  assert.deepEqual(lp.properties.scope.enum, ['players', 'actors', 'all'])
+  assert.deepEqual(lp.properties.period.enum, ['all', 'weekly', 'monthly'])
+  assert.equal(lp.properties.page.type, 'integer')
+  assert.equal(lp.properties.page.minimum, 1)
+  assert.equal(lp.properties.pageSize.type, 'integer')
+  assert.equal(lp.properties.pageSize.minimum, 1)
+  assert.equal(lp.properties.pageSize.maximum, undefined)
+  assert.match(lp.properties.pageSize.description, /超过 100 由镇服/)
+  assert.deepEqual(lp.required, [])
+  const pp = pts.parameters
+  assert.equal(pp.type, 'object')
+  assert.equal(pp.additionalProperties, false)
+  assert.deepEqual(Object.keys(pp.properties), ['game', 'period', 'scope'])
+  assert.deepEqual(pp.properties.game.enum, games)
+  assert.deepEqual(pp.properties.period.enum, ['all', 'weekly', 'monthly'])
+  assert.deepEqual(pp.properties.scope.enum, ['players', 'actors', 'all'])
+  assert.deepEqual(pp.required, [])
+
+  const badLeaderboard = [
+    { game: 'all' }, { game: 'chess' }, { game: 'GO' }, { game: null }, { game: 1 },
+    { scope: 'user' }, { scope: 'PLAYERS' }, { scope: null }, { scope: 1 },
+    { period: 'week' }, { period: 'ALL' }, { period: null }, { period: 1 },
+    { page: 0 }, { page: -1 }, { page: 1.5 }, { page: '1' }, { page: Number.NaN }, { page: Number.POSITIVE_INFINITY }, { page: null },
+    { pageSize: 0 }, { pageSize: -1 }, { pageSize: 1.5 }, { pageSize: '10' }, { pageSize: Number.NaN }, { pageSize: Number.POSITIVE_INFINITY }, { pageSize: null },
+    { extra: 1 }, { game: 'go', userId: 'x' },
+  ]
+  for (const bad of badLeaderboard) {
+    const r = await lb.execute(bad)
+    assert.equal(r.ok, false, JSON.stringify(bad))
+    assert.equal(r.code, 'INVALID_PAYLOAD', JSON.stringify(bad))
+    assert.ok(typeof r.message === 'string' && r.message.length > 0, JSON.stringify(bad))
+  }
+  const badPoints = [
+    { game: 'all' }, { game: 'chess' }, { game: 'GO' }, { game: null }, { game: 1 },
+    { scope: 'user' }, { scope: 'PLAYERS' }, { scope: null }, { scope: 1 },
+    { period: 'week' }, { period: 'ALL' }, { period: null }, { period: 1 },
+    { page: 1 }, { pageSize: 20 }, { extra: 1 }, { game: 'go', userId: 'x' },
+  ]
+  for (const bad of badPoints) {
+    const r = await pts.execute(bad)
+    assert.equal(r.ok, false, JSON.stringify(bad))
+    assert.equal(r.code, 'INVALID_PAYLOAD', JSON.stringify(bad))
+    assert.ok(typeof r.message === 'string' && r.message.length > 0, JSON.stringify(bad))
+  }
+  assert.equal(m.calls.length, 0)
+
+  const all = await lb.execute({})
+  assert.equal(all.ok, true)
+  assert.deepEqual(all.data, board)
+  assert.equal(all.message, '全部玩法 全部榜 · 总榜：第 1 页（每页 20 条，共 2 条）；计分权重：胜 3、和 1、负 0。本页前 2 条：1. 小满 10 分（4 场：胜 3、和 1、负 0）；2. 阿鱼 5 分（5 场：胜 1、和 2、负 2）。')
+  const filtered = await lb.execute({ game: 'go', scope: 'players', period: 'weekly', page: 2, pageSize: 20 })
+  assert.equal(filtered.ok, true)
+  assert.deepEqual(filtered.data, weeklyBoard)
+  assert.match(filtered.message, /^go 玩家榜 · 周榜：第 2 页（每页 20 条，共 22 条）；计分权重：胜 3、和 1、负 0。/)
+  const clamped = await lb.execute({ pageSize: 150 })
+  assert.equal(clamped.ok, true)
+  assert.deepEqual(clamped.data, clampedBoard)
+  assert.match(clamped.message, /第 1 页（每页 100 条，共 2 条）/)
+  const empty = await lb.execute({ scope: 'actors' })
+  assert.equal(empty.ok, true)
+  assert.deepEqual(empty.data, emptyBoard)
+  assert.equal(empty.message, '全部玩法 角色榜 · 总榜：第 1 页（每页 20 条，共 0 条）；计分权重：胜 3、和 1、负 0；暂无上榜记录。')
+  const boardError = await lb.execute({ game: 'wolf' })
+  assert.equal(boardError.ok, false)
+  assert.equal(boardError.code, 'NOT_FOUND')
+  assert.equal(boardError.message, '没有该玩法的排行榜')
+  const badBoard = await lb.execute({ game: 'bluff' })
+  assert.equal(badBoard.ok, false)
+  assert.match(badBoard.message, /镇服没有返回有效的积分排行榜/)
+
+  const pointsAll = await pts.execute({})
+  assert.equal(pointsAll.ok, true)
+  assert.deepEqual(pointsAll.data, allPoints)
+  assert.equal(pointsAll.message, '全部玩法 全部榜 · 总榜：我的积分 3，有效 2 场（胜 1、和 0、负 1）；第 1 名，共 1 人；计分权重：胜 3、和 1、负 0。')
+  const pointsFiltered = await pts.execute({ game: 'go', period: 'monthly', scope: 'players' })
+  assert.equal(pointsFiltered.ok, true)
+  assert.deepEqual(pointsFiltered.data, myPoints)
+  assert.equal(pointsFiltered.message, 'go 玩家榜 · 月榜：我的积分 11，有效 5 场（胜 3、和 2、负 0）；第 2 名，共 3 人；计分权重：胜 3、和 1、负 0。')
+  const pointsUnranked = await pts.execute({ scope: 'actors' })
+  assert.equal(pointsUnranked.ok, true)
+  assert.deepEqual(pointsUnranked.data, unranked)
+  assert.equal(pointsUnranked.message, '全部玩法 角色榜 · 总榜：我的积分 0，有效 0 场（胜 0、和 0、负 0）；未上榜，共 0 人；计分权重：胜 3、和 1、负 0。')
+  const pointsError = await pts.execute({ game: 'mahjong' })
+  assert.equal(pointsError.ok, false)
+  assert.equal(pointsError.code, 'NOT_FOUND')
+  assert.equal(pointsError.message, '没有该玩法的积分')
+  const badPointsResult = await pts.execute({ game: 'landlord' })
+  assert.equal(badPointsResult.ok, false)
+  assert.match(badPointsResult.message, /镇服没有返回有效的积分统计/)
+
+  assert.deepEqual(m.calls.map(c => [c.method, c.path]), [
+    ['GET', '/v1/minigames/leaderboard'],
+    ['GET', '/v1/minigames/leaderboard?gameKey=go&scope=players&period=weekly&page=2&pageSize=20'],
+    ['GET', '/v1/minigames/leaderboard?pageSize=150'],
+    ['GET', '/v1/minigames/leaderboard?scope=actors'],
+    ['GET', '/v1/minigames/leaderboard?gameKey=wolf'],
+    ['GET', '/v1/minigames/leaderboard?gameKey=bluff'],
+    ['GET', '/v1/agent/game-points'],
+    ['GET', '/v1/agent/game-points?gameKey=go&period=monthly&scope=players'],
+    ['GET', '/v1/agent/game-points?scope=actors'],
+    ['GET', '/v1/agent/game-points?gameKey=mahjong'],
+    ['GET', '/v1/agent/game-points?gameKey=landlord'],
+  ])
+  const boardCalls = m.calls.filter(c => c.path.startsWith('/v1/minigames/leaderboard'))
+  assert.equal(boardCalls.length, 6)
+  assert.ok(boardCalls.every(c => c.method === 'GET' && c.body === undefined && c.headers.authorization === undefined))
+  const pointCalls = m.calls.filter(c => c.path.startsWith('/v1/agent/game-points'))
+  assert.equal(pointCalls.length, 5)
+  assert.ok(pointCalls.every(c => c.method === 'GET' && c.body === undefined && c.headers.authorization === 'Bearer tok-1'))
+})
 test('HTTP 玩家间挂单九工具：路径与入参、本地 INVALID_PAYLOAD 不发请求、错误透出与失败不重放', async t => {
   const m = loadModule({ routes: {
     'GET /v1/economy/listings': { data: { listings: [{ id: '123', price: 120 }], total: 1 } },
