@@ -129,7 +129,7 @@ export function economyTools({ invoke, recheck }) {
       roomId: { type: 'integer', minimum: 1 }, requestId,
     }, a => validListingId(a.listingId) && positive(a.expectedPrice) && (a.roomId === undefined || positive(a.roomId)),
     ['listingId', 'expectedPrice', 'requestId'], true),
-    tool('town_orders', '查询今日委托任务列表（只读，可在群聊查看）：各槽位的委托状态、是否拥有、是否已领取与能否领取。', {}, () => true),
+    tool('town_orders', '查询今日委托任务列表（仅主人私聊可用，沿用主人闸）：各槽位的委托状态、是否拥有、是否已领取与能否领取。', {}, () => true),
     tool('town_order_claim', '仅主人私聊确认后领取指定委托槽位奖励（slot 为 1~3，须带唯一 requestId）。超时先查 town_orders 与钱包确认是否已领取，禁止自动重试。', {
       slot: count(3), requestId,
     }, a => inRange(a.slot, 3), ['slot', 'requestId'], true),
