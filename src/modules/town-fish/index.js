@@ -14,6 +14,7 @@
 import { registerTownPanel, townBase, townConnection, changedConnection, createRequestSignal } from './connection.js'
 import { actionTools, gardenTools, rideTools, observation, castTool, rodStatus, rodTools, pullResult, signTools, parlourTools, gameTools } from './actions.js'
 import { economyTools } from './economy.js'
+import { normalizeRoomPassword, withRoomPasswordHint } from './roomPassword.js'
 import { defineTool } from '../../tools/tools.js'
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra })
@@ -101,7 +102,7 @@ export default {
 
     registerTownPanel(api, 'town-fish', settings => call('GET', STATUS_PATH, undefined, { settings, testConnection: true }))
 
-    async function roomStatus(roomId, enter = false) {
+    async function roomStatus(roomId, enter = false, password) {
       const st = await call('GET', STATUS_PATH)
       if (!st.ok) return st
       const currentRoom = Number(st.data?.roomId)
@@ -110,7 +111,7 @@ export default {
       }
       if (!enter) return { ok: false, message: '请先用 town_enter 进入房间' }
       const seatKind = String(connection.settings().seatKind || 'action') === 'observe' ? 'observe' : 'action'
-      const result = await call('PUT', '/v1/agent/room', { seatKind, roomId })
+      const result = await call('PUT', '/v1/agent/room', { seatKind, roomId, ...(password !== undefined && { password }) })
       if (!result.ok) return result
       const enteredRoom = Number(result.data?.roomId ?? roomId)
       if (!Number.isSafeInteger(enteredRoom) || enteredRoom < 1) {
@@ -163,12 +164,17 @@ export default {
         defineTool({
           name: 'town_enter',
           description: '进镇或切到指定房间。省略 roomId 时自动分配，有座位时留在原房间',
-          properties: { roomId: { type: 'integer', minimum: 1, description: '想进入的镇服房间编号，可以省略' } },
+          properties: {
+            roomId: { type: 'integer', minimum: 1, description: '想进入的镇服房间编号，可以省略' },
+            password: str('私密专属房的口令，仅限邀请的房间留空'),
+          },
           execute: async (args) => {
             const roomId = args?.roomId
             if (roomId !== undefined && (!Number.isSafeInteger(roomId) || roomId < 1)) return { ok: false, message: '房间编号须为正整数' }
-            const r = await roomStatus(roomId, true)
-            if (!r.ok) return r
+            const pwd = normalizeRoomPassword(args?.password)
+            if (!pwd.ok) return { ok: false, code: pwd.code, message: pwd.message }
+            const r = await roomStatus(roomId, true, pwd.password)
+            if (!r.ok) return withRoomPasswordHint(r)
             const d = r.data || {}
             return { ok: true, data: d, message: `进镇成功：房间 ${d.roomId}（${ROOM_SEAT[d.seatKind] || '席别未知'}）` }
           },

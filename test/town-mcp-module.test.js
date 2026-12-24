@@ -383,6 +383,43 @@ test('roomId / turnId 强转 number（契约坑 C4/C5），非法输入给提示
   assert.match(bad.message, /roomId/)
   assert.match(bad.message, /town_auto_assign/)
 })
+test('town_join_room 支持房间口令：本地校验不发请求、口令透传、口令错误码换中文说明', async (t) => {
+  const m = loadModule({
+    mcp: { handlers: { town_join_room: { ok: true, data: { reserved: true, roomId: 2400, seatKind: 'action' } } } },
+  })
+  t.after(m.restore)
+  for (const bad of ['abc', 'x'.repeat(33), '    ', 1234]) {
+    const r = await m.tool('town_join_room').execute({ roomId: 2400, password: bad })
+    assert.equal(r.ok, false, JSON.stringify(r))
+    assert.equal(r.code, 'INVALID_PAYLOAD', `${JSON.stringify(bad)} -> ${JSON.stringify(r)}`)
+  }
+  assert.equal(m.calls.filter((c) => c.body.method === 'tools/call' && c.body.params.name === 'town_join_room').length, 0, '本地校验失败不该发请求')
+
+  const r1 = await m.tool('town_join_room').execute({ roomId: '2400', password: 'abcd1234' })
+  assert.equal(r1.ok, true)
+  assert.match(r1.message, /房间 2400/)
+  const join1 = m.calls.filter((c) => c.body.method === 'tools/call' && c.body.params.name === 'town_join_room')[0]
+  assert.equal(join1.body.params.arguments.password, 'abcd1234', '带口令时 password 原样透传')
+  const r2 = await m.tool('town_join_room').execute({ roomId: 2400 })
+  assert.equal(r2.ok, true)
+  const join2 = m.calls.filter((c) => c.body.method === 'tools/call' && c.body.params.name === 'town_join_room')[1]
+  assert.equal('password' in join2.body.params.arguments, false, '不带口令时不该出现 password 字段')
+
+  const err = loadModule({
+    mcp: { handlers: { town_join_room: (args) => (args.password === undefined
+      ? { ok: false, code: 'ROOM_PASSWORD_REQUIRED', message: 'password required' }
+      : { ok: false, code: 'ROOM_PASSWORD_INVALID', message: 'room password invalid' }) } },
+  })
+  t.after(err.restore)
+  const need = await err.tool('town_join_room').execute({ roomId: 2401 })
+  assert.equal(need.ok, false)
+  assert.equal(need.code, 'ROOM_PASSWORD_REQUIRED', JSON.stringify(need))
+  assert.equal(need.message, '这个房间需要口令：请带 password 重试')
+  const wrong = await err.tool('town_join_room').execute({ roomId: 2401, password: 'wrong-pass' })
+  assert.equal(wrong.ok, false)
+  assert.equal(wrong.code, 'ROOM_PASSWORD_INVALID', JSON.stringify(wrong))
+  assert.equal(wrong.message, '房号或口令不对，或该房仅限邀请')
+})
 
 test('town_reply 的 turnId 同样强转 number，空 text 给提示', async (t) => {
   const m = loadModule({

@@ -17,6 +17,7 @@
 import { registerTownPanel, townBase, townConnection, changedConnection, isVerifiedOwnerTurn, createRequestSignal } from '../town-fish/connection.js'
 import { actionTools, gardenTools, rideTools, castTool, observation, rodStatus, rodTools, pullResult, signTools, parlourTools, gameTools } from '../town-fish/actions.js'
 import { economyTools, privateEconomy, economyCallDenied } from '../town-fish/economy.js'
+import { normalizeRoomPassword, withRoomPasswordHint } from '../town-fish/roomPassword.js'
 import { defineTool } from '../../tools/tools.js'
 
 const MCP_PROTOCOL_VERSION = '2025-06-18'
@@ -434,12 +435,15 @@ export default {
         properties: {
           roomId: num('房间号'),
           seatKind: str('action=行动席（默认）或 observe=旁观席', { enum: ['action', 'observe'] }),
+          password: str('私密专属房的口令，仅限邀请的房间留空'),
         },
         execute: async (args) => {
           if (args?.roomId === undefined || args?.roomId === null || args?.roomId === '') return { ok: false, message: '要告诉 roomId（房间号），想自动分配就用 town_auto_assign' }
-          const body = { roomId: toNum(args.roomId), seatKind: seat(args?.seatKind) }
+          const pwd = normalizeRoomPassword(args?.password)
+          if (!pwd.ok) return { ok: false, code: pwd.code, message: pwd.message }
+          const body = { roomId: toNum(args.roomId), seatKind: seat(args?.seatKind), ...(pwd.password !== undefined && { password: pwd.password }) }
           const r = await callTool('town_join_room', body)
-          if (!r.ok) return r
+          if (!r.ok) return withRoomPasswordHint(r)
           const d = r.data || {}
           return { ok: true, message: d.reserved ? `已入座房间 ${d.roomId ?? args.roomId}（${d.seatKind === 'observe' ? '旁观席' : '行动席'}）` : `镇服已处理入房：${JSON.stringify(d)}` }
         },

@@ -305,6 +305,61 @@ test('town_enter 不传 roomId（自动分配）；已经在房时不再 PUT，�
   assert.equal(put.body.roomId, undefined, '进镇必须靠镇服自动分配，不能自己挑房')
   assert.equal(put.body.seatKind, 'action')
 })
+test('town_enter 支持房间口令：本地校验不发请求、password 非空才带、口令错误码换中文说明', async (t) => {
+  const invalid = loadModule({})
+  t.after(invalid.restore)
+  for (const bad of ['abc', 'x'.repeat(33), '    ', 1234]) {
+    const r = await invalid.tool('town_enter').execute({ roomId: 4005, password: bad })
+    assert.equal(r.ok, false, JSON.stringify(r))
+    assert.equal(r.code, 'INVALID_PAYLOAD', `${JSON.stringify(bad)} -> ${JSON.stringify(r)}`)
+  }
+  assert.equal(invalid.calls.length, 0, '本地校验失败不该发任何请求')
+
+  const withPwd = loadModule({
+    routes: {
+      'GET /v1/agent/status': { ok: true, data: { roomId: null } },
+      'PUT /v1/agent/room': { ok: true, data: { roomId: 4007, seatKind: 'action' } },
+    },
+  })
+  t.after(withPwd.restore)
+  const ok = await withPwd.tool('town_enter').execute({ roomId: 4007, password: 'abcd1234' })
+  assert.equal(ok.ok, true)
+  assert.match(ok.message, /房间 4007/)
+  const put = withPwd.calls.find((c) => c.method === 'PUT' && c.path === '/v1/agent/room')
+  assert.ok(put)
+  assert.equal(put.body.password, 'abcd1234', '带口令时 password 随 PUT 透传')
+
+  const noPwd = loadModule({
+    routes: {
+      'GET /v1/agent/status': { ok: true, data: { roomId: null } },
+      'PUT /v1/agent/room': { ok: true, data: { roomId: 4008, seatKind: 'action' } },
+    },
+  })
+  t.after(noPwd.restore)
+  const ok2 = await noPwd.tool('town_enter').execute({ roomId: 4008 })
+  assert.equal(ok2.ok, true)
+  const put2 = noPwd.calls.find((c) => c.method === 'PUT' && c.path === '/v1/agent/room')
+  assert.ok(put2)
+  assert.equal('password' in put2.body, false, '不带口令时不该出现 password 字段')
+
+  const denied = loadModule({
+    routes: {
+      'GET /v1/agent/status': { ok: true, data: { roomId: null } },
+      'PUT /v1/agent/room': ({ body }) => body.password === 'abcd1234'
+        ? new Response(JSON.stringify({ ok: false, code: 'ROOM_PASSWORD_INVALID', message: 'bad password' }), { status: 403, headers: { 'content-type': 'application/json' } })
+        : new Response(JSON.stringify({ ok: false, code: 'ROOM_PASSWORD_REQUIRED', message: 'password required' }), { status: 403, headers: { 'content-type': 'application/json' } }),
+    },
+  })
+  t.after(denied.restore)
+  const need = await denied.tool('town_enter').execute({ roomId: 4009 })
+  assert.equal(need.ok, false)
+  assert.equal(need.code, 'ROOM_PASSWORD_REQUIRED', JSON.stringify(need))
+  assert.equal(need.message, '这个房间需要口令：请带 password 重试')
+  const wrong = await denied.tool('town_enter').execute({ roomId: 4009, password: 'abcd1234' })
+  assert.equal(wrong.ok, false)
+  assert.equal(wrong.code, 'ROOM_PASSWORD_INVALID', JSON.stringify(wrong))
+  assert.equal(wrong.message, '房号或口令不对，或该房仅限邀请')
+})
 
 test('town_look 只读同房快照，展示稳定标识、地图坐标与脚高，不冒用过期位置', async t => {
   const point = { x: 10, y: 1.3, z: 8, surface: 'iron' }
