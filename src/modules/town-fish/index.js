@@ -339,6 +339,19 @@ export default {
               const qs = q.toString()
               return call('GET', `/v1/agent/economy/market/listings/mine${qs ? `?${qs}` : ''}`, undefined, opts)
             }
+            // E04 行情查询同走角色面 /v1/agent/economy/market/quote：玩家面
+            // /v1/economy/market/quote 只认网页会话，角色令牌一律 401。bucket 缺省按 day。
+            if (name === 'town_market_quote') {
+              const q = new URLSearchParams()
+              q.set('itemKind', args.itemKind)
+              if (args.species !== undefined) q.set('species', args.species)
+              if (args.crop !== undefined) q.set('crop', args.crop)
+              q.set('bucket', args.bucket !== undefined ? args.bucket : 'day')
+              if (args.from !== undefined) q.set('from', args.from)
+              if (args.to !== undefined) q.set('to', args.to)
+              const qs = q.toString()
+              return call('GET', `/v1/agent/economy/market/quote${qs ? `?${qs}` : ''}`, undefined, opts)
+            }
             if (name === 'town_order_claim') return call('POST', `/v1/economy/orders/${args.slot}/claim`, { requestId: args.requestId }, opts)
             if (name === 'town_use_bait') return call('POST', '/v1/economy/items/use-bait', undefined, opts)
             if (name === 'town_upgrade_stall') return call('POST', '/v1/economy/stall/upgrade', { requestId: args.requestId }, opts)

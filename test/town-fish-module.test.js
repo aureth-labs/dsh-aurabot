@@ -84,6 +84,7 @@ test('房间、移动、聊天和钓鱼工具使用跨平台命名', (t) => {
     'town_sell', 'town_buy_rod', 'town_market_list', 'town_market_visit',
     'town_market_create', 'town_market_cancel', 'town_market_buy',
     'town_market_trades', 'town_market_listings_mine',
+    'town_market_quote',
     'town_orders', 'town_order_claim', 'town_use_bait', 'town_upgrade_stall', 'town_withdraw_sign',
   ])
   for (const def of m.tools) {
@@ -2029,6 +2030,83 @@ test('HTTP 交易账本查询（E03）：走角色面 agent economy、本地 INV
   assert.equal(tzOk.ok, true)
   assert.equal(m.calls.at(-1).path,
     '/v1/agent/economy/market/trades?from=2026-12-01T08%3A00%3A00%2B08%3A00&to=2026-12-01T02%3A00%3A00Z')
+})
+test('HTTP 行情查询（E04）：走角色面 quote、本地校验与跨度上限不发请求、摘要对 QQ 可读', async t => {
+  const m = loadModule({ routes: {
+    'GET /v1/agent/economy/market/quote': ({ path }) => {
+      const q = new URLSearchParams(path.slice(path.indexOf('?') + 1))
+      if (q.get('species') === '镇服拒') {
+        return new Response(JSON.stringify({ ok: false, error: 'INVALID_PAYLOAD', message: '时间范围无效：from 不能晚于 to。' }), { status: 400, headers: { 'content-type': 'application/json' } })
+      }
+      if (q.get('species') === '空窗鱼') {
+        return { data: { itemKind: 'fish', species: '空窗鱼', bucket: q.get('bucket'), from: q.get('from'), to: q.get('to'), points: [], latestPrice: null, latestTradeAt: null } }
+      }
+      return { data: {
+        itemKind: q.get('itemKind'), species: q.get('species'), bucket: q.get('bucket'),
+        from: '2026-12-18T00:00:00Z', to: '2026-12-25T00:00:00Z',
+        points: [
+          { t: '2026-12-20T00:00:00Z', avgPrice: 50, minPrice: 48, maxPrice: 52, volume: 3, trades: 2 },
+          { t: '2026-12-23T00:00:00Z', avgPrice: 60, minPrice: 60, maxPrice: 60, volume: 1, trades: 1 },
+          { t: '2026-12-24T00:00:00Z', avgPrice: 66, minPrice: 63, maxPrice: 70, volume: 2, trades: 2 },
+        ],
+        latestPrice: 63, latestTradeAt: '2026-12-24T12:00:00.000Z',
+      } }
+    },
+  } })
+  t.after(m.restore)
+  const run = (name, args = {}) => m.tool(name).execute(args)
+  const invalid = [
+    ['town_market_quote', {}],
+    ['town_market_quote', { itemKind: 'item' }],
+    ['town_market_quote', { itemKind: 'fish', crop: 'rice' }],
+    ['town_market_quote', { itemKind: 'crop', species: '青鳞' }],
+    ['town_market_quote', { itemKind: 'crop', crop: 'gold' }],
+    ['town_market_quote', { itemKind: 'fish', species: 'x'.repeat(65) }],
+    ['town_market_quote', { itemKind: 'fish', bucket: 'week' }],
+    ['town_market_quote', { itemKind: 'fish', from: '昨天' }],
+    ['town_market_quote', { itemKind: 'fish', to: 'not-a-time' }],
+    ['town_market_quote', { itemKind: 'fish', from: '2026-12-31T00:00:00Z', to: '2026-12-01T00:00:00Z' }],
+    ['town_market_quote', { itemKind: 'fish', from: '2026-09-01T00:00:00Z', to: '2026-12-25T00:00:00Z' }],
+    ['town_market_quote', { itemKind: 'fish', bucket: 'hour', from: '2026-12-01T00:00:00Z', to: '2026-12-09T00:00:00Z' }],
+  ]
+  for (const [name, args] of invalid) {
+    const res = await run(name, args)
+    assert.equal(res.ok, false, `${name} ${JSON.stringify(args)}`)
+    assert.equal(res.code, 'INVALID_PAYLOAD', `${name} ${JSON.stringify(args)}`)
+  }
+  assert.equal(m.calls.length, 0)
+
+  const quote = await run('town_market_quote', { itemKind: 'fish', species: '青鳞' })
+  assert.equal(quote.ok, true)
+  assert.equal(quote.data.points.length, 3)
+  assert.match(quote.message, /^镇服查询结果：/)
+  assert.match(quote.message, /最近成交价 63 金币（2026-12-24T12:00:00\.000Z）/)
+  assert.match(quote.message, /区间 5 笔成交 \/ 6 件/)
+  assert.match(quote.message, /均价约 57 金币/)
+  assert.match(quote.message, /价格 48~70/)
+  assert.match(quote.message, /走势上涨（首桶均价 50 → 末桶均价 66）/)
+  assert.ok(!quote.message.includes('"points"'), '不应把原始 JSON 甩给 QQ')
+
+  const quiet = await run('town_market_quote', { itemKind: 'fish', species: '空窗鱼' })
+  assert.equal(quiet.ok, true)
+  assert.deepEqual(quiet.data.points, [])
+  assert.equal(quiet.data.latestPrice, null)
+  assert.match(quiet.message, /暂无成交记录/)
+
+  const hourSpan = await run('town_market_quote', { itemKind: 'fish', bucket: 'hour', from: '2026-12-18T00:00:00Z', to: '2026-12-25T00:00:00Z' })
+  assert.equal(hourSpan.ok, true)
+  const daySpan = await run('town_market_quote', { itemKind: 'crop', crop: 'rice', from: '2026-09-26T00:00:00Z', to: '2026-12-25T00:00:00Z' })
+  assert.equal(daySpan.ok, true)
+  const bad = await run('town_market_quote', { itemKind: 'fish', species: '镇服拒' })
+  assert.deepEqual({ ok: bad.ok, code: bad.code, message: bad.message },
+    { ok: false, code: 'INVALID_PAYLOAD', message: '时间范围无效：from 不能晚于 to。' })
+  assert.deepEqual(m.calls.map(c => [c.method, c.path]), [
+    ['GET', '/v1/agent/economy/market/quote?itemKind=fish&species=%E9%9D%92%E9%B3%9E&bucket=day'],
+    ['GET', '/v1/agent/economy/market/quote?itemKind=fish&species=%E7%A9%BA%E7%AA%97%E9%B1%BC&bucket=day'],
+    ['GET', '/v1/agent/economy/market/quote?itemKind=fish&bucket=hour&from=2026-12-18T00%3A00%3A00Z&to=2026-12-25T00%3A00%3A00Z'],
+    ['GET', '/v1/agent/economy/market/quote?itemKind=crop&crop=rice&bucket=day&from=2026-09-26T00%3A00%3A00Z&to=2026-12-25T00%3A00%3A00Z'],
+    ['GET', '/v1/agent/economy/market/quote?itemKind=fish&species=%E9%95%87%E6%9C%8D%E6%8B%92&bucket=day'],
+  ])
 })
 test('HTTP 主人私聊闸：挂单/撤单/购买/领取委托/香饵/扩容及委托查询仅主人私聊，看板/逛摊不加闸', async t => {
   const m = loadModule({ mount: { chat: { kind: 'private', chatId: 'private:2', userId: '2' } }, routes: {

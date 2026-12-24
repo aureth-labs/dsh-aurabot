@@ -13,6 +13,7 @@ export const privateEconomy = new Set([
 export const economyCallDenied = new Set([
   ...privateEconomy, 'town_prices', 'town_market_list', 'town_market_visit',
   'town_market_trades', 'town_market_listings_mine',
+  'town_market_quote',
 ])
 const crops = ['radish', 'carrot', 'wheat', 'rice']
 const itemKeys = ['bait', 'fertilizer', ...crops]
@@ -109,6 +110,65 @@ function validMineListings(args) {
   return validTimeAndPaging(args)
 }
 
+// E04：行情查询的本地校验（与镇服契约 E04 对齐）：itemKind 必填 fish|crop；species 仅鱼、
+// crop 仅作物可选（省略=该大类全部合计）；bucket=hour|day（缺省按 day）；from/to 须可解析
+// 且 from ≤ to；两侧都给全才本地算跨度：按小时 ≤7 天、按日 ≤90 天，超出为 INVALID_PAYLOAD。
+const quoteBuckets = ['hour', 'day']
+const quoteSpanMs = { hour: 7 * 86400000, day: 90 * 86400000 }
+
+function validMarketQuote(args) {
+  const { itemKind, species, crop, bucket, from, to } = args
+  if (itemKind !== 'fish' && itemKind !== 'crop') return false
+  if (itemKind === 'fish') {
+    if (crop !== undefined) return false
+    if (species !== undefined && (typeof species !== 'string' || species.length > 64)) return false
+  } else {
+    if (species !== undefined) return false
+    if (crop !== undefined && !crops.includes(crop)) return false
+  }
+  if (bucket !== undefined && !quoteBuckets.includes(bucket)) return false
+  if (from !== undefined && !isoTime(from)) return false
+  if (to !== undefined && !isoTime(to)) return false
+  if (from !== undefined && to !== undefined) {
+    if (Date.parse(from) > Date.parse(to)) return false
+    if (Date.parse(to) - Date.parse(from) > quoteSpanMs[bucket === 'hour' ? 'hour' : 'day']) return false
+  }
+  return true
+}
+
+// E04：把行情返回拼成一句话摘要（QQ 侧可读），完整 points 仍原样保留在 result.data。
+// 区间均价按各桶 volume 加权（avgPrice 已四舍五入，故称「约」）；走势取首末桶均价比较，
+// 变化超过 ±5% 记为上涨/下跌，否则视为平稳。
+function quoteSummary(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return JSON.stringify(data)
+  const points = Array.isArray(data.points) ? data.points : []
+  const kind = data.itemKind === 'fish' ? '鱼' : '作物'
+  const target = data.itemKind === 'fish'
+    ? (data.species ? `「${data.species}」` : '全部鱼种')
+    : (data.crop ? `「${data.crop}」` : '全部作物')
+  const head = `${kind}${target}·${data.bucket === 'hour' ? '按小时' : '按日'} ${data.from ?? '?'}~${data.to ?? '?'}`
+  if (!points.length) return `${head}：区间内暂无成交记录。`
+  const trades = points.reduce((s, p) => s + (Number(p.trades) || 0), 0)
+  const volume = points.reduce((s, p) => s + (Number(p.volume) || 0), 0)
+  const lows = points.map(p => Number(p.minPrice)).filter(Number.isFinite)
+  const highs = points.map(p => Number(p.maxPrice)).filter(Number.isFinite)
+  const weighted = points.reduce((s, p) => s + (Number(p.avgPrice) || 0) * (Number(p.volume) || 0), 0)
+  const avg = volume > 0 ? Math.round(weighted / volume) : '?'
+  const first = Number(points[0]?.avgPrice)
+  const last = Number(points[points.length - 1]?.avgPrice)
+  let trend = '走势平稳'
+  if (Number.isFinite(first) && Number.isFinite(last) && first > 0) {
+    const change = (last - first) / first
+    trend = change > 0.05 ? '走势上涨' : change < -0.05 ? '走势下跌' : '走势平稳'
+  }
+  const latest = data.latestPrice != null
+    ? `最近成交价 ${data.latestPrice} 金币${data.latestTradeAt ? `（${data.latestTradeAt}）` : ''}`
+    : '最近也无成交'
+  const low = lows.length ? Math.min(...lows) : '?'
+  const high = highs.length ? Math.max(...highs) : '?'
+  return `${head}：${latest}；区间 ${trades} 笔成交 / ${volume} 件，均价约 ${avg} 金币，价格 ${low}~${high}，${trend}（首桶均价 ${first} → 末桶均价 ${last}）。`
+}
+
 export function economyTools({ invoke, recheck }) {
   function tool(name, description, properties, validate, required = [], write = false) {
     return defineTool({
@@ -130,7 +190,9 @@ export function economyTools({ invoke, recheck }) {
         if (!result.data || typeof result.data !== 'object' || Array.isArray(result.data)) {
           return { ok: false, message: write ? '未收到有效交易回执，请先核对钱包，不要重复下单' : '镇服没有返回有效数据' }
         }
-        return { ...result, message: (write ? '镇服交易回执：' : '镇服查询结果：') + JSON.stringify(result.data) }
+        // E04 行情查询改给一句话摘要（QQ 侧可读），其余工具维持原 JSON 文案；data 均原样保留。
+        const text = name === 'town_market_quote' ? quoteSummary(result.data) : JSON.stringify(result.data)
+        return { ...result, message: (write ? '镇服交易回执：' : '镇服查询结果：') + text }
       },
     })
   }
@@ -201,6 +263,14 @@ export function economyTools({ invoke, recheck }) {
       page: { type: 'integer', minimum: 1 },
       pageSize: count(100),
     }, validMineListings),
+    tool('town_market_quote', '查询小镇摊位行情（只读）：某商品最近成交价、区间成交均价与成交量、按小时/按日的价格走势分桶，作定价参考。itemKind 必填；鱼可带 species 精确匹配，作物可带 crop，省略=该大类全部合计；from/to 为 ISO 8601 闭区间，省略=近 7 天。无成交返回空走势，不报错。', {
+      itemKind: { type: 'string', enum: ['fish', 'crop'], description: '商品大类：fish=鱼，crop=作物' },
+      species: { type: 'string', maxLength: 64, description: '鱼种名（itemKind=fish 时可选，精确匹配；省略=全部鱼种合计）' },
+      crop: { type: 'string', enum: crops, description: '作物键（itemKind=crop 时可选；省略=全部作物合计）' },
+      bucket: { type: 'string', enum: quoteBuckets, description: '分桶粒度：hour=按小时（跨度 ≤7 天），day=按日（≤90 天，默认）' },
+      from: { type: 'string', description: '开始时间（ISO 8601，如 2026-12-18T00:00:00Z）' },
+      to: { type: 'string', description: '结束时间（ISO 8601，不得早于 from）' },
+    }, validMarketQuote, ['itemKind']),
     tool('town_orders', '查询今日委托任务列表（仅主人私聊可用，沿用主人闸）：各槽位的委托状态、是否拥有、是否已领取与能否领取。', {}, () => true),
     tool('town_order_claim', '仅主人私聊确认后领取指定委托槽位奖励（slot 为 1~3，须带唯一 requestId）。超时先查 town_orders 与钱包确认是否已领取，禁止自动重试。', {
       slot: count(3), requestId,
