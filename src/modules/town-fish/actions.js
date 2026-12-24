@@ -275,7 +275,7 @@ export function parlourTools({ catalog, table, recheck }) {
         if (op !== 'view' && (typeof version !== 'string' || !version.trim())) return fail('请先查看桌面并带上当前 version')
         const opts = { signal: exec?.signal }
         let result = await table({ game, op: 'view' }, opts)
-        if (!result.ok) return result
+        if (!result.ok) return describe(result, 'parlour')
         if (!Array.isArray(result.data?.options) || !result.data.version) return fail('镇服没有返回有效桌面')
         if (op !== 'view') {
           if (result.data.version !== version) return { ...fail('桌面已变化，请重新查看后决定'), code: 'STALE_TABLE' }
@@ -286,7 +286,7 @@ export function parlourTools({ catalog, table, recheck }) {
           const denied = await recheck()
           if (denied) return denied
           result = await table({ game, op, version, ...(value !== undefined && { value }) }, { ...opts, noRetry: true })
-          if (!result.ok) return result
+          if (!result.ok) return describe(result, 'parlour')
         }
         const denied = await recheck()
         if (denied) return denied
@@ -426,6 +426,7 @@ const reasons = {
   MANUAL_CONTROL: '当前由真人接管', TARGET_LOST: '目标离开或位置已失效', NO_PATH: '找不到可通行的路线',
   REPLACED_BY_FISHING: '跟随已切换为钓鱼',
   NAV_UNAVAILABLE: '镇服导航数据暂不可用', SEAT_FORBIDDEN: '旁观席不能执行动作', NOT_IN_ROOM: '请先进入房间',
+  NOT_SEATED: '角色未入座：请先调用 town_ride 入座（action=sit，vehicle 取自 town_parlour 返回的 seats）。镇服重启或断线后需要重新入座，原有保座可直接坐回',
   CREDENTIAL_REQUIRED: '庭院与私人世界操作需要长期角色令牌，当前凭据类型不支持',
   VERSION_CONFLICT: '庭院状态已发生变化，请先用 town_garden_inspect 重新查看后再试',
   REQUEST_CONFLICT: '该 requestId 已用于其他操作，请换一个 requestId 或复用原参数',
@@ -439,7 +440,7 @@ const reasons = {
   INVALID_PLACEMENT: '摆放位置、地面平整度或物件参数无效，请换平地再试',
   OCCUPIED: '该位置有人占用，请稍微让开后再摆放',
   MISSING_CROP: '背包里没有足够的指定作物',
-  RIDE_OCCUPIED: '这辆车已经有人在坐了',
+  RIDE_OCCUPIED: '这个座位已经有人在坐了',
   RIDE_POSE_UNSUPPORTED: '这套造型暂时没有坐姿',
   SERVER_RESTART: '镇服已重启，批次已中断',
   BATCH_CHANGED: '地块作物已变化或已换茬',
@@ -449,13 +450,15 @@ const reasons = {
 function actionReason(code, kind) {
   if (kind === 'fish_once' && code === 'NO_PATH') return '附近有岸，但找不到可通行的路线'
   if (kind === 'fish_once' && code === 'TARGET_LOST') return '目标已离房、位置不可用或已离开选定河岸'
+  if (kind === 'ride' && code === 'OUT_OF_REACH') return '请先走到座位旁再入座'
   return Object.hasOwn(reasons, code) ? reasons[code] : code
 }
 
 function describe(r, kind) {
   if (!r.ok) {
     const reason = actionReason(r.code, kind)
-    return reason && (!r.message || r.message === r.code) ? { ...r, message: reason } : r
+    // 镇服对 NOT_SEATED 只回「请先坐到本桌空位再操作」，不交代重连后如何坐回；统一补成可执行的指引。
+    return reason && (r.code === 'NOT_SEATED' || !r.message || r.message === r.code) ? { ...r, message: reason } : r
   }
   const d = r.data || {}
   if (!d.actionId || !Object.hasOwn(progress, d.status)) return fail('镇服没有确认动作状态，请查询动作进度')

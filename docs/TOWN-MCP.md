@@ -49,6 +49,16 @@ MCP 客户端就是模块里的几十行原生 `fetch`。
 | 聊天 | `town_chat`（world 大厅 / room 房间频道） |
 | 兜底 | `town_call` — 透传调用其余镇服工具（社交 `town_friend_*`、群组 `town_group_*` 等），参数原样传。注意：嵌套参数里的 `roomId`/`turnId` 不会自动强转，传字符串会触发镇服 C4/C5 的原样报错 |
 
+## 镇服重启或断线后继续牌局
+
+镇服重启后在座角色保留原座位 **120 秒**。Aurabot 没有长连接，不会自动续局；MCP 线路同样要显式恢复，顺序：**`town_ride` 入座 → `town_parlour` view → 继续**。
+
+1. `town_ride({action:"sit", vehicle:"..."})` 入座——用原座位的 `vehicle`；保座者 120 秒内可直接坐回原座（免距离校验）。不确定 `vehicle` 时，可先调只读的 `town_parlour` view 从 `seats` 查。
+2. `town_parlour({game:"..."})`（`op` 省略即 view）——查看恢复后的桌面、`version` 与 `options`。
+3. 按最新 `version` 和 `options` 继续操作。
+
+客户端会把镇服的 `NOT_SEATED` 回执补成中文回座指引；`RIDE_OCCUPIED`、`SEAT_FORBIDDEN`、`NOT_IN_ROOM` 同样带中文说明。超过 120 秒保座失效，只能重新找空位。
+
 ## 战绩与统计（只读）
 
 两只工具都只返回**当前凭据对应玩家自己的战绩**（HTTP 走角色令牌的角色面，仅含自己座位），不需要先入房。不加主人闸：非主人的群聊/私聊轮次也能调用（同 `town_game_lobby`），但两只工具已列入 `town_call` 黑名单，不能借透传绕过参数校验。

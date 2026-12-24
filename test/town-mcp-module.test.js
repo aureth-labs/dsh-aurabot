@@ -886,6 +886,47 @@ test('MCP 小游戏不自动入房，不经 town_call 绕过，棋局写入不�
   ])
 })
 
+test('G07 MCP 座位错误码中文映射：NOT_SEATED 给回座指引，旁观席/不在房间仍给原因', async t => {
+  let actionCode = 'SEAT_FORBIDDEN'
+  const m = loadModule({
+    mcp: { handlers: {
+      town_observe: { ok: true, data: { roomId: 12, actorId: 2, seatKind: 'action', actionsEnabled: true, rideSyncVersion: 1, rideAgentVersion: 1, rideSeq: 2, rides: [], members: [] } },
+      town_action: () => actionCode === 'SEAT_FORBIDDEN'
+        ? { ok: false, code: 'SEAT_FORBIDDEN', message: 'SEAT_FORBIDDEN' }
+        : { ok: false, code: 'NOT_IN_ROOM', message: 'NOT_IN_ROOM' },
+      town_parlour: (args) => args.op === 'view'
+        ? { ok: true, data: { game: 'go', version: 'v1', options: [{ op: 'play' }] } }
+        : { ok: false, error: 'NOT_SEATED', code: 'NOT_SEATED', message: '请先坐到本桌空位再操作' },
+    } },
+  })
+  t.after(m.restore)
+
+  const forbidden = await m.tool('town_move').execute({ placeId: 'seat-1' })
+  assert.equal(forbidden.ok, false)
+  assert.equal(forbidden.code, 'SEAT_FORBIDDEN')
+  assert.match(forbidden.message, /^旁观席不能执行动作/)
+
+  actionCode = 'NOT_IN_ROOM'
+  const away = await m.tool('town_move').execute({ placeId: 'seat-1' })
+  assert.equal(away.ok, false)
+  assert.equal(away.code, 'NOT_IN_ROOM')
+  assert.match(away.message, /^请先进入房间/)
+
+  const desk = m.tool('town_parlour')
+  const view = await desk.execute({ game: 'go' })
+  assert.equal(view.ok, true)
+  const denied = await desk.execute({ game: 'go', op: 'play', value: '3,3', version: view.data.version })
+  assert.equal(denied.ok, false)
+  assert.equal(denied.code, 'NOT_SEATED')
+  assert.match(denied.message, /角色未入座/)
+  assert.match(denied.message, /town_ride/)
+  assert.match(denied.message, /action=sit/)
+  assert.match(denied.message, /原有保座可直接坐回/)
+  assert.doesNotMatch(denied.message, /请先坐到本桌空位再操作/)
+  const calls = m.calls.filter(c => c.body.method === 'tools/call' && c.body.params?.name === 'town_parlour').map(c => c.body.params.arguments)
+  assert.deepEqual(calls, [{ game: 'go', op: 'view' }, { game: 'go', op: 'view' }, { game: 'go', op: 'play', value: '3,3', version: 'v1' }])
+})
+
 test('MCP 非主人私聊不读取隐藏身份', async t => {
   const m = loadModule({ mount: { chat: { kind: 'private', chatId: 'private:2', userId: '2' } } })
   t.after(m.restore)

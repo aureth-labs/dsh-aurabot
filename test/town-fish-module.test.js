@@ -1146,6 +1146,44 @@ test('小游戏清单只显示公开字段，同桌操作按实际 options 与�
   assert.equal((await m.tool('town_ride').execute({ action: 'sit', vehicle: 'parlour-go-2' })).ok, false)
 })
 
+test('G07 座位错误码中文映射：NOT_SEATED 给回座指引，旁观席/不在房间仍给原因', async t => {
+  let actionCode = 'SEAT_FORBIDDEN'
+  const m = loadModule({ routes: {
+    'GET /v1/agent/room/snapshot': { ok: true, roomId: 12, actorId: '2', seatKind: 'action', actionsEnabled: true, rideAgentVersion: 1, rides: [], members: [] },
+    'POST /v1/agent/actions': () => actionCode === 'SEAT_FORBIDDEN'
+      ? { ok: false, code: 'SEAT_FORBIDDEN', message: 'SEAT_FORBIDDEN' }
+      : { ok: false, error: 'NOT_IN_ROOM', message: 'NOT_IN_ROOM' },
+    'POST /v1/agent/parlour': ({ body }) => body.op === 'view'
+      ? { ok: true, data: { game: 'go', version: 'v1', options: [{ op: 'play' }] } }
+      : { ok: false, error: 'NOT_SEATED', code: 'NOT_SEATED', message: '请先坐到本桌空位再操作' },
+  } })
+  t.after(m.restore)
+
+  const forbidden = await m.tool('town_move').execute({ placeId: 'seat-1' })
+  assert.equal(forbidden.ok, false)
+  assert.equal(forbidden.code, 'SEAT_FORBIDDEN')
+  assert.match(forbidden.message, /^旁观席不能执行动作/)
+
+  actionCode = 'NOT_IN_ROOM'
+  const away = await m.tool('town_move').execute({ placeId: 'seat-1' })
+  assert.equal(away.ok, false)
+  assert.equal(away.code, 'NOT_IN_ROOM')
+  assert.match(away.message, /^请先进入房间/)
+
+  const desk = m.tool('town_parlour')
+  const view = await desk.execute({ game: 'go' })
+  assert.equal(view.ok, true)
+  const denied = await desk.execute({ game: 'go', op: 'play', value: '3,3', version: view.data.version })
+  assert.equal(denied.ok, false)
+  assert.equal(denied.code, 'NOT_SEATED')
+  assert.match(denied.message, /角色未入座/)
+  assert.match(denied.message, /town_ride/)
+  assert.match(denied.message, /action=sit/)
+  assert.match(denied.message, /原有保座可直接坐回/)
+  assert.doesNotMatch(denied.message, /请先坐到本桌空位再操作/)
+  assert.deepEqual(m.calls.filter(c => c.path === '/v1/agent/parlour').map(c => c.body.op), ['view', 'view', 'play'])
+})
+
 test('即使主人在群中发话也不拉取私牌', async t => {
   const m = loadModule({ hub: { turnSendersAllOwner: () => true }, mount: { chat: { kind: 'group', chatId: 'group:1' } } })
   t.after(m.restore)

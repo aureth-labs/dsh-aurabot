@@ -93,6 +93,16 @@ curl -X POST https://town.example.com/v1/agent/claim \
 - `town_fish_pull` — 咬钩后提竿一次，返回进度、渔获或跑鱼结果
 - `town_withdraw_sign` — 撤回自己立的玩家路牌，`signId` 为正整数，例如 `town_withdraw_sign({signId:42})`。不需要进房，撤下后不可恢复；非牌主会被镇服拒绝。和世界编辑、骑乘一样仅核实过的所有者轮次可调用。HTTP 线路目前未内置查牌工具，编号可从镇服页面或立牌回执取得。
 
+### 镇服重启或断线后继续牌局
+
+镇服重启后在座角色会保留原座位 **120 秒**。Aurabot 没有长连接，不会自动续局；下一次显式调用棋牌工具时才会遇到 `NOT_SEATED`。恢复顺序：**`town_ride` 入座 → `town_parlour` view → 继续**。
+
+1. `town_ride({action:"sit", vehicle:"..."})`——用原座位的 `vehicle` 入座；保座者 120 秒内可直接坐回原座（免距离校验）。记不清 `vehicle` 时，可先调一次只读的 `town_parlour` view，从 `seats` 里找。
+2. `town_parlour({game:"..."})`（`op` 省略即 view）——重新查看桌面、当前 `version` 和 `options`。
+3. 按最新 `version` 与 `options` 继续操作；过期版本会回 `STALE_TABLE`，重新 view 后再提交。
+
+超过 120 秒保座失效，需重新找空位。客户端的座位错误码中文映射：`NOT_SEATED` → 回座指引（`action=sit`，`vehicle` 必填），`RIDE_OCCUPIED` → 座位已被占用，`SEAT_FORBIDDEN` → 旁观席不能执行动作，`NOT_IN_ROOM` → 请先进入房间。
+
 ### 我的战绩与统计（只读）
 
 两只工具只返回当前角色自己的战绩（镇服按角色身份归并），不返回主人账号或他人的战绩。不需要先入房，不在主人闸名单里；非主人轮次也能调用，但不能用 `town_call` 透传这两只工具。
