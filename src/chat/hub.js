@@ -1085,8 +1085,9 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
       saveMap(mm)
     }
     assertActive()
-    // 模型 / 思考强度和设置不一致就切过去（面板改了模型，下一条消息起生效）
-    const target = await resolveTarget(chat)
+    // 模型 / 按聊天指定的思考强度和设置不一致就切过去（面板改了模型，下一条消息起生效）；
+    // 没按聊天指定的推理等级沿用 App 里这个会话已经调好的，不拿面板默认把它盖回去
+    const target = await resolveTarget(chat, agent)
     assertActive()
     assertMemoryCurrent?.()
     const want = keyOf(target)
@@ -1111,11 +1112,11 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
   function targetModel(chat) {
     const cfg = getConfig()
     const t = defaultModel(dsh, cfg)
-    let sel = t ? { provider: t.provider, model: t.model, reasoningEffort: cfg.model.reasoningEffort || '' } : null
+    let sel = t ? { provider: t.provider, model: t.model } : null
     // 主人按聊天指定的模型（私聊 QQ 号 > 群号 > 所有私聊 / 所有群默认）；没指定或指定的模型已不存在就用上面的
     try {
       const r = resolveChatModel(cfg, chat, typeof availableModels === 'function' ? availableModels() : null)
-      if (r) sel = { provider: r.provider, model: r.model, reasoningEffort: r.reasoningEffort || cfg.model.reasoningEffort || '' }
+      if (r) sel = { provider: r.provider, model: r.model, reasoningEffort: r.reasoningEffort || '' }
     } catch (error) {}
     if (hooks?.model && chat) {
       try {
@@ -1125,6 +1126,25 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     }
     const effort = chatEffortFor(cfg, chat?.chatId, sel)
     return sel && effort ? { ...sel, reasoningEffort: effort } : sel
+  }
+
+  /** 这个聊天会话里实际用的模型选择（含 App 里调的推理等级）；没挂载会话就退回面板目标。 */
+  function currentModelFor(chat) {
+    try {
+      const cid = typeof chat === 'string' ? chat : chat?.chatId
+      const rec = cid ? map().chats?.[cid] : null
+      const mountedRec = rec?.sessionId ? mounted.get(sessionKey(rec.sessionId)) : undefined
+      const model = mountedRec?.agent?.model
+      if (model && typeof model.current === 'function') {
+        const cur = model.current()
+        if (cur && cur.provider && cur.model) return cur
+      }
+      if (model && typeof model.recordedSelection === 'function') {
+        const cur = model.recordedSelection()
+        if (cur && cur.provider && cur.model) return cur
+      }
+    } catch (error) {}
+    return targetModel(chat)
   }
 
   // 入站图片也按最终聊天模型（包括模块覆盖）判断；全局手动 vision 声明仍优先。
@@ -1177,10 +1197,17 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
    * 只要收到 reasoningEffort 就会被 DSH 整轮拒掉（UNSUPPORTED_REASONING_EFFORT），
    * 等于这个模型直接没法用。不支持就不传这个参数，让 DSH 用模型自己的默认。
    */
-  async function resolveTarget(chat) {
+  async function resolveTarget(chat, agent) {
     const t = targetModel(chat)
     if (!t) return null
-    const effort = await pickReasoningEffort(dsh, t.provider, t.model, t.reasoningEffort)
+    // App 调过这个会话的推理等级就沿用会话里记下的；面板的思考强度只做新会话/换模型时的默认，不能每条 QQ 消息都盖回去
+    const rec = agent?.model && typeof agent.model.recordedSelection === 'function' ? agent.model.recordedSelection() : null
+    if (!t.reasoningEffort && rec && rec.provider === t.provider && rec.model === t.model && rec.reasoningEffort) {
+      return { provider: t.provider, model: t.model, reasoningEffort: rec.reasoningEffort }
+    }
+    const want = t.reasoningEffort || getConfig().model.reasoningEffort || ''
+    if (!want) return { provider: t.provider, model: t.model }
+    const effort = await pickReasoningEffort(dsh, t.provider, t.model, want)
     return { provider: t.provider, model: t.model, ...(effort ? { reasoningEffort: effort } : {}) }
   }
   const keyOf = (t) => (t ? `${t.provider}::${t.model}::${t.reasoningEffort || ''}` : '')
@@ -1191,11 +1218,14 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
       if (!target) return false
       const sel = { provider: target.provider, model: target.model }
       if (target.reasoningEffort) sel.reasoningEffort = target.reasoningEffort
-      // 活着的会话只认会话控制器内存里的选择：用它的 selectForNextRequest（selectModel 也是调它，
-      // 但 selectModel 还会顺手改掉 DSH 的全局默认模型，我们不要）。拿不到就只写持久事件（重启恢复时生效）。
-      const agents = controller().agents
-      if (agents && typeof agents.selectForNextRequest === 'function') agents.selectForNextRequest(agent, sel)
-      else agent.session.append('model/selection', sel)
+      // 优先用 DSH 的 AgentModel.select（选择没变时它会自己跳过，不写重复帧）；旧宿主没这个接口时
+      // 才退到会话控制器或直接写持久事件（重启恢复时生效）。
+      if (agent?.model && typeof agent.model.select === 'function') agent.model.select(sel)
+      else {
+        const agents = controller().agents
+        if (agents && typeof agents.selectForNextRequest === 'function') agents.selectForNextRequest(agent, sel)
+        else agent.session.append('model/selection', sel)
+      }
       return true
     } catch (error) {
       log.debug('设置会话模型失败（用默认）：', error.message)
@@ -4537,6 +4567,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     ensureDebugSession,
     debugSay,
     modelFor: targetModel,
+    currentModelFor,
     /** 这个聊天最近发来的图片 / 表情（新的在后面），可选只要某人发的 */
     recentMedia: recentMediaOf,
     referenceImage,
