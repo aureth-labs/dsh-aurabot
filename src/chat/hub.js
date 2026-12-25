@@ -219,6 +219,38 @@ export function looksLikeSystemCard(text) {
   return dashLines >= 3
 }
 
+/**
+ * QQ 引用回复某人消息时会自动附带指向该被引用人的 @；在渲染群聊提示词时去掉这层重复 @（仅保留引用标注），
+ * 避免模型因外层「@了别人(QQ)」误判为叫别人而直接 [沉默]。额外 @ 的其他人及显式 @ 机器人均原样保留。
+ */
+export function stripQuoteAutoAt(entry) {
+  const rawText = String(entry?.text ?? '')
+  const targets = Array.isArray(entry?.atTargets) ? entry.atTargets : []
+  const quoteUid = entry?.quote?.ok && entry.quote.uid ? String(entry.quote.uid) : ''
+  if (!quoteUid || !targets.length) return { text: rawText, atTargets: targets }
+  const removed = []
+  const atTargets = []
+  for (const t of targets) {
+    if (String(t?.qq ?? '') === quoteUid) removed.push(t)
+    else atTargets.push(t)
+  }
+  if (!removed.length) return { text: rawText, atTargets: targets }
+  let text = rawText
+  for (const t of removed) {
+    const names = [...new Set([String(t?.name || ''), quoteUid].filter(Boolean))]
+    for (const n of names) {
+      const escaped = n.replace(/[.*+?^${}()|[\]\\]/g, '\\export function createHub({')
+      const next = text.replace(new RegExp(`^\\s*@${escaped}(?:\\s+|$)`), '')
+      if (next !== text) {
+        text = next.trim()
+        break
+      }
+    }
+  }
+  if (!text) text = rawText
+  return { text, atTargets }
+}
+
 export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, buildTools, contextProviders, onActivity, memoryScore, onMemoryCommand, onCommand, isMuted, dislikes, random = Math.random, moodEffects, localApi, hooks, availableModels, toolsGeneration, capabilitiesOf, askModel, gateway: initialGateway = null, identity = null, handover = null, platformLabel: platformLabelInjected = null, routeOwner: routeOwnerInjected = null, resolveOwnerRoute: resolveOwnerRouteInjected = null, onOwnerAccountLinked = null, resolveSharedPrimary = null, isDefaultQqTransportPaused: isDefaultQqTransportPausedInjected = null }) {
   let gateway = initialGateway
   let legacyTransportGeneration = 0
@@ -7126,12 +7158,13 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
       const infos = await Promise.all(need.map((x) => quotedInfo(x.replyId, chat)))
       need.forEach((x, i) => { x.quote = infos[i] })
     }
-    const atLabel = (x) => x.at ? '@了你' : (x.atTargets?.length ? '@了' + x.atTargets.map((t) => `${t.name}(${t.qq})`).join('、') : '')
+    const atLabel = (x, targets = x.atTargets) => x.at ? '@了你' : (targets?.length ? '@了' + targets.map((t) => `${t.name}(${t.qq})`).join('、') : '')
     const line = (x) => {
+      const cleaned = stripQuoteAutoAt(x)
       const media = x.images?.length || x.stickers?.length ? '（图片/表情）' : x.records?.length ? '（语音，尚未转写）' : ''
-      const body = mergeInlineQuoteText(x.text, x.quote, ' ', media)
+      const body = mergeInlineQuoteText(cleaned.text, x.quote, ' ', media)
       const content = x.backgroundOnly ? '【背景消息，不是本轮请求】' + body : body
-      return `[${clockLabel(x.t)}] ${x.nick}(${x.uid})${x.backgroundOnly ? '' : atLabel(x)}${content ? '：' + content : ''}`
+      return `[${clockLabel(x.t)}] ${x.nick}(${x.uid})${x.backgroundOnly ? '' : atLabel(x, cleaned.atTargets)}${content ? '：' + content : ''}`
     }
     // 新消息带编号，她想专门回某一条时可以引用；编号 → QQ 消息 ID 记下来，发的时候换成引用
     const refs = {}
