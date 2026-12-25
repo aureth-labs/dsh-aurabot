@@ -69,3 +69,75 @@ export function resolveChatModel(cfg, chat, available = null) {
   for (const [source, sel] of order) if (ok(sel)) return { ...sel, source }
   return null
 }
+
+const QQ_CHAT_KEY = /^(private|group):(\d+)$/
+
+/** 从会话的 model/selection 事件中提取模型与思考强度。 */
+export function extractModelSelectionEvent(event) {
+  if (!isObj(event) || event.type !== 'model/selection' || !isObj(event.data)) return null
+  const provider = str(event.data.provider)
+  const model = str(event.data.model)
+  if (!provider || !model) return null
+  const reasoningEffort = typeof event.data.reasoningEffort === 'string' ? event.data.reasoningEffort.trim() : ''
+  return { provider, model, reasoningEffort }
+}
+
+/** 判定 QQ 会话网页端发出的 model/selection 事件是否需要反向同步到按聊天配置。 */
+export function syncChatModelFromSessionEvent({ cfg, chatId, event, lastApplied = null, isApplying = false }) {
+  if (isApplying) return null
+  const match = QQ_CHAT_KEY.exec(String(chatId || ''))
+  if (!match) return null
+  const sel = extractModelSelectionEvent(event)
+  if (!sel) return null
+  if (
+    lastApplied
+    && lastApplied.provider === sel.provider
+    && lastApplied.model === sel.model
+    && (lastApplied.reasoningEffort || '') === sel.reasoningEffort
+  ) {
+    return null
+  }
+  const [, kind, id] = match
+  const nextChatModels = normalizeChatModels(cfg?.chatModels)
+  const bucket = kind === 'private' ? 'privates' : 'groups'
+  const effortForModel = CHAT_MODEL_EFFORTS.includes(sel.reasoningEffort) ? sel.reasoningEffort : ''
+  const nextEntry = { provider: sel.provider, model: sel.model, reasoningEffort: effortForModel }
+  const prevEntry = nextChatModels[bucket][id]
+  const modelChanged = !prevEntry
+    || prevEntry.provider !== nextEntry.provider
+    || prevEntry.model !== nextEntry.model
+    || (prevEntry.reasoningEffort || '') !== nextEntry.reasoningEffort
+
+  const mKey = JSON.stringify([sel.provider, sel.model])
+  const prevEfforts = isObj(cfg?.chatEfforts) ? cfg.chatEfforts : {}
+  const prevChatEfforts = isObj(prevEfforts[chatId]) ? prevEfforts[chatId] : {}
+  const prevEffortVal = prevChatEfforts[mKey]
+  let effortChanged = false
+  let nextChatEfforts = prevEfforts
+
+  if (sel.reasoningEffort && !effortForModel) {
+    if (prevEffortVal !== sel.reasoningEffort) {
+      nextChatEfforts = {
+        ...prevEfforts,
+        [chatId]: { ...prevChatEfforts, [mKey]: sel.reasoningEffort },
+      }
+      effortChanged = true
+    }
+  } else if (prevEffortVal !== undefined) {
+    const rest = { ...prevChatEfforts }
+    delete rest[mKey]
+    nextChatEfforts = { ...prevEfforts }
+    if (Object.keys(rest).length) nextChatEfforts[chatId] = rest
+    else delete nextChatEfforts[chatId]
+    effortChanged = true
+  }
+
+  if (!modelChanged && !effortChanged) return null
+  nextChatModels[bucket] = { ...nextChatModels[bucket], [id]: nextEntry }
+  return {
+    next: { ...cfg, chatModels: nextChatModels, chatEfforts: nextChatEfforts },
+    selection: sel,
+    bucket,
+    id,
+  }
+}
