@@ -3186,6 +3186,7 @@ export function apply(ctx, opts = {}) {
     localApi: local,
     dsh: ctx,
     getConfig,
+    setConfig,
     log: logger.child('chat'),
     onebot: legacyOnebot(),
     outbox: legacyQqAvailable() ? outbox : null,

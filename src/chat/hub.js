@@ -34,7 +34,7 @@ import { renderParts } from '../gateway/render.js'
 import { findFfmpeg, findFfmpegForConfig, findSharp, shrinkImage, shrinkWithSharp } from '../core/img.js'
 import { redact } from '../core/redact.js'
 import { defaultModel, pickReasoningEffort, canSeeImages, modelVision, visionModelOf } from '../core/llm.js'
-import { resolveChatModel } from './chat-model.js'
+import { resolveChatModel, syncChatModelFromSessionEvent } from './chat-model.js'
 import { chatEffortFor } from './effort-command.js'
 import { createFaces, textToSegments, stripFaceTags, splitSpeakable } from './faces.js'
 import { expandMentions, hasMention } from './mentions.js'
@@ -219,7 +219,7 @@ export function looksLikeSystemCard(text) {
   return dashLines >= 3
 }
 
-export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, buildTools, contextProviders, onActivity, memoryScore, onMemoryCommand, onCommand, isMuted, dislikes, random = Math.random, moodEffects, localApi, hooks, availableModels, toolsGeneration, capabilitiesOf, askModel, gateway: initialGateway = null, identity = null, handover = null, platformLabel: platformLabelInjected = null, routeOwner: routeOwnerInjected = null, resolveOwnerRoute: resolveOwnerRouteInjected = null, onOwnerAccountLinked = null, resolveSharedPrimary = null, isDefaultQqTransportPaused: isDefaultQqTransportPausedInjected = null }) {
+export function createHub({ dsh, getConfig, setConfig, log, onebot, outbox, stickers, tts, buildTools, contextProviders, onActivity, memoryScore, onMemoryCommand, onCommand, isMuted, dislikes, random = Math.random, moodEffects, localApi, hooks, availableModels, toolsGeneration, capabilitiesOf, askModel, gateway: initialGateway = null, identity = null, handover = null, platformLabel: platformLabelInjected = null, routeOwner: routeOwnerInjected = null, resolveOwnerRoute: resolveOwnerRouteInjected = null, onOwnerAccountLinked = null, resolveSharedPrimary = null, isDefaultQqTransportPaused: isDefaultQqTransportPausedInjected = null }) {
   let gateway = initialGateway
   let legacyTransportGeneration = 0
   let defaultQqPaused = false
@@ -619,6 +619,8 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
   const toolDisposers = new Map() // `${sessionKey}|${工具名}` → disposer，防注册表里残留同名工具时挂不上（#90）
   const sessionToChat = new Map() // sessionKey → chatId
   const sessionTarget = new Map() // sessionKey → { provider, model }：记 token 用量时按这次会话用的模型计价
+  const applyingModelSessions = new Set()
+  const lastAppliedModel = new Map() // sessionKey → { provider, model, reasoningEffort }
   const turnState = new Map() // sessionKey → { lastTurn, text, images, senders:Set, system?: {resolve, reject, timedOutAt} }
   let turnSeqCounter = 0
   const systemTurns = new Map() // chatId → 当前后台轮次，权限档位变化时也不能绕过它
@@ -3370,10 +3372,15 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
 
   /** 让聊天会话用面板里选的模型和思考强度；只改这个会话，不改 DSH 的默认模型。 */
   function applyModel(agent, target) {
+    const key = sessionKey(agent?.session?.id)
     try {
       if (!target) return false
       const sel = { provider: target.provider, model: target.model }
       if (target.reasoningEffort) sel.reasoningEffort = target.reasoningEffort
+      if (key) {
+        lastAppliedModel.set(key, { provider: target.provider, model: target.model, reasoningEffort: target.reasoningEffort || '' })
+        applyingModelSessions.add(key)
+      }
       // 活着的会话只认会话控制器内存里的选择：用它的 selectForNextRequest（selectModel 也是调它，
       // 但 selectModel 还会顺手改掉 DSH 的全局默认模型，我们不要）。拿不到就只写持久事件（重启恢复时生效）。
       const agents = controller().agents
@@ -3383,6 +3390,8 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     } catch (error) {
       log.debug('设置会话模型失败（用默认）：', error.message)
       return false
+    } finally {
+      if (key) applyingModelSessions.delete(key)
     }
   }
 
@@ -5123,6 +5132,32 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     return personaScope.run(sessionPersona.get(key) || found?.persona || pnow(), () => onPersonaSessionEvent(key, chatId, event))
   }
   function onPersonaSessionEvent(key, chatId, event) {
+    if (event.type === 'model/selection') {
+      if (typeof setConfig !== 'function') return
+      const synced = syncChatModelFromSessionEvent({
+        cfg: getConfig(),
+        chatId,
+        event,
+        lastApplied: lastAppliedModel.get(key) || null,
+        isApplying: applyingModelSessions.has(key),
+      })
+      if (synced) {
+        try {
+          setConfig(synced.next)
+          lastAppliedModel.set(key, synced.selection)
+          sessionTarget.set(key, { provider: synced.selection.provider, model: synced.selection.model })
+          const mm = map()
+          if (mm.chats[chatId]) {
+            mm.chats[chatId].model = keyOf(synced.selection)
+            saveMap(mm)
+          }
+          log.info(`${chatId} 网页端切换模型同步到按聊天配置：${keyOf(synced.selection)}`)
+        } catch (error) {
+          log.warn(`同步网页端模型配置失败（${chatId}）：`, error.message)
+        }
+      }
+      return
+    }
     const st = turnState.get(key) || { lastTurn: -1, text: '', senders: new Set() }
     turnState.set(key, st)
     if (event.type === 'user/message') {
@@ -8641,6 +8676,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     sessionToChat.delete(key)
     sessionPersona.delete(key)
     sessionTarget.delete(key)
+    lastAppliedModel.delete(key)
     turnState.delete(key)
     historySeeded.delete(key)
     clearSlowNotices(key)
@@ -8953,6 +8989,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     sessionToChat.clear()
     sessionPersona.clear()
     sessionTarget.clear()
+    lastAppliedModel.clear()
     historySeeded.clear()
     storedSessionIndex = null
     sharedMapSnapshot = null
