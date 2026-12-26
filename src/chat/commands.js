@@ -8,6 +8,7 @@ import { runGroupSettingsCommand } from './group-settings-command.js'
 import { runPermissionsCommand } from './permissions-command.js'
 import { resolveFriendTarget } from './access.js'
 import { sameChat } from '../gateway/address.js'
+import { resolveChatModel } from './chat-model.js'
 
 /**
  * 解析命令：「/silent 30」→ { name: 'silent', arg: '30' }。不是命令返回 null。支持全角斜杠和中文别名。
@@ -65,7 +66,7 @@ const COMMANDS = {
   quiet: '这个群里只在被叫到时说话，不插话',
   chatty: '这个群里话多一点，更爱插话',
   normal: '这个群恢复默认的插话频率',
-  model: '看或换她用的模型：/model 看列表，/model 2 或 /model 名字 换，/model 默认 跟随 DSH',
+  model: '看或换当前聊天用的模型：/model 看列表，/model 2 或 /model 名字 只换这里，/model 默认 恢复跟随，/model 全局 序号 改全局',
   effort: '查看当前聊天的模型思考档位；发 /effort 序号 或 档位名切换，/effort 默认恢复跟随',
   sing: '让她翻唱一首：/sing 小幸运 田馥甄；可加 +12 变调，或 开始=60 时长=30 唱指定片段',
   status: '看她现在的状态',
@@ -217,23 +218,92 @@ export async function runCommand(cmd, msg, deps) {
     }
     case 'model': {
       const list = deps.listModels ? await deps.listModels() : []
-      const cur = cfg.model.provider && cfg.model.model ? cfg.model : null
       const label = (m) => (m.name && m.name !== m.model ? `${m.name}（${m.model}）` : m.model)
-      if (!cmd.arg) {
-        const def = deps.defaultModel?.()
-        const head = cur ? `现在用的：${cur.model}` : `现在跟随 DSH 默认${def ? '：' + def.model : ''}`
-        if (!list.length) return head + '\n（拿不到模型列表）'
-        return head + '\n' + list.slice(0, 20).map((m, i) => `${i + 1}. ${label(m)}${cur && m.provider === cur.provider && m.model === cur.model ? '  ← 当前' : ''}`).join('\n') + '\n发 /model 序号 换，/model 默认 跟随 DSH'
+      const findModel = (rawArg) => {
+        const arg = String(rawArg || '').trim()
+        if (!arg) return null
+        const n = Number.parseInt(arg, 10)
+        const q = arg.toLowerCase()
+        return String(n) === arg ? list[n - 1]
+          : list.find((m) => m.model.toLowerCase() === q || String(m.name).toLowerCase() === q)
+            || list.find((m) => m.model.toLowerCase().includes(q) || String(m.name).toLowerCase().includes(q))
       }
+      const prefixed = /^[a-z][a-z0-9-]*:(private|group):/.test(String(msg.chatId || '')) ? String(msg.chatId) : ''
+      const scope = inGroup && (prefixed || msg.groupId)
+        ? { bucket: 'groups', id: prefixed || String(msg.groupId), label: '这个群' }
+        : !inGroup && (prefixed || msg.userId)
+          ? { bucket: 'privates', id: prefixed || String(msg.userId), label: '本私聊' }
+          : null
+      const baseChatModels = () => ({
+        privateDefault: { provider: '', model: '', reasoningEffort: '', ...(cfg.chatModels?.privateDefault || {}) },
+        groupDefault: { provider: '', model: '', reasoningEffort: '', ...(cfg.chatModels?.groupDefault || {}) },
+        privates: { ...(cfg.chatModels?.privates || {}) },
+        groups: { ...(cfg.chatModels?.groups || {}) },
+      })
+      const globalSel = cfg.model?.provider && cfg.model?.model ? cfg.model : null
+      const def = deps.defaultModel?.()
+      const formatModelList = (current) => list.slice(0, 20)
+        .map((m, i) => `${i + 1}. ${label(m)}${current && m.provider === current.provider && m.model === current.model ? '  ← 当前' : ''}`)
+        .join('\n')
+
+      if (!cmd.arg) {
+        const chatSel = scope ? resolveChatModel(cfg, msg, list) : null
+        const effective = chatSel || globalSel
+        const sourceHint = chatSel
+          ? (chatSel.source === 'private' || chatSel.source === 'group' ? `${scope.label}单独设置`
+            : chatSel.source === 'privateDefault' ? '私聊默认' : '群聊默认')
+          : (globalSel ? '跟随全局' : '')
+        const head = effective
+          ? `现在用的：${effective.model}${sourceHint ? `（${sourceHint}）` : ''}`
+          : `现在跟随 DSH 默认${def ? '：' + def.model : ''}`
+        const footer = scope
+          ? `\n发 /model 序号 只换${scope.label}，/model 默认 恢复跟随，/model 全局 序号 改全局`
+          : '\n发 /model 序号 换，/model 默认 跟随 DSH'
+        if (!list.length) return head + '\n（拿不到模型列表）'
+        return head + '\n' + formatModelList(effective) + footer
+      }
+
+      const globalMatch = cmd.arg.match(/^(?:全局|global)(?:\s+([\s\S]+))?$/i)
+      if (globalMatch) {
+        const sub = String(globalMatch[1] || '').trim()
+        if (!sub) {
+          const head = globalSel
+            ? `全局模型：${globalSel.model}`
+            : `全局模型：跟随 DSH 默认${def ? '（' + def.model + '）' : ''}`
+          const footer = '\n发 /model 全局 序号 改全局模型，/model 全局 默认 恢复跟随 DSH'
+          if (!list.length) return head + '\n（拿不到模型列表）' + footer
+          return head + '\n' + formatModelList(globalSel) + footer
+        }
+        if (/^(默认|default|auto|跟随)$/i.test(sub)) {
+          setConfig({ ...cfg, model: { ...cfg.model, provider: '', model: '' } })
+          return '好，全局模型已换回跟随 DSH 默认，下一句起生效'
+        }
+        const hit = findModel(sub)
+        if (!hit) return `没找到「${sub}」这个模型，发 /model 看列表`
+        setConfig({ ...cfg, model: { ...cfg.model, provider: hit.provider, model: hit.model } })
+        return `好，全局模型已换成 ${label(hit)}，下一句起生效`
+      }
+
       if (/^(默认|default|auto|跟随)$/i.test(cmd.arg)) {
+        if (scope) {
+          const cm = baseChatModels()
+          delete cm[scope.bucket][scope.id]
+          setConfig({ ...cfg, chatModels: cm })
+          return `好，${scope.label}已恢复跟随全局模型，下一句起生效`
+        }
         setConfig({ ...cfg, model: { ...cfg.model, provider: '', model: '' } })
         return '好，换回跟随 DSH 的默认模型，下一句起生效'
       }
-      const n = Number.parseInt(cmd.arg, 10)
-      const q = cmd.arg.toLowerCase()
-      const hit = String(n) === cmd.arg ? list[n - 1]
-        : list.find((m) => m.model.toLowerCase() === q || String(m.name).toLowerCase() === q) || list.find((m) => m.model.toLowerCase().includes(q) || String(m.name).toLowerCase().includes(q))
+
+      const hit = findModel(cmd.arg)
       if (!hit) return `没找到「${cmd.arg}」这个模型，发 /model 看列表`
+      if (scope) {
+        const cm = baseChatModels()
+        const prev = cm[scope.bucket][scope.id]
+        cm[scope.bucket][scope.id] = { provider: hit.provider, model: hit.model, reasoningEffort: prev?.reasoningEffort || '' }
+        setConfig({ ...cfg, chatModels: cm })
+        return `好，${scope.label}换成 ${label(hit)} 了，下一句起生效`
+      }
       setConfig({ ...cfg, model: { ...cfg.model, provider: hit.provider, model: hit.model } })
       return `好，换成 ${label(hit)} 了，下一句起生效`
     }
