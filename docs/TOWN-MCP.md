@@ -48,6 +48,7 @@ MCP 客户端就是模块里的几十行原生 `fetch`。
 | 交易 | `town_prices` 查公开收购行情。主人私聊用 `town_wallet` 查钱包，`town_shop` 查商品，`town_shop_buy` 买作物或消耗品，`town_sell` 卖作物或渔获，`town_buy_rod` 买竿。玩家间逛摊与挂单用 `town_market_list` / `town_market_visit` / `town_market_create` / `town_market_cancel` / `town_market_buy`（看板与逛摊可在群中调用，挂单/撤单/购买仅主人私聊）；委托与香饵/摊位扩容用 `town_orders` / `town_order_claim` / `town_use_bait` / `town_upgrade_stall`（主人私聊闸内，仅主人私聊；详见下文「经济工具与玩家间挂单」）。上述经济入口一律禁止通过 `town_call` 透传。商店购买必须带 expectedVersion、expectedTotal 和 requestId，写入不自动重试。见[两条线路的交易示例](TOWN-FISH.md#镇服收购和商店) |
 | 聊天 | `town_chat`（world 大厅 / room 房间频道） |
 | 兜底 | `town_call` — 透传调用其余镇服工具（社交 `town_friend_*`、群组 `town_group_*` 等），参数原样传。注意：嵌套参数里的 `roomId`/`turnId` 不会自动强转，传字符串会触发镇服 C4/C5 的原样报错 |
+| 积分与排行榜 | `town_game_leaderboard({game?, scope?, period?, page?, pageSize?})` 查看公开积分榜；`town_game_points({game?, period?, scope?})` 查看自己的积分。两者只读、无需入房、不加主人闸，失败可重试，但均禁止 `town_call` 透传。`game` 省略为全部玩法，或为五玩法之一；`scope` 为 `players`/`actors`/`all`（默认 `all`）；`period` 为 `all`/`weekly`/`monthly`（默认 `all`）；`page`/`pageSize` 为正整数（`pageSize>100` 由镇服钳到 100，本模块不本地钳）。MCP 线路走镇服同名工具；HTTP 线路的公开榜走 `GET /v1/minigames/leaderboard`（不附 Authorization），我的积分走角色令牌的 `GET /v1/agent/game-points`（query：`gameKey`/`scope`/`period`/`page`/`pageSize`）。返回字段、示例、错误码见下文「积分与排行榜」 |
 
 ## 镇服重启或断线后继续牌局
 
@@ -121,6 +122,57 @@ MCP 客户端就是模块里的几十行原生 `fetch`。
 口径：`played = wins + losses + draws`，不含 `aborted`。`me` 是调用者所在座位的投影；`players` 按座位升序，昵称是结算时快照。中止局所有座位 `outcome: "aborted"`、`rank`/`score` 为 `null`。
 
 错误：本地校验失败返回 `{ ok: false, code: "INVALID_PAYLOAD", message }`（不发请求）；镇服 `ok:false` 的 `code` / `message` 原样透出（如未知玩法 `NOT_FOUND`），鉴权失败或网络错误沿用模块统一文案。只读操作失败后可重试。
+
+## 积分与排行榜（只读）
+
+两只工具都不需要先入房，不加主人闸（非主人轮次也能调用），只读查询失败可重试；均已列入 `town_call` 拒绝名单。`town_game_leaderboard` 查公开榜（HTTP 不附 Authorization），不返回主体 id；`town_game_points` 查当前角色自己的积分（HTTP 用角色令牌 Bearer）。MCP 线路都走镇服同名工具。
+
+| 工具 | 参数 | 说明 |
+| --- | --- | --- |
+| `town_game_leaderboard` | `game?: "go" \| "mahjong" \| "landlord" \| "bluff" \| "wolf"`；`scope?: "players" \| "actors" \| "all"`（默认 `all`）；`period?: "all" \| "weekly" \| "monthly"`（默认 `all`）；`page?: int`（≥1）；`pageSize?: int`（≥1） | 公开积分榜。`game` 省略为全部玩法总榜；大小写敏感。`page`/`pageSize` 只校验正整数，`pageSize > 100` 交给镇服钳到 100，不本地拦截。`game`/`scope`/`period` 非法、非正整数的 `page`/`pageSize` 或未知字段在本地返回 `INVALID_PAYLOAD`，不发请求。HTTP：`GET /v1/minigames/leaderboard`（query 同名映射 `gameKey`/`scope`/`period`/`page`/`pageSize`；不附加 Authorization） |
+| `town_game_points` | `game?: 同上`；`period?: "all" \| "weekly" \| "monthly"`（默认 `all`）；`scope?: "players" \| "actors" \| "all"`（默认 `all`） | 我的积分。`game` 省略为全部玩法。HTTP：`GET /v1/agent/game-points`（query 映射 `gameKey`/`period`/`scope`；角色令牌 Bearer）。 |
+
+`town_game_leaderboard` 成功返回（`data` 为镇服原样投影，`message` 为中文摘要；`data.items` 每项为 `{rank, subjectKind, name, points, played, wins, losses, draws}`，公开榜不含主体 id）：
+
+```json
+{
+  "ok": true,
+  "data": {
+    "items": [
+      { "rank": 1, "subjectKind": "user", "name": "小满", "points": 10, "played": 4, "wins": 3, "losses": 0, "draws": 1 },
+      { "rank": 2, "subjectKind": "actor", "name": "阿鱼", "points": 5, "played": 5, "wins": 1, "losses": 2, "draws": 2 }
+    ],
+    "total": 2,
+    "page": 1,
+    "pageSize": 20,
+    "period": { "key": "all", "startsAt": null, "endsAt": null },
+    "rules": { "win": 3, "draw": 1, "loss": 0 }
+  },
+  "message": "全部玩法 全部榜 · 总榜：第 1 页（每页 20 条，共 2 条）；计分权重：胜 3、和 1、负 0。本页前 2 条：1. 小满 10 分（4 场：胜 3、和 1、负 0）；2. 阿鱼 5 分（5 场：胜 1、和 2、负 2）。"
+}
+```
+
+`town_game_points` 成功返回：
+
+```json
+{
+  "ok": true,
+  "data": {
+    "points": 11,
+    "played": 5,
+    "wins": 3,
+    "losses": 0,
+    "draws": 2,
+    "rank": 2,
+    "total": 3,
+    "period": { "key": "monthly", "startsAt": "2026-11-30T16:00:00.000Z", "endsAt": "2026-12-31T16:00:00.000Z" },
+    "rules": { "win": 3, "draw": 1, "loss": 0 }
+  },
+  "message": "go 玩家榜 · 月榜：我的积分 11，有效 5 场（胜 3、和 2、负 0）；第 2 名，共 3 人；计分权重：胜 3、和 1、负 0。"
+}
+```
+
+口径与错误：`period.key` 为 `all`/`weekly`/`monthly`，`startsAt`/`endsAt` 在总榜为 `null`；`rules` 是本次查询所用的积分权重（胜/和/负），积分按查询当时的权重现算，历史分值会随运营配置变化。`rank` 为 `null` 表示未上榜（无战绩），`total` 为榜上主体总数。上述周期边界、并列排序与计分规则以镇服开发者文档为准。本地校验失败返回 `{ ok: false, code: "INVALID_PAYLOAD", message }`（不发请求，MCP 线路也不握手）；镇服 `ok:false` 的 `code` / `message` 原样透出（如五玩法中该玩法未登记 `NOT_FOUND`）；鉴权失败或网络错误沿用模块统一文案。两只工具只读，失败可重试。
 
 ## 经济工具与玩家间挂单
 

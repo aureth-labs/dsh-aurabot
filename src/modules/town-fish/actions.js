@@ -240,6 +240,37 @@ function validGameStats(d) {
     && ['played', 'wins', 'losses', 'draws', 'aborted'].every(k => Number.isSafeInteger(d[k]) && d[k] >= 0)
 }
 
+const GAME_SCOPES = ['players', 'actors', 'all']
+const GAME_PERIODS = ['all', 'weekly', 'monthly']
+const GAME_SCOPE_LABELS = { players: '玩家榜', actors: '角色榜', all: '全部榜' }
+const GAME_PERIOD_LABELS = { all: '总榜', weekly: '周榜', monthly: '月榜' }
+
+function validGamePeriod(period) {
+  return !!period && typeof period === 'object'
+    && GAME_PERIODS.includes(period.key)
+    && (period.startsAt === null || typeof period.startsAt === 'string')
+    && (period.endsAt === null || typeof period.endsAt === 'string')
+}
+
+function validGameRules(rules) {
+  return !!rules && typeof rules === 'object'
+    && ['win', 'draw', 'loss'].every(k => Number.isSafeInteger(rules[k]) && rules[k] >= 0)
+}
+
+function gamePointFilterError(args, allowedKeys, unknownMessage) {
+  if (Object.keys(args).some(k => !allowedKeys.includes(k))) return gameQueryInput(unknownMessage)
+  if (args.game !== undefined && !PARLOUR_GAMES.includes(args.game)) {
+    return gameQueryInput('game 须为 go、mahjong、landlord、bluff 或 wolf 之一')
+  }
+  if (args.scope !== undefined && !GAME_SCOPES.includes(args.scope)) {
+    return gameQueryInput('scope 须为 players、actors 或 all 之一')
+  }
+  if (args.period !== undefined && !GAME_PERIODS.includes(args.period)) {
+    return gameQueryInput('period 须为 all、weekly 或 monthly 之一')
+  }
+  return null
+}
+
 export function parlourTools({ catalog, table, recheck }) {
   return [
     defineTool({
@@ -1226,7 +1257,7 @@ function describeInviteJoin(join) {
   return `已为你保留房间 ${join.roomId} 的座位 ${vehicle || '?'}${hold}，但未改动你的房席（reserved=false，switched=false），还需切房到房间 ${join.roomId}（Room a3）；${sit}。`
 }
 
-export function gameTools({ lobby, join, match, invite, records, stats }) {
+export function gameTools({ lobby, join, match, invite, records, stats, leaderboard, points }) {
   return [
     defineTool({
       name: 'town_game_lobby',
@@ -1517,6 +1548,88 @@ export function gameTools({ lobby, join, match, invite, records, stats }) {
         }
         const message = `${game ? game + ' ' : ''}我的战绩统计：有效 ${d.played} 局（胜 ${d.wins}、负 ${d.losses}、和 ${d.draws}），中止 ${d.aborted} 局（不计入 played）。${detail}`
         return { ...r, message }
+      },
+    }),
+    defineTool({
+      name: 'town_game_leaderboard',
+      description: '查看小游戏积分排行榜（只读、公开）：可按玩法、榜单范围（players 只玩家、actors 只角色、all 合并）与周期（all 总榜、weekly 周榜、monthly 月榜）筛选并分页。',
+      properties: {
+        game: { type: 'string', enum: PARLOUR_GAMES, description: '可选：玩法筛选（go、mahjong、landlord、bluff、wolf），不传为全部玩法' },
+        scope: { type: 'string', enum: GAME_SCOPES, description: '可选：players 只玩家、actors 只角色、all 合并一张榜；默认 all' },
+        period: { type: 'string', enum: GAME_PERIODS, description: '可选：all 不限、weekly 自然周（周一 00:00 起，Asia/Shanghai）、monthly 自然月（Asia/Shanghai）' },
+        page: { type: 'integer', minimum: 1, description: '可选：页码，从 1 开始' },
+        pageSize: { type: 'integer', minimum: 1, description: '可选：每页条数；超过 100 由镇服按 100 钳制' },
+      },
+      execute: async (args, exec) => {
+        const bad = gamePointFilterError(args, ['game', 'scope', 'period', 'page', 'pageSize'], '积分排行榜只接受 game、scope、period、page、pageSize 五个可选参数')
+        if (bad) return bad
+        const { game, scope, period, page, pageSize } = args
+        if (page !== undefined && (!Number.isSafeInteger(page) || page < 1)) {
+          return gameQueryInput('page 须为正整数')
+        }
+        if (pageSize !== undefined && (!Number.isSafeInteger(pageSize) || pageSize < 1)) {
+          return gameQueryInput('pageSize 须为正整数')
+        }
+        const r = await leaderboard({
+          ...(game !== undefined ? { game } : {}),
+          ...(scope !== undefined ? { scope } : {}),
+          ...(period !== undefined ? { period } : {}),
+          ...(page !== undefined ? { page } : {}),
+          ...(pageSize !== undefined ? { pageSize } : {}),
+        }, { signal: exec?.signal })
+        if (!r.ok) return r
+        const d = r.data
+        if (!d || typeof d !== 'object' || !Array.isArray(d.items)
+          || !d.items.every(item => item && typeof item === 'object'
+            && Number.isSafeInteger(item.rank) && item.rank >= 1
+            && typeof item.subjectKind === 'string' && typeof item.name === 'string'
+            && ['points', 'played', 'wins', 'losses', 'draws'].every(k => Number.isSafeInteger(item[k]) && item[k] >= 0))
+          || !Number.isSafeInteger(d.total) || d.total < 0
+          || !Number.isSafeInteger(d.page) || d.page < 1
+          || !Number.isSafeInteger(d.pageSize) || d.pageSize < 1
+          || !validGamePeriod(d.period) || !validGameRules(d.rules)) {
+          return fail('镇服没有返回有效的积分排行榜（需要 items、total、page、pageSize、period、rules）')
+        }
+        const heading = `${game || '全部玩法'} ${GAME_SCOPE_LABELS[scope || 'all']} · ${GAME_PERIOD_LABELS[d.period.key]}`
+        const overview = `第 ${d.page} 页（每页 ${d.pageSize} 条，共 ${d.total} 条）；计分权重：胜 ${d.rules.win}、和 ${d.rules.draw}、负 ${d.rules.loss}`
+        if (!d.items.length) return { ...r, message: `${heading}：${overview}；暂无上榜记录。` }
+        const top = d.items.slice(0, 3).map(it =>
+          `${it.rank}. ${it.name || '（无名）'} ${it.points} 分（${it.played} 场：胜 ${it.wins}、和 ${it.draws}、负 ${it.losses}）`).join('；')
+        const more = d.items.length > 3 ? '；其余名次见 data.items' : ''
+        return { ...r, message: `${heading}：${overview}。本页前 ${Math.min(3, d.items.length)} 条：${top}${more}。` }
+      },
+    }),
+    defineTool({
+      name: 'town_game_points',
+      description: '查看「我」的小游戏积分与名次（只读，仅本人）：按玩法、周期与 scope 统计；返回积分、有效场次、胜/和/负、名次与总人数。rank 为 null 表示未上榜（无战绩）。',
+      properties: {
+        game: { type: 'string', enum: PARLOUR_GAMES, description: '可选：玩法筛选（go、mahjong、landlord、bluff、wolf），不传为全部玩法' },
+        period: { type: 'string', enum: GAME_PERIODS, description: '可选：all 不限、weekly 自然周（周一 00:00 起，Asia/Shanghai）、monthly 自然月（Asia/Shanghai）' },
+        scope: { type: 'string', enum: GAME_SCOPES, description: '可选：players 只玩家、actors 只角色、all 合并；默认 all' },
+      },
+      execute: async (args, exec) => {
+        const bad = gamePointFilterError(args, ['game', 'period', 'scope'], '积分查询只接受 game、period、scope 三个可选参数')
+        if (bad) return bad
+        const { game, period, scope } = args
+        const r = await points({
+          ...(game !== undefined ? { game } : {}),
+          ...(period !== undefined ? { period } : {}),
+          ...(scope !== undefined ? { scope } : {}),
+        }, { signal: exec?.signal })
+        if (!r.ok) return r
+        const d = r.data
+        if (!d || typeof d !== 'object'
+          || !['points', 'played', 'wins', 'losses', 'draws', 'total'].every(k => Number.isSafeInteger(d[k]) && d[k] >= 0)
+          || !(d.rank === null || (Number.isSafeInteger(d.rank) && d.rank >= 1))
+          || !validGamePeriod(d.period) || !validGameRules(d.rules)) {
+          return fail('镇服没有返回有效的积分统计（需要 points、played、wins、losses、draws、rank、total、period、rules）')
+        }
+        const where = `${game || '全部玩法'} ${GAME_SCOPE_LABELS[scope || 'all']} · ${GAME_PERIOD_LABELS[d.period.key]}`
+        const rank = d.rank === null ? '未上榜' : `第 ${d.rank} 名`
+        return {
+          ...r,
+          message: `${where}：我的积分 ${d.points}，有效 ${d.played} 场（胜 ${d.wins}、和 ${d.draws}、负 ${d.losses}）；${rank}，共 ${d.total} 人；计分权重：胜 ${d.rules.win}、和 ${d.rules.draw}、负 ${d.rules.loss}。`,
+        }
       },
     }),
   ]

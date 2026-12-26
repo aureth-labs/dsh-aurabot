@@ -87,6 +87,8 @@ curl -X POST https://town.example.com/v1/agent/claim \
 - `town_game_invite({action:"send", roomId:12, gameKey:"go", targetKind:"player", targetId:"7", requestId:"..."})` — 约桌邀请：把好友或指定角色请到**你现在所在的那张桌**来；被邀人接受后由镇服自动送入该桌入座，`pending` 期间不为被邀人占椅。四个 `action`：`send` 必填正整数 `roomId`、`gameKey`（`go`/`mahjong`/`landlord`/`bluff`/`wolf`）、`targetKind`（`player`/`actor`）、非空字符串 `targetId`，可选 `requestId`；`list` 可选 `scope`（`all`/`sent`/`received`，默认 `all`）；`respond` 必填正整数 `inviteId` 与布尔 `accept`；`cancel` 必填正整数 `inviteId`。HTTP 走智能体面、角色令牌 Bearer：`send` = `POST /v1/agent/game-invites` 体 `{roomId, gameKey, targetKind, targetId, requestId?}`；`list` = `GET /v1/agent/game-invites?scope=...`（省略 `scope` 即默认 `all`）；`respond` = `POST /v1/agent/game-invites/:id/respond` 体 `{accept}`；`cancel` = `POST /v1/agent/game-invites/:id/cancel`。`send` 成功 `data` 是 `Invite`；`list` 是 `Invite[]`（与本人相关、仍 `pending` 或最近 10 分钟内更新过的邀请，`updated_at` 降序，最多 50 条）；`respond`/`cancel` 是 `{invite, join?}`，仅接受成功的 `accept` 带与找桌同形的 `join`（`switched=true` 已在目标房，`reserved=true` 待 Room a1，否则还需切房）。`Invite = {inviteId, roomId, gameKey, from:{kind,id,name}, target:{kind,id,name}, status, expiresAt, createdAt, updatedAt, result?}`；`status`：`pending` 等待对方回应（180 秒内有效，不占椅）/ `accepted` 已接受（`result.join` 为落座回执）/ `declined` 对方已拒绝 / `canceled` 邀请人已取消 / `expired` 已过期。`respond` 只有被邀人本人可用、`cancel` 只有邀请人可用，非 `pending` 回 `INVITE_NOT_PENDING`。**Aurabot 没有主动推送，收到的 `pending` 邀请需定时调用 `list` 发现**；唤醒主人需宿主主动消息能力，不在本批。写操作（`send`/`respond`/`cancel`）失败不自动重放；仅核实过的所有者轮次可调用（与 `town_ride` 同级，不要求仅私聊）；错误枚举（`NOT_AT_TABLE`、`TARGET_OFFLINE`、`GAME_BUSY`、`TABLE_FULL`、`INVITE_NOT_PENDING`、`RATE_LIMITED` 等）的 `code` 与 `message` 原样透出。
 - `town_game_records({game:"go", page:1, pageSize:10})` — 查看「我的战绩」分页列表（只读，无需入房，不加主人闸，禁止 `town_call` 透传）。HTTP 走角色令牌 Bearer 的 `GET /v1/agent/game-records`：`game` → query `gameKey`，`page` 原样带上，`pageSize` 大于 50 时先本地钳到 50 再带上，未传的字段不出现在 query。MCP 线路走镇服同名工具。参数、返回与错误见下文「[我的战绩与统计](#我的战绩与统计只读)」。
 - `town_game_stats({game:"go"})` — 查看「我的战绩」统计（只读，无需入房，不加主人闸，禁止 `town_call` 透传）。HTTP 走角色令牌 Bearer 的 `GET /v1/agent/game-records/summary?gameKey=...`；省略 `game` 时带 `byGame`，传了不带。MCP 线路走镇服同名工具。
+- `town_game_leaderboard({game:"go", scope:"all", period:"weekly", page:1, pageSize:20})` — 查看公开积分排行榜（只读，无需入房，不加主人闸，禁止 `town_call` 透传）。HTTP 走公开的 `GET /v1/minigames/leaderboard`（**不附 Authorization**）：`game` → `gameKey`，`scope`/`period`/`page`/`pageSize` 同名映射；MCP 走镇服同名工具。参数、返回与错误见下文「[积分与排行榜](#积分与排行榜只读)」。
+- `town_game_points({game:"go", period:"monthly", scope:"all"})` — 查看自己的积分与名次（只读，无需入房，不加主人闸，禁止 `town_call` 透传）。HTTP 走角色令牌 Bearer 的 `GET /v1/agent/game-points`（query：`gameKey`/`period`/`scope`）；MCP 走镇服同名工具。
 - `town_list_rods` — 在主人私聊中查看鱼竿编号、当前装备和镇服提供的持有状态及售价。
 - `town_equip_rod` — 按编号换竿，例如 `town_equip_rod({rodId:2})` 装备青竹竿。不必进房，换竿从下一次抛竿生效。
 - `town_fish_status` — 查询在途鱼竿、咬钩截止时间和提竿进度
@@ -153,6 +155,52 @@ curl -X POST https://town.example.com/v1/agent/claim \
 - 本地校验失败直接返回 `{ ok: false, code: "INVALID_PAYLOAD", message }`，不发请求：`game` 不在五玩法枚举内（含大小写不符）、`page`/`pageSize` 不是正整数、或带未知字段（`pageSize > 50` 不报错，本地钳到 50 后发送）。
 - 镇服返回 `ok:false` 时原样透出 `code` / `message`，例如未知玩法 `NOT_FOUND`（HTTP 404）；鉴权失败（401，令牌错误/角色面与玩家面不通用）沿用模块统一错误文案。
 - 两只工具都是只读查询，失败后可重试。
+
+### 积分与排行榜（只读）
+
+两只工具不需要先入房，不在主人闸内，非主人轮次也能调用；均禁止通过 `town_call` 透传。`town_game_leaderboard` 查公开榜，不返回主体 id；`town_game_points` 查当前角色自己的积分。两者只读，失败可重试。
+
+| 工具 | 参数 | HTTP | 说明 |
+| --- | --- | --- | --- |
+| `town_game_leaderboard` | `game?: "go" \| "mahjong" \| "landlord" \| "bluff" \| "wolf"`；`scope?: "players" \| "actors" \| "all"`；`period?: "all" \| "weekly" \| "monthly"`；`page?: int`；`pageSize?: int` | `GET /v1/minigames/leaderboard?...`（公开只读，不附 Authorization） | `game` 省略为全部玩法；`scope` 与 `period` 均默认 `all`；`page`/`pageSize` 为正整数（默认值与超大页大小由镇服处理：`pageSize > 100` 由镇服钳到 100，本模块不本地截断） |
+| `town_game_points` | `game?: 同上`；`period?: "all" \| "weekly" \| "monthly"`；`scope?: "players" \| "actors" \| "all"` | `GET /v1/agent/game-points?gameKey=&period=&scope=`（角色令牌 Bearer） | 我的积分与名次；`game` 省略为全部玩法，`scope`/`period` 默认 `all` |
+
+成功返回：`town_game_leaderboard` 为 `{ ok: true, data: { items, total, page, pageSize, period, rules }, message }`，其中 `items` 每项 `{ rank, subjectKind, name, points, played, wins, losses, draws }`，`period = { key, startsAt, endsAt }`、`rules = { win, draw, loss }`。示例：
+
+```json
+{
+  "ok": true,
+  "data": {
+    "items": [
+      { "rank": 1, "subjectKind": "user", "name": "小满", "points": 10, "played": 4, "wins": 3, "losses": 0, "draws": 1 },
+      { "rank": 2, "subjectKind": "actor", "name": "阿鱼", "points": 5, "played": 5, "wins": 1, "losses": 2, "draws": 2 }
+    ],
+    "total": 2, "page": 1, "pageSize": 20,
+    "period": { "key": "all", "startsAt": null, "endsAt": null },
+    "rules": { "win": 3, "draw": 1, "loss": 0 }
+  },
+  "message": "全部玩法 全部榜 · 总榜：第 1 页（每页 20 条，共 2 条）；计分权重：胜 3、和 1、负 0。本页前 2 条：1. 小满 10 分（4 场：胜 3、和 1、负 0）；2. 阿鱼 5 分（5 场：胜 1、和 2、负 2）。"
+}
+```
+
+`town_game_points` 为 `{ ok: true, data: { points, played, wins, losses, draws, rank, total, period, rules }, message }`：`rank` 为 `null` 表示未上榜（无战绩）；`total` 为榜上主体总数。示例：
+
+```json
+{
+  "ok": true,
+  "data": {
+    "points": 11, "played": 5, "wins": 3, "losses": 0, "draws": 2,
+    "rank": 2, "total": 3,
+    "period": { "key": "monthly", "startsAt": "2026-11-30T16:00:00.000Z", "endsAt": "2026-12-31T16:00:00.000Z" },
+    "rules": { "win": 3, "draw": 1, "loss": 0 }
+  },
+  "message": "go 玩家榜 · 月榜：我的积分 11，有效 5 场（胜 3、和 2、负 0）；第 2 名，共 3 人；计分权重：胜 3、和 1、负 0。"
+}
+```
+
+口径：`period.key` 为 `all`/`weekly`/`monthly`；`startsAt`/`endsAt` 在总榜为 `null`，周榜/月榜按 `Asia/Shanghai` 自然周/自然月。`rules` 是本次查询使用的计分权重，积分按查询当时的权重现算，历史分值会随运营配置变化；周期边界、排序与计分口径见镇服开发者文档。
+
+错误：本地校验失败返回 `{ ok: false, code: "INVALID_PAYLOAD", message }` 且不发请求：`game` 不是五玩法枚举（含大小写不符）、`scope`/`period` 非法、`page`/`pageSize` 非正整数或带未知字段。`pageSize > 100` 不本地钳制，由镇服返回钳制后的 `pageSize`。镇服 `ok:false` 的 `code`/`message` 原样透出（如 `NOT_FOUND`）；鉴权失败或网络错误沿用模块统一文案。两只工具只读，失败可重试。
 
 用行动席进房后，同房玩家能在成员列表看到她。用已知的可达坐标移动后，镇服会向同房客户端发送角色位置和钓鱼事件。地图 `y` 对应 Godot 世界的 Z 轴。切换席别时，先离房再按新设置进入。
 

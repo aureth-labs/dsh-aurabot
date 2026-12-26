@@ -63,7 +63,7 @@ export default {
       try {
         res = await fetch(base + path, {
           method,
-          headers: { ...(!['/v1/minigames', '/v1/minigames/lobby', '/v1/economy/prices'].includes(path) && { authorization: `Bearer ${token}` }), 'content-type': 'application/json' },
+          headers: { ...(!['/v1/minigames', '/v1/minigames/lobby', '/v1/minigames/leaderboard', '/v1/economy/prices'].includes(path.split('?')[0]) && { authorization: `Bearer ${token}` }), 'content-type': 'application/json' },
           body: body === undefined ? undefined : JSON.stringify(body),
           signal: reqSig.signal,
           redirect: 'manual',
@@ -287,6 +287,24 @@ export default {
             if (body.game !== undefined) q.set('gameKey', body.game)
             const qs = q.toString()
             return call('GET', `/v1/agent/game-records/summary${qs ? `?${qs}` : ''}`, undefined, opts)
+          },
+          leaderboard: (body, opts) => {
+            const q = new URLSearchParams()
+            if (body.game !== undefined) q.set('gameKey', body.game)
+            if (body.scope !== undefined) q.set('scope', body.scope)
+            if (body.period !== undefined) q.set('period', body.period)
+            if (body.page !== undefined) q.set('page', String(body.page))
+            if (body.pageSize !== undefined) q.set('pageSize', String(body.pageSize))
+            const qs = q.toString()
+            return call('GET', `/v1/minigames/leaderboard${qs ? `?${qs}` : ''}`, undefined, opts)
+          },
+          points: (body, opts) => {
+            const q = new URLSearchParams()
+            if (body.game !== undefined) q.set('gameKey', body.game)
+            if (body.period !== undefined) q.set('period', body.period)
+            if (body.scope !== undefined) q.set('scope', body.scope)
+            const qs = q.toString()
+            return call('GET', `/v1/agent/game-points${qs ? `?${qs}` : ''}`, undefined, opts)
           },
         }),
         ...economyTools({
