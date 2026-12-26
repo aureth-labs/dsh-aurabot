@@ -219,6 +219,66 @@ export function looksLikeSystemCard(text) {
   return dashLines >= 3
 }
 
+const ERROR_HTTP_RE = /\b(400|401|402|403|404|405|408|413|422|429|500|502|503|504|520|522|524|529)\b/
+const SAFE_RAW_CODE_RE = /\b(ECONNRESET|ECONNREFUSED|ECONNABORTED|ENOTFOUND|EAI_AGAIN|EPIPE|ETIMEDOUT|PI_AI_ERROR)\b/
+const SILENT_TURN_KINDS = new Set(['aborted', 'cancelled', 'canceled', 'interrupted'])
+
+/** 将异常结束的 turn/end reason 压缩为简短脱敏错误码提示（绝不透出 URL、HTML 或密钥）。 */
+export function formatTurnErrorNotice(reason) {
+  if (!reason || reason.kind === 'completed') return ''
+  const kind = String(reason.kind || '').trim()
+  const lowerKind = kind.toLowerCase()
+  if (SILENT_TURN_KINDS.has(lowerKind)) return ''
+
+  const raw = String(reason.error?.message || reason.failure?.message || reason.message || '').trim()
+  const explicitCode = String(
+    reason.error?.status
+    ?? reason.error?.statusCode
+    ?? reason.error?.code
+    ?? reason.failure?.status
+    ?? reason.failure?.statusCode
+    ?? reason.failure?.code
+    ?? '',
+  ).trim()
+
+  const httpMatch = explicitCode.match(ERROR_HTTP_RE)
+    || raw.match(/(?:status(?:Code)?|code|error|http)\s*[:="\s]\s*(400|401|402|403|404|405|408|413|422|429|500|502|503|504|520|522|524|529)\b/i)
+    || raw.match(ERROR_HTTP_RE)
+  const http = httpMatch ? Number(httpMatch[1]) : 0
+
+  if (http === 429 || /rate.?limit|too many requests|限流/i.test(raw)) {
+    return '（模型请求失败：429 限流，请稍后再试）'
+  }
+  if (http === 503 || http === 529 || /overloaded|service unavailable|暂时不可用/i.test(raw)) {
+    return `（模型请求失败：${http || 503} 服务繁忙，请稍后再试）`
+  }
+  if ([500, 502, 504, 520, 522, 524].includes(http)) {
+    return `（模型请求失败：${http} 上游服务异常）`
+  }
+  if (http === 401 || http === 403) {
+    return `（模型请求失败：${http} 鉴权异常）`
+  }
+  if (http === 402) {
+    return '（模型请求失败：402 余额不足）'
+  }
+  if ([400, 404, 405, 413, 422].includes(http)) {
+    return `（模型请求失败：${http} 请求异常）`
+  }
+  if (http === 408 || lowerKind === 'timeout' || /timeout|timed out|ETIMEDOUT/i.test(raw)) {
+    return '（模型请求失败：超时）'
+  }
+  if (lowerKind === 'max_steps') {
+    return '（本轮执行步数超限，已停止）'
+  }
+
+  const safeExplicit = /^[A-Z][A-Z0-9_]{2,32}$/.test(explicitCode) ? explicitCode : ''
+  const code = safeExplicit || (raw.match(SAFE_RAW_CODE_RE)?.[1] || '')
+  if (code) return `（模型请求失败：${code}）`
+
+  const safeKind = /^[a-zA-Z0-9_-]{1,32}$/.test(kind) ? kind : 'error'
+  return `（模型请求失败：${safeKind}）`
+}
+
 export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, buildTools, contextProviders, onActivity, memoryScore, onMemoryCommand, onCommand, isMuted, dislikes, random = Math.random, moodEffects, localApi, hooks, availableModels, toolsGeneration, capabilitiesOf, askModel, gateway: initialGateway = null, identity = null, handover = null, platformLabel: platformLabelInjected = null, routeOwner: routeOwnerInjected = null, resolveOwnerRoute: resolveOwnerRouteInjected = null, onOwnerAccountLinked = null, resolveSharedPrimary = null, isDefaultQqTransportPaused: isDefaultQqTransportPausedInjected = null }) {
   let gateway = initialGateway
   let legacyTransportGeneration = 0
@@ -5378,6 +5438,12 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         const detail = String(d.reason?.error?.message || d.reason?.failure?.message || '').replace(/\s+/g, ' ').slice(0, 180)
         log.warn(`${chatId} 这一轮没正常结束（${d.reason?.kind || '?'}${detail ? '：' + redact(detail) : ''}），不发`)
         try { onTurnEnd?.({ ok: false, ...deliveryOutcome('not-sent'), error: detail || String(d.reason?.kind || '这一轮没正常结束') }) } catch (error) { log.debug('本轮失败回执出错：', error.message) }
+        if (getConfig().chat?.errorNotice !== false && !chatId.startsWith('system:') && !suppressDelivery && (!turnToken || groupChatAllowed(chatId))) {
+          const notice = formatTurnErrorNotice(d.reason)
+          if (notice) {
+            chainSend(chatId, () => sendText(chatId, notice, undefined, [], undefined, { quiet: true }), '报错提示发送出错：')
+          }
+        }
         release(chatId, turnToken)
         return
       }
