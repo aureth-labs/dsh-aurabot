@@ -5695,6 +5695,12 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
               ])),
             h(Row, { label: '近似去重阈值', hint: '分条时，若这一段和上一段字面重合超过这个比例，就按「同一件事说两遍」处理：后一段顶掉前一段，只发一条。0.45 是实测的中间线（真重复 0.49 / 真补充 0.03）；设 1 等于关掉' },
               f.num('chat.dupSimilarity', { min: 0, max: 1, step: 0.05 })),
+            h(Row, { label: '出站单条上限（字）', hint: '单条发往聊天平台的正文总字数上限，超长会被截断（默认 3500，保存即热生效）' },
+              f.num('chat.maxOutboundChars', { min: 200, max: 20000, step: 100 })),
+            h(Row, { label: '单条气泡拆分上限（字）', hint: '非代码块单条文字超过此字数自动拆成多条气泡，合并气泡时也不会重新粘超此上限（默认 1000）' },
+              f.num('chat.maxBubbleChars', { min: 200, max: 10000, step: 100 })),
+            h(Row, { label: '流水落盘上限（字）', hint: '写入 chatlog/*.jsonl 与群聊本号回执缓冲的单条最大字数（默认 3500，与出站对齐）' },
+              f.num('chat.chatlogMaxChars', { min: 200, max: 20000, step: 100 })),
           )),
 
         // ===== 折叠区：其余所有组/设置项 =====
