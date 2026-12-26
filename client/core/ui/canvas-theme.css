@@ -59,12 +59,20 @@
 }
 .ab-canvas-motif > svg { display: block; width: 100%; height: 100%; }
 .ab-canvas-motif { transform-origin: 60% 100%; }
-.ab-canvas-motif[data-motif="mono"] { transform-origin: 96.89% 95.25%; }
+.ab-knot-turn { transform-box: view-box; transform-origin: center; }
 .ab-canvas-motif[data-motif="coffee"] { transform-origin: 122% 126.25%; }
 .ab-root .ab-canvas-motif > svg { overflow: visible; }
 .ab-canvas-motif > .ab-edge-glow {
   position: absolute; left: -56px; top: -56px; width: 112px; height: 112px;
-  pointer-events:none; opacity:0; background:radial-gradient(closest-side,currentColor,transparent);
+  pointer-events:none; opacity:0;
+}
+.ab-edge-glow::before {
+  content: ''; position: absolute; inset: 0;
+  background: radial-gradient(closest-side, currentColor, transparent);
+}
+.ab-edge-glow[data-dodging]::before {
+  opacity: 0;
+  transition: opacity .64s cubic-bezier(.25,.1,.25,1);
 }
 .ab-root .ab-fin {
   filter: drop-shadow(2px 3px 3px #7c9fcc40) drop-shadow(2px 6px 9px #98addb30);
@@ -842,13 +850,13 @@
 .ab-root[data-scheme] .ab-note.err::before {
   background: var(--err);
 }
-.ab-root[data-scheme] .ab-service-off {
+.ab-root[data-scheme] .ab-note.ab-service-off {
   border-color: var(--t-line-strong);
   background: var(--off-bg);
   color: var(--off);
   box-shadow: none;
 }
-.ab-root[data-scheme] .ab-service-off::before {
+.ab-root[data-scheme] .ab-note.ab-service-off::before {
   background: var(--off);
 }
 .ab-root[data-scheme] .ab-mod-caps code,

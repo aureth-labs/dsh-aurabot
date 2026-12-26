@@ -10,7 +10,10 @@ interface ToolbarProps {
   refresh: () => void
   loading: boolean
   disabled?: boolean
-  children?: ReactNode
+  updates: number
+  onUpdate: () => void
+  updating?: string
+  updateDisabled?: boolean
 }
 
 export function MarketToolbar({
@@ -19,7 +22,10 @@ export function MarketToolbar({
   refresh,
   loading,
   disabled,
-  children,
+  updates,
+  onUpdate,
+  updating,
+  updateDisabled,
 }: ToolbarProps) {
   return (
     <div className="ab-market-toolbar">
@@ -39,7 +45,11 @@ export function MarketToolbar({
         >
           {loading ? <i className="ab-spin" /> : navIcon('M20 10a8 8 0 1 0-1 7M20 4v6h-6')}
         </Button>
-        {children}
+        <Button variant="plain" type="button" className="ab-btn primary ab-market-update"
+          disabled={loading || disabled || updateDisabled || !updates}
+          aria-busy={Boolean(updating)} onClick={onUpdate}>
+          {updating || (updates > 0 ? '一键更新（' + updates + '）' : '一键更新')}
+        </Button>
       </div>
     </div>
   )

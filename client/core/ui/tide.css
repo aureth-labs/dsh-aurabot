@@ -235,12 +235,11 @@
 .ab-root[data-scheme] .ab-note{
   border:0;border-radius:12px;padding:12px 14px 12px 16px;
   background:color-mix(in srgb,var(--acc) 5%,var(--surface));color:var(--ink);font-size:calc(13px * var(--ab-scale));line-height:1.65;
-  box-shadow:inset 3px 0 0 color-mix(in srgb,var(--acc) 75%,transparent);
 }
-.ab-root[data-scheme] .ab-note.warn{background:color-mix(in srgb,var(--warn-bg) 60%,var(--surface));color:var(--ink);box-shadow:inset 3px 0 0 var(--warn)}
-.ab-root[data-scheme] .ab-note.err{background:color-mix(in srgb,var(--err-bg) 60%,var(--surface));color:var(--err);box-shadow:inset 3px 0 0 var(--err)}
-.ab-root[data-scheme] .ab-note.ab-service-ready{background:color-mix(in srgb,var(--ok-bg) 55%,var(--surface));color:var(--ok);box-shadow:inset 3px 0 0 var(--ok)}
-.ab-root[data-scheme] .ab-note.ab-service-off{background:var(--t-tint);color:var(--sub);box-shadow:inset 3px 0 0 var(--off)}
+.ab-root[data-scheme] .ab-note.warn{background:color-mix(in srgb,var(--warn-bg) 60%,var(--surface));color:var(--ink);}
+.ab-root[data-scheme] .ab-note.err{background:color-mix(in srgb,var(--err-bg) 60%,var(--surface));color:var(--err);}
+.ab-root[data-scheme] .ab-note.ab-service-ready{background:color-mix(in srgb,var(--ok-bg) 55%,var(--surface));color:var(--ok);}
+.ab-root[data-scheme] .ab-note.ab-service-off{background:var(--t-tint);color:var(--sub);}
 
 .ab-root[data-scheme] .ab-pill{border:0;border-radius:999px;background:var(--t-tint);color:var(--sub);box-shadow:none;padding:3px 10px}
 .ab-root[data-scheme] .ab-dot{width:7px;height:7px}

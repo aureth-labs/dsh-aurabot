@@ -111,11 +111,10 @@ export function PersonaMarket({ toast, reload, go }) {
               onChange={(e) => setSearch(e.target.value)}
             />
           }
-        >
-          <Button variant="plain" type="button" className="ps-button primary" disabled={Boolean(busy) || !updates.length} onClick={updateAll}>
-            {progress || `一键更新（${updates.length}）`}
-          </Button>
-        </MarketToolbar>
+          updates={updates.length}
+          onUpdate={updateAll}
+          updating={progress}
+        />
         <MarketStatus name="人格" result={market} loading={refreshing} retry={() => load(true)} />
         {market?.ok && !cards.length && <p>当前市场源还没有收录人格。</p>}
         {cards.length > 0 && !visible.length && <p>没有匹配的人格。</p>}

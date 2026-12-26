@@ -28,25 +28,35 @@
 }
 .ab-root .ab-persona-cover b {
   writing-mode: vertical-rl; text-align: center; letter-spacing: .42em;
-  text-indent: .42em; color: var(--acc); font-weight: 500; font-size: clamp(27px, 9cqi, 55px);
+  text-indent: .42em; color: var(--acc); font-weight: 500; font-size: min(55px, calc(var(--ui-cf-h) * .17));
+  white-space: nowrap; line-height: 1.25;
 }
 .ab-root .ab-persona-cover img[hidden] {display:none}
 .ab-root .ab-persona-cover img { opacity: 0; transition: opacity .18s ease; }
 .ab-root .ab-persona-cover img[data-ready] { opacity: 1; }
 .ab-root .ab-persona-cover:has(img[data-ready]) b { visibility: hidden; }
 .ab-root .ab-persona .ui-cf__footer { margin-top: 4px; }
-.ab-persona .ui-cf__item:has(.ab-persona-cover[data-default]) > .ui-cf__card {
-  box-shadow: 0 0 0 2px color-mix(in srgb,var(--acc) 68%,transparent),0 0 34px color-mix(in srgb,var(--acc) 31%,transparent);
+.ab-root .ab-persona-cover { transition: filter .38s ease; }
+.ab-root .ab-persona-cover:not([data-default]) { filter: grayscale(1); }
+.ab-persona .ui-cf__item > .ui-cf__card:has(.ab-persona-cover[data-default]) {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--acc) 65%, var(--surface)), var(--ui-cf-shadow);
 }
-.ab-persona .ui-cf__item:has(.ab-persona-cover[data-default])::after {
-  content:""; position:absolute; inset:-9% -15% -4%; pointer-events:none;
-  background: radial-gradient(ellipse at 50% 0%,#fff9,transparent 24%),
-    radial-gradient(ellipse at 50% 104%,color-mix(in srgb,var(--acc) 58%,transparent),transparent 41%),
-    linear-gradient(color-mix(in srgb,var(--acc) 30%,transparent),transparent 60%);
-  clip-path:polygon(36% 0,64% 0,100% 100%,0 100%);
-  animation:ab-persona-light .55s ease-out;
+/* Keep the glint inside the actual cover, off the mirrored floor. */
+.ab-persona .ui-cf__item > .ui-cf__card > .ui-cf__media:has(.ab-persona-cover[data-default])::after {
+  content: "";
+  position: absolute;
+  inset: -50%;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(135deg, transparent 39%, #9cbede1c 44%, #fff4 48%, #ffffff80 49.5%,
+    #fff3 50.5%, #ffffff0a 52.5%, #fff4 54%, #839eb91c 56.5%, transparent 61%);
+  animation: ab-persona-sheen 1.65s .28s cubic-bezier(.32,0,.24,1);
 }
-@keyframes ab-persona-light {from {opacity:0; transform:scaleX(.6)}}
+@keyframes ab-persona-sheen {
+  0% { opacity: 0; transform: translate3d(-36%, -36%, 0); }
+  26%, 65% { opacity: 1; }
+  100% { opacity: 0; transform: translate3d(36%, 36%, 0); }
+}
 .ab-root .ab-persona > :is(.ab-card,.ab-deck) {
   animation: ab-distribution-in .25s var(--t-ease) both;
 }

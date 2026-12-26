@@ -114,11 +114,10 @@ export function ScriptMarket({ st, toast, reload, go }) {
               onChange={(e) => setSearch(e.target.value)}
             />
           }
-        >
-          <Button variant="plain" type="button" className="ps-button primary" disabled={Boolean(busy) || !updates.length} onClick={updateAll}>
-            {busy.startsWith('正在更新') ? busy : `一键更新（${updates.length}）`}
-          </Button>
-        </MarketToolbar>
+          updates={updates.length}
+          onUpdate={updateAll}
+          updating={busy.startsWith('正在更新') ? busy : ''}
+        />
         <MarketFilters labels={CATEGORY_LABEL} groups={scripts.map(marketCategories)} value={category} onChange={setCategory} />
         <MarketStatus name="脚本" result={market} loading={loading} retry={() => load(true)} />
         {market?.ok && !scripts.length && <p>当前市场源还没有收录单文件脚本。</p>}

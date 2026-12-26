@@ -207,8 +207,7 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
   c.browser.enableSearchTools = bool(c.browser.enableSearchTools, true)
   c.update = { channel: c.update?.channel === 'stable' ? 'stable' : 'development' }
   // 新配置默认允许发送。兼容旧档案的显式禁用，升级时不扩大本机文件的可访问范围。
-  // 发送仍需通过文件权限、路径范围和平台能力检查，不再受旧版单独开关影响。
-  c.files.enabled = true
+  c.files.enabled = bool(c.files.enabled, true)
   c.files.folderEnabled = bool(c.files.folderEnabled, true)
   const legacyDownloadLimit = isObj(raw?.security) ? raw.security.downloadMaxMB : undefined
   const configuredLimit = isObj(raw?.files) ? raw.files.maxMB : undefined

@@ -22,7 +22,7 @@ function useArtworkMotion(accent: string, dark: boolean) {
     let reverse = Math.random() < .5
     let frame = 0, x = 0, y = 0
     const dodge = (event: PointerEvent) => {
-      if (event.pointerType !== 'mouse' || flight?.playState !== 'running') return
+      if (event.pointerType !== 'mouse' || glow.hasAttribute('data-dodging') || flight?.playState !== 'running') return
       x = event.clientX
       y = event.clientY
       if (frame) return
@@ -31,7 +31,7 @@ function useArtworkMotion(accent: string, dark: boolean) {
         if (flight?.playState !== 'running') return
         const rect = glow.getBoundingClientRect()
         if (Math.hypot(x - rect.left - rect.width / 2, y - rect.top - rect.height / 2) <= 76)
-          flight.cancel()
+          glow.setAttribute('data-dodging', '')
       })
     }
     function launch() {
@@ -54,20 +54,27 @@ function useArtworkMotion(accent: string, dark: boolean) {
         })
         samples.set(path, frames)
       }
+      glow.removeAttribute('data-dodging')
       glow.style.color = path.getAttribute('color')!
       const duration = Number(path.dataset.flight) * 1000
       flight = glow.animate(frames, { duration, direction: reverse ? 'reverse' : 'normal' })
       if (++index % cycle === 0) reverse = !reverse
       timer = setTimeout(launch, duration + 22000 + Math.random() * 18000)
     }
+    const finishDodge = () => {
+      if (glow.hasAttribute('data-dodging')) flight?.cancel()
+    }
+    glow.addEventListener('transitionend', finishDodge)
     const tapped = artworkClicks()
+    // The aperture stays still. Rotate the complete knot inside its own square viewport.
+    const rotor = box.querySelector<SVGGElement>('.ab-knot-turn') ?? box
     let angle = 0
     const react = (event: MouseEvent) => {
       if (document.hidden || !tapped(performance.now(), backgroundClick(event))) return
       const next = artworkFrames(accent, angle)
       angle = next.angle
       motion?.cancel()
-      motion = box.animate(next.transforms.map(transform => ({
+      motion = rotor.animate(next.transforms.map(transform => ({
         transform, easing: 'cubic-bezier(.4,0,.25,1)',
       })), { duration: next.duration, fill: 'forwards' })
       if (accent === 'mono' || accent === 'coffee') {
@@ -77,7 +84,9 @@ function useArtworkMotion(accent: string, dark: boolean) {
         timer = setTimeout(launch, next.duration + 12000)
       }
       motion.onfinish = () => {
-        box.style.transform = angle ? 'rotate(' + angle + 'deg)' : ''
+        // One sixth of a turn exactly matches the next lobe. Reuse the original raster at rest.
+        if (accent === 'mono') angle = 0
+        rotor.style.transform = angle ? 'rotate(' + angle + 'deg)' : ''
         motion?.cancel()
       }
     }
@@ -93,11 +102,12 @@ function useArtworkMotion(accent: string, dark: boolean) {
     document.addEventListener('visibilitychange', reset)
     return () => {
       observer.disconnect()
+      glow.removeEventListener('transitionend', finishDodge)
       document.removeEventListener('visibilitychange', reset)
       root.removeEventListener('click', react, true)
       root.removeEventListener('pointermove', dodge, true)
       if (frame) cancelAnimationFrame(frame)
-      box.style.transform = ''
+      rotor.style.transform = ''
       clearTimeout(timer)
       flight?.cancel()
       motion?.cancel()
@@ -151,12 +161,15 @@ function Ribbons({ dark, id }: Motif) {
           <stop offset="1" stopColor={dark ? '#1d1d20' : '#ffffff'} />
         </linearGradient>
       </defs>
-      <g className="ab-ribbons" transform="translate(1450 1045) scale(3.12)"
-        fill={'url(#' + id + ')'}>
-        {[0, 60, 120, 180, 240, 300].map(angle => (
-          <path key={angle} transform={'rotate(' + angle + ')'} d={ribbon} />
-        ))}
-      </g>
+      <svg x="1138" y="733" width="624" height="624" viewBox="0 0 200 200" overflow="visible">
+        <g className="ab-knot-turn">
+          <g className="ab-ribbons" transform="translate(100 100)" fill={'url(#' + id + ')'}>
+            {[0, 60, 120, 180, 240, 300].map(angle => (
+              <path key={angle} transform={'rotate(' + angle + ')'} d={ribbon} />
+            ))}
+          </g>
+        </g>
+      </svg>
       <g transform="translate(1450 1045) scale(3.12)">
         {[0, 60, 120, 180, 240, 300].map(angle => <path key={angle} transform={'rotate(' + angle + ')'} visibility="hidden" data-flight="9" color={dark ? '#efefff' : '#737389'}
           d="M-94.3 23.35 A52.57 52.57 0 0 1 -67.37 -69.99 A52.57 52.57 0 0 1 26.93 -93.34" />)}
@@ -165,28 +178,35 @@ function Ribbons({ dark, id }: Motif) {
   )
 }
 
-function Arc({ dark, id }: Motif) {
-  const edge = 'M1028 1064 C1267 987 1275 722 1478 718'
-  const wave = edge + ' C1635 715 1705 860 1820 980 L1820 1160 C1670 1020 1615 849 1478 860 C1355 875 1296 1001 1188 1064Z'
+function Gemini({ dark, id }: Motif) {
+  // Only the near point reaches the viewport. The four curves form one complete star.
+  const edge = 'M0 640 C0 318 318 0 640 0 C318 0 0 -318 0 -640'
+  const star = edge + ' C0 -318 -318 0 -640 0 C-318 0 0 318 0 640Z'
   return (
-    <>
+    <g transform="translate(1570 1170) rotate(45)">
       <defs>
-        <linearGradient id={id} x1=".68" y1=".56" x2=".43" y2=".05">
-          <stop stopColor={dark ? '#1c2437' : '#d9e7fe'} />
-          <stop offset=".65" stopColor={dark ? '#243332' : '#e2f0ed'} />
-          <stop offset="1" stopColor={dark ? '#444632' : '#ebf0dd'} />
-        </linearGradient>
-        <radialGradient id={id + 'glow'} cx="1" cy="0" r=".5">
-          <stop stopColor={dark ? '#4c3331' : '#ffe5e0'} />
-          <stop offset="1" stopColor={dark ? '#322438' : '#efddf6'} stopOpacity="0" />
+        <radialGradient id={id} cx=".12" cy=".48" r=".36">
+          <stop stopColor={dark ? '#466ad4' : '#558dff'} />
+          <stop offset="1" stopColor={dark ? '#304c9c' : '#8abaff'} />
+        </radialGradient>
+        <radialGradient id={id + 'warm'} cx=".02" cy=".49" r=".18">
+          <stop stopColor="#ffdb51" />
+          <stop offset=".5" stopColor="#ff7768" stopOpacity=".85" />
+          <stop offset="1" stopColor="#ff6961" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={id + 'green'} cx=".14" cy=".63" r=".16">
+          <stop stopColor="#40cb8f" />
+          <stop offset="1" stopColor="#48cf8a" stopOpacity="0" />
         </radialGradient>
       </defs>
-      <g className="ab-wave">
-        <path fill={'url(#' + id + ')'} d={wave} />
-        <path fill={'url(#' + id + 'glow)'} d={wave} />
+      <g className="ab-wave" opacity={dark ? .33 : .26}>
+        <path fill={'url(#' + id + ')'} d={star} />
+        <path fill={'url(#' + id + 'warm)'} d={star} />
+        <path fill={'url(#' + id + 'green)'} d={star} />
       </g>
-      <path visibility="hidden" d={edge + ' C1635 715 1705 860 1820 980'} data-flight="9" color={dark ? '#a2eaff' : '#5588ef'} />
-    </>
+      <path visibility="hidden" d="M-120.53 291.88 C-242.26 122.24 -440.36 0 -640 0 C-440.36 0 -242.26 -122.24 -120.53 -291.88"
+        data-flight="12" color={dark ? '#99caff' : '#4a78d6'} />
+    </g>
   )
 }
 
@@ -220,7 +240,7 @@ function Rays({ dark, id }: Motif) {
 }
 
 // The artwork shares the 1478 × 1064 design coordinates. Render just its lower-right crop.
-const motifs = { ocean: Whale, mono: Ribbons, ink: Arc, coffee: Rays }
+const motifs = { ocean: Whale, mono: Ribbons, ink: Gemini, coffee: Rays }
 export function CanvasArtwork({ accent, dark }: { accent: string; dark: boolean }) {
   const ref = useArtworkMotion(accent, dark)
   const id = 'ab-motif-' + React.useId().replace(/[^a-zA-Z0-9_-]/g, '')

@@ -660,16 +660,10 @@ function PluginMarket({ st, toast, reload, go }) {
             <option value="updated">最近更新</option>
           </select>
         }
-      >
-        <Btn
-          small
-          kind="primary"
-          disabled={Boolean(loading || busy || prog || !updates.length)}
-          onClick={() => setUpdateList({ items: updates })}
-        >
-          {updates.length ? '一键更新（' + updates.length + '）' : '一键更新'}
-        </Btn>
-      </MarketToolbar>
+        updates={updates.length}
+        updateDisabled={Boolean(busy || prog)}
+        onUpdate={() => setUpdateList({ items: updates })}
+      />
       <div className="ab-market-options">
         <MarketFilters groups={groups} labels={CATEGORY_LABEL} value={activeCategory} onChange={setCat} />
         <select aria-label="安装状态" value={show} onChange={(e) => setShow(e.target.value)}>
