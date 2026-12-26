@@ -25,7 +25,13 @@ const META_WORDS = /(?:not addressed|silence|i could|i should|i need|i think|i'l
 const META_ZH = /(?:^|[。！？；，\s])(?:这条不是对我说的|不用接|不想接|保持沉默|先不接|跟我没关系)/
 
 // 草稿标记：出现在正文里就不是给人看的话。
-const DRAFT_MARK = /(?:^|\n)[ \t]*(?:Reply|Careful|Note|Watch|Draft|Final|Plan|自检|注意|定稿|草稿|思考|内心)[ \t]*[:：]/i
+// 分两档是为了避免「正常小标题被一刀切吞掉」：
+//   · 强标记（基本只出现在模型内部元话语里）继续直接拦；
+//   · 弱标记（正常正文/小标题也会自然出现，如「注意：」「草稿：」「Note:」）先标成
+//     draft-suspect，交给宿主（hub.js）问一次模型确认；没有复核、复核失败或拿不准时，
+//     仍按草稿拦下——宁可沉默，也不把思考漏出去。
+const DRAFT_HARD_MARK = /(?:^|\n)[ \t]*(?:Reply|Draft|Final|Plan|自检|思考|内心)[ \t]*[:：]/i
+const DRAFT_SOFT_MARK = /(?:^|\n)[ \t]*(?:Note|Careful|Watch|注意|定稿|草稿)[ \t]*[:：]/i
 
 // 英文句子：以字母开头、不含中文、以 . ! ? 结尾；长度限一下，避免贪婪跨越正文。
 const EN_SENTENCE = /[A-Za-z][^\u4e00-\u9fff\n]{0,200}?[.!?]/g
@@ -170,10 +176,11 @@ export function codeFenceInstruction ({ poke = true } = {}) {
  *
  * @param {string} text 准备发出去的文字
  * @param {{ source?: 'message'|'reasoning'|'interim' }} [opts] 来源：正文块 / 从思考里捞的 / 分条中间段
- * @returns {{ ok: boolean, text: string, reason: string }}
+ * @returns {{ ok: boolean, text: string, reason: string, candidate?: string }}
  *   ok=false 时调用方应当不发这一条（宁可沉默），并把 reason 记日志。
+ *   reason='draft-suspect' 时附带 candidate：交给宿主复核，只有明确判为正常回复才可放行。
  */
-export function guardOutgoing (text, opts = {}) { // eslint-disable-line no-unused-vars
+export function guardOutgoing (text, opts = {}) {
   const raw = String(text || '').trim()
   if (!raw) return { ok: false, text: '', reason: 'empty' }
 
@@ -200,7 +207,12 @@ export function guardOutgoing (text, opts = {}) { // eslint-disable-line no-unus
   if (isProtocolResidue(work)) return { ok: false, text: '', reason: 'protocol-residue' }
   // base64 / 哈希 / 长 ID 这类长串不按「复读」处理，否则贴一串数据就被当成退化了。
   if (!LONG_TOKEN.test(work) && isDegenerate(work)) return { ok: false, text: '', reason: 'degenerate' }
-  if (DRAFT_MARK.test(work)) return { ok: false, text: '', reason: 'draft' }
+  if (DRAFT_HARD_MARK.test(work)) return { ok: false, text: '', reason: 'draft' }
+  if (DRAFT_SOFT_MARK.test(work)) {
+    // 从思考里捞回的内容、分条中间段不走模型复核，继续直接按草稿拦下。
+    if (opts.source && opts.source !== 'message') return { ok: false, text: '', reason: 'draft' }
+    return { ok: false, text: '', reason: 'draft-suspect', candidate: work }
+  }
 
   return { ok: true, text: work, reason: '' }
 }
