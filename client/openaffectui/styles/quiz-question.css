@@ -1,0 +1,49 @@
+/* QuizQuestion: one fieldset of full-width radio rows. No borders; tinted surfaces and a focus ring.
+   The chosen row takes a light primary tint; the radio itself is a styled native input. */
+:where(.ab-root) .qq { display: block; box-sizing: border-box; margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+:where(.ab-root) .qq-legend { padding: 0; margin: 0; color: var(--oa-muted); font-size: var(--oa-fs-sm); font-weight: 500; line-height: 1.8; }
+:where(.ab-root) .qq-text { margin-block: var(--oa-s2) 0; margin-inline: 0; color: var(--oa-text); font-size: var(--oa-fs-lg); font-weight: 600; line-height: 1.9; text-wrap: balance; }
+:where(.ab-root) .qq-options { display: flex; flex-direction: column; gap: var(--oa-s2); margin-block-start: var(--oa-s3); }
+
+:where(.ab-root) .qq-row {
+  display: flex; align-items: center; gap: var(--oa-s3); box-sizing: border-box;
+  inline-size: 100%; min-block-size: 48px; padding-block: var(--oa-s2); padding-inline: var(--oa-s4);
+  border-radius: var(--oa-radius-card); background: var(--oa-soft); color: var(--oa-text);
+  cursor: pointer; transition: background-color 0.18s var(--oa-ease, ease);
+}
+:where(.ab-root) .qq-row:hover { background: var(--oa-soft-2); }
+:where(.ab-root) .qq-row[data-checked] { background: color-mix(in srgb, var(--oa-primary) 9%, var(--oa-soft)); }
+:where(.ab-root) .qq-row:has(.qq-radio:focus-visible) { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+
+:where(.ab-root) .qq-radio {
+  appearance: none; -webkit-appearance: none; flex: none;
+  inline-size: 20px; block-size: 20px; margin: 0; border-radius: 50%;
+  background: var(--oa-panel);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--oa-text) 26%, transparent);
+  cursor: inherit;
+  transition: background-color 0.16s var(--oa-ease, ease), box-shadow 0.16s var(--oa-ease, ease);
+}
+:where(.ab-root) .qq-radio:checked { background: var(--oa-primary); box-shadow: inset 0 0 0 5px var(--oa-panel); }
+:where(.ab-root) .qq-radio:focus-visible { outline: none; }
+
+:where(.ab-root) .qq-opt { flex: 1; min-inline-size: 0; font-size: var(--oa-fs-md); line-height: 1.9; }
+:where(.ab-root) .qq:disabled .qq-row { cursor: default; opacity: 0.62; }
+:where(.ab-root) .qq:disabled .qq-row:hover { background: var(--oa-soft); }
+:where(.ab-root) .qq:disabled .qq-row[data-checked] { background: color-mix(in srgb, var(--oa-primary) 9%, var(--oa-soft)); }
+
+/* Marks: a letter badge replaces the dot; the radio stays in the row for keyboard and screen readers. */
+:where(.ab-root) .qq[data-marks] .qq-radio {
+  position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; pointer-events: none;
+}
+:where(.ab-root) .qq[data-marks] .qq-row { position: relative; min-block-size: 60px; padding-inline: var(--oa-s3) var(--oa-s4); border-radius: 16px; }
+:where(.ab-root) .qq-mark {
+  flex: none; display: grid; place-items: center;
+  inline-size: 36px; block-size: 36px; border-radius: 12px;
+  background: var(--oa-panel); color: var(--oa-muted);
+  font-size: var(--oa-fs-md); font-weight: 600; line-height: 1;
+  transition: background-color .18s var(--oa-ease, ease), color .18s var(--oa-ease, ease);
+}
+:where(.ab-root) .qq[data-marks] .qq-row[data-checked] { background: var(--oa-primary); color: var(--oa-on-primary); }
+:where(.ab-root) .qq[data-marks] .qq-row[data-checked] .qq-mark { background: color-mix(in srgb, var(--oa-on-primary) 16%, transparent); color: var(--oa-on-primary); }
+:where(.ab-root) .qq[data-marks]:disabled .qq-row[data-checked] { background: var(--oa-primary); }
+:where(.ab-root) .qq[data-marks] .qq-row:active { scale: .995; }

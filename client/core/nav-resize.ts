@@ -1,13 +1,18 @@
 const minimum = 140
 
-export function sidebarBounds(available: number) {
+export function sidebarBounds(available: number, mobile = false) {
+  // 手机抽屉覆盖内容，留出一条可见的页面边缘，并为图标、文字与归档操作预留宽度。
+  if (mobile) {
+    const max = Math.max(1, Math.min(360, Math.floor(available - 48)))
+    return { min: Math.min(244, max), max }
+  }
   const max = Math.max(1, Math.floor(available / 2))
   return { min: Math.min(minimum, max), max }
 }
 
-export function sidebarWidth(available: number, preferred: number | null) {
-  const { min, max } = sidebarBounds(available)
-  return Math.max(min, Math.min(max, Math.round(preferred ?? 280)))
+export function sidebarWidth(available: number, preferred: number | null, mobile = false) {
+  const { min, max } = sidebarBounds(available, mobile)
+  return Math.max(min, Math.min(max, Math.round(preferred ?? (mobile ? 280 : 266))))
 }
 
 export function attachSidebarResize(handle: HTMLElement, mobile: boolean) {
@@ -24,7 +29,7 @@ export function attachSidebarResize(handle: HTMLElement, mobile: boolean) {
   let width = 0
   let dragging: { id: number; x: number; width: number } | null = null
   const apply = (value: number | null) => {
-    width = sidebarWidth(available, value)
+    width = sidebarWidth(available, value, mobile)
     host.style.setProperty('--ab-nav-width', width + 'px')
     handle.setAttribute('aria-valuenow', String(width))
     handle.setAttribute('aria-valuetext', width + ' 像素')
@@ -41,7 +46,7 @@ export function attachSidebarResize(handle: HTMLElement, mobile: boolean) {
         parseFloat(css.columnGap)
     }
     if (!(available > 0)) return
-    const { min, max } = sidebarBounds(available)
+    const { min, max } = sidebarBounds(available, mobile)
     handle.setAttribute('aria-valuemin', String(min))
     handle.setAttribute('aria-valuemax', String(max))
     apply(dragging ? width : preferred)
@@ -92,7 +97,7 @@ export function attachSidebarResize(handle: HTMLElement, mobile: boolean) {
     }
     if (dragging || event.ctrlKey || event.metaKey || event.altKey) return
     const step = event.shiftKey ? 32 : 8
-    const { min, max } = sidebarBounds(available)
+    const { min, max } = sidebarBounds(available, mobile)
     switch (event.key) {
       case 'ArrowLeft':
         save(width - step)

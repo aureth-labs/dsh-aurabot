@@ -1,3 +1,6 @@
+import { stripAuraToolPrefix } from '../../../src/tools/index.ts'
+import { createPythonRuntime } from '../../../src/core/runtime/python/index.ts'
+import { fullHost } from '../../../src/core/config/permissions.ts'
 import { targetOfRoom } from '../../../src/core/bot/room.ts'
 import { observationScope, observationWindows, ticketEvidence } from './impl/observe/evidence.ts'
 import { createHash } from 'node:crypto'
@@ -31,7 +34,7 @@ import { personaDataDir, personaNow, currentPersonaText } from '../../../src/per
 
 export const name = '自主计划'
 export const usage =
-  '聊天时可安排一次延时回看，例如“15 分钟后看看他回来了没”。到点先查看本会话的最新消息，再决定是否接话。每个会话同时只保留一次回看。设置计划检查和安静时段后，可手动运行一次，再查看计划与复盘记录。需要执行 Python 脚本时，请先在 **Python** 服务页确认解释器可用。'
+  '聊天时可安排一次延时回看，例如“15 分钟后看看他回来了没”。到点先查看本会话的最新消息，再决定是否接话。每个会话同时只保留一次回看。设置计划检查和安静时段后，可手动运行一次，再查看计划与复盘记录。需要执行 Python 脚本时，请确保本机已安装 Python 3。脚本使用统一的本机命令权限。'
 
 export const version = '0.5.0'
 
@@ -180,7 +183,6 @@ export function apply(ctx, config) {
             room !== originalOwner ||
             !active() ||
             !cfg.enabled ||
-            cfg.debug ||
             !isOwnerRoom(cfg, room)
           )
             return null
@@ -637,10 +639,7 @@ export function apply(ctx, config) {
       return ''
     }
   }
-  function pythonEnv(force = false) {
-    const info = ctx.python?.detect({ force })
-    return info ? { pythonBin: info.path, version: info.version } : null
-  }
+  const python = createPythonRuntime(ctx)
   const spend = (what) => {
     const bk = getBook()
     if (bk.actionsInLastHour() >= settings().budgetActionsPerHour)
@@ -707,7 +706,10 @@ export function apply(ctx, config) {
 
   ctx.tool(
     (where) => {
-      if (!settings().enabled || !isHer(where)) return []
+      if (!settings().enabled) return []
+      const autonomous = isHer(where)
+      const canExecute = () => fullHost(ctx.root.config, where.session?.authority ?? 0)
+      if (!autonomous && !canExecute()) return []
       return [
         ctx.defineTool({
           name: 'autotelic_note',
@@ -756,19 +758,14 @@ export function apply(ctx, config) {
           required: ['code'],
           execute: async ({ code, saveAs }) => {
             const s = settings()
-            if (!s.allowPython)
-              return { ok: false, message: '「允许跑 Python 脚本」没开（主人关的）' }
-            const env = await pythonEnv()
-            if (!env || !env.pythonBin)
-              return {
-                ok: false,
-                message: '本机没有可用 Python（这项能力关闭；请在服务 → Python 检查解释器路径）',
-              }
+            if (!canExecute()) return { ok: false, message: '当前会话没有本机命令权限' }
+            const env = python.detect()
+            if (!env) return { ok: false, message: '未找到 Python 3，请确认已安装且可从命令行运行' }
             const spendR = spend('autotelic_run_python')
             if (!spendR.ok) return spendR
             const r: any = await runPython({
               dir: ctx.dataDir(),
-              pythonBin: env.pythonBin,
+              pythonBin: env.path,
               code,
               timeoutMs: Number(s.scriptTimeoutMs) || 120000,
             })
@@ -920,7 +917,7 @@ export function apply(ctx, config) {
             return { ok: true, message: rows.join('\n') || '一个模块都没装' }
           },
         }),
-      ]
+      ].filter(tool => stripAuraToolPrefix(tool.name) === 'autotelic_run_python' ? canExecute() : autonomous)
     },
     [
       'autotelic_note',
@@ -948,7 +945,6 @@ export function apply(ctx, config) {
     exec,
     schedule,
     oldSkills,
-    pythonEnv,
     quietNow,
     liveModuleIds,
     takeoverProbe,

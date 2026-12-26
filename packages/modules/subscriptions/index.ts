@@ -322,8 +322,7 @@ export function apply(ctx: PluginContext & {
       !n.feature ||
       signal?.aborted ||
       ctx.signal.aborted ||
-      !ctx.root.config.enabled ||
-      ctx.root.config.debug
+      !ctx.root.config.enabled
     )
       return fail()
     const origin = n.source
@@ -340,7 +339,6 @@ export function apply(ctx: PluginContext & {
       !ctx.signal.aborted &&
       !signal?.aborted &&
       ctx.root.config.enabled &&
-      !ctx.root.config.debug &&
       sources.get(plugin) === source &&
       (n.expiresAt ?? Infinity) > Date.now()
     if (!t || !active() || !allowed(t) || typeof n.key !== 'string' || !n.key) return fail()

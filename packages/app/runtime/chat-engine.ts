@@ -14,10 +14,12 @@ import { currentToolRequest } from '../../modules/chat/subagent/plugin-turn.ts'
 import { personaScope, safeId } from '../../../src/persona/personas.ts'
 import { createHub, withChatSettings } from '../../modules/chat/index.ts'
 import { isSandboxBot, isSandboxRoom } from '../../../src/core/config/owners.ts'
+import { adapterChatSettings, type AdapterChat } from '../../../src/core/config/adapter-chat.ts'
 import type { BotLike } from '../../../src/types/adapter/bot.ts'
 import { canResume } from '../../../src/core/pipeline/session.ts'
 import { roomKey, roomOf, targetForAccount, targetOfRoom } from '../../../src/core/bot/room.ts'
 import { toText, type Element } from '../../../src/core/message/element/element.ts'
+import type { SendEvent } from '../../../src/core/bot/send-events.ts'
 
 export type ChatBinding = {
   key: string
@@ -28,6 +30,7 @@ export type ChatBinding = {
   service: (name: string) => any
   settings: () => Record<string, any>
   adapterUuid?: (platform: string, botId: string) => string | undefined
+  adapterChatFor?: (platform: string, botId: string) => AdapterChat | undefined
   policy?: (input: unknown) => ChatPolicy
 }
 
@@ -100,8 +103,8 @@ export function createChatHub({
     dsh: ctx,
     getConfig: () => {
       const cfg = getConfig()
-      if (!binding?.instance) return cfg
-      return { ...cfg, ext: { ...cfg.ext, chat: binding.settings() } }
+      const scoped = binding?.instance ? { ...cfg, ext: { ...cfg.ext, chat: binding.settings() } } : cfg
+      return adapterChatSettings(scoped, binding?.adapterChatFor?.(scope.platform, scope.botId))
     },
     log: logger.child('chat'),
     bot,
@@ -116,6 +119,10 @@ export function createChatHub({
       typeof modules().capabilitiesOf === 'function' ? modules().capabilitiesOf(id) : [],
     promptBlocks: (kind) => modules()?.promptBlocks(kind) ?? [],
     onActivity: (a) => modules().emit('activity', a),
+    onThinking: (chatId, active) => {
+      const room = roomOf(chatId)
+      if (room?.platform === 'sandbox') use('adapter-sandbox')?.server?.setThinking?.(room.kind, room.id, active)
+    },
     memoryScore: (text) => use('memory')?.topicScore?.(text, scope) ?? 0,
     dislikes: (qq) => use('memory')?.dislikes?.(qq, scope) ?? false,
     personMeta: (qq) => use('memory')?.personMeta?.(qq, scope) ?? null,
@@ -154,7 +161,7 @@ export function createChatHub({
             children: [{ type: 'text', attrs: { content: String(text ?? '') } }],
           },
         ]
-        const event = {
+        const event: SendEvent = {
           bot: account,
           platform: account.platform,
           botId: account.id,
@@ -164,7 +171,7 @@ export function createChatHub({
           target: { ...target },
           elements,
         }
-        if (await modules().claim('before-send', event)) return { cancelled: true, text: '' }
+        if (await modules().claim('before-send', event)) return { cancelled: true, text: '', review: event.review }
         const nextText = event.elements
           .map((el) =>
             el.type === 'voice'

@@ -1,0 +1,133 @@
+/* inline diff: one white card, struck words in red and new words in green, a popover above the change in focus.
+   No real borders: rings are inset or outer box-shadows. */
+:where(.ab-root) .idf {
+  --idf-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --idf-line: color-mix(in srgb, var(--oa-text) 8%, transparent);
+  --idf-ring: color-mix(in srgb, var(--oa-text) 9%, transparent);
+  --idf-del-bg: color-mix(in srgb, var(--oa-bad) 9%, var(--oa-panel));
+  --idf-del-bg-on: color-mix(in srgb, var(--oa-bad) 16%, var(--oa-panel));
+  --idf-ins-bg: color-mix(in srgb, var(--oa-ok) 12%, var(--oa-panel));
+  --idf-ins-bg-on: color-mix(in srgb, var(--oa-ok) 19%, var(--oa-panel));
+  --idf-strike: color-mix(in srgb, var(--oa-bad) 60%, var(--oa-panel));
+  --idf-del-ink: color-mix(in srgb, var(--oa-muted) 82%, var(--oa-bad));
+  --idf-hl: color-mix(in srgb, var(--oa-info, #3b7de8) 55%, transparent);
+  --idf-dark: color-mix(in srgb, var(--oa-text) 92%, #000);
+  position: relative; display: block; inline-size: 100%;
+  font-size: 16px; line-height: 1.65; color: var(--oa-text);
+}
+:where(.ab-root)[data-oa-dark] .idf {
+  --idf-line: color-mix(in srgb, var(--oa-text) 9%, transparent);
+  --idf-ring: color-mix(in srgb, var(--oa-text) 11%, transparent);
+  --idf-del-bg: color-mix(in srgb, var(--oa-bad) 22%, var(--oa-panel));
+  --idf-del-bg-on: color-mix(in srgb, var(--oa-bad) 32%, var(--oa-panel));
+  --idf-ins-bg: color-mix(in srgb, var(--oa-ok) 20%, var(--oa-panel));
+  --idf-ins-bg-on: color-mix(in srgb, var(--oa-ok) 30%, var(--oa-panel));
+  --idf-strike: color-mix(in srgb, var(--oa-bad) 78%, var(--oa-panel));
+  --idf-dark: var(--oa-text);
+}
+
+:where(.ab-root) .idf-sr { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* gray tray: the label sits on it, the card rests on top */
+:where(.ab-root) .idf-tray { padding: 4px; background: var(--oa-soft); border-radius: 20px; }
+:where(.ab-root) .idf-tray > .idf-label { padding: 8px 14px 10px; }
+
+:where(.ab-root) .idf-card { position: relative; background: var(--oa-panel); border-radius: 16px; box-shadow: 0 0 0 1px var(--idf-ring), var(--oa-shadow-sm); }
+:where(.ab-root) .idf-tray .idf-card { box-shadow: var(--oa-shadow-sm); }
+
+:where(.ab-root) .idf-label { display: flex; align-items: center; gap: 8px; margin: 0; padding: 16px 18px 0; color: var(--oa-muted); font-size: 14px; line-height: 20px; }
+:where(.ab-root) .idf-spark { flex: none; color: var(--oa-info, #3b7de8); }
+
+:where(.ab-root) .idf-body { position: relative; padding: 12px 18px 18px; }
+:where(.ab-root) .idf-text { margin: 0; overflow-wrap: break-word; text-wrap: pretty; }
+
+/* a change = struck old words next to new ones */
+:where(.ab-root) .idf-change { border-radius: 8px; transition: box-shadow 0.2s ease; }
+:where(.ab-root) .idf-change[role='button'] { cursor: pointer; outline: none; }
+:where(.ab-root) .idf-change[data-active] { box-shadow: 0 0 0 2px var(--idf-hl); }
+:where(.ab-root) .idf-change:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; box-shadow: none; }
+:where(.ab-root) .idf-change { -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+
+:where(.ab-root) .idf-w { padding-inline: 4px; border-radius: 6px; text-decoration: none; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background-color 0.3s ease, color 0.3s ease, padding 0.3s var(--idf-ease), text-decoration-color 0.3s ease; }
+:where(.ab-root) .idf-del .idf-w { background: var(--idf-del-bg); color: var(--idf-del-ink); text-decoration: line-through; text-decoration-color: var(--idf-strike); text-decoration-thickness: 1.5px; }
+:where(.ab-root) .idf-ins .idf-w { background: var(--idf-ins-bg); }
+:where(.ab-root) .idf-change[data-active] .idf-del .idf-w { background: var(--idf-del-bg-on); }
+:where(.ab-root) .idf-change[data-active] .idf-ins .idf-w { background: var(--idf-ins-bg-on); }
+
+/* decided: the loser shrinks away, the winner loses its tint and settles into the sentence */
+:where(.ab-root) .idf-change[data-state='accept'] .idf-ins .idf-w,
+:where(.ab-root) .idf-change[data-state='reject'] .idf-del .idf-w { background: transparent; padding-inline: 0; color: inherit; text-decoration-color: transparent; }
+:where(.ab-root) .idf-side[data-anim] { display: inline-block; vertical-align: top; overflow: hidden; white-space: nowrap; }
+:where(.ab-root) .idf-side[data-out] { display: none; }
+
+/* popover */
+:where(.ab-root) .idf-pop {
+  position: absolute; inset-block-start: 0; left: 0; z-index: 3; display: flex; gap: 5px; padding: 5px; inline-size: max-content;
+  background: var(--oa-panel); border-radius: 15px; box-shadow: 0 0 0 1px var(--idf-ring), 0 10px 28px rgb(0 0 0 / 0.13);
+  opacity: 0; pointer-events: none; will-change: transform; transition: opacity 0.14s ease;
+}
+:where(.ab-root) .idf-pop > * { opacity: 0; translate: 0 5px; transition: opacity 0.16s ease, translate 0.22s var(--idf-ease); }
+:where(.ab-root) .idf-pop[data-open] { opacity: 1; pointer-events: auto; }
+:where(.ab-root) .idf-pop[data-open] > * { opacity: 1; translate: 0 0; }
+:where(.ab-root) .idf-pop[data-glide] { transition: opacity 0.14s ease, transform 0.22s var(--idf-ease); }
+
+:where(.ab-root) .idf-pbtn {
+  display: inline-flex; align-items: center; gap: 8px; block-size: 32px; padding-inline: 11px 6px; border: 0; border-radius: 10px;
+  font: inherit; font-size: 14px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer;
+}
+:where(.ab-root) .idf-pbtn-yes { background: var(--idf-dark); color: var(--oa-panel); }
+:where(.ab-root) .idf-pbtn-no { background: var(--oa-panel); color: var(--oa-text); box-shadow: 0 0 0 1px var(--idf-ring); }
+:where(.ab-root) .idf-kbd { display: inline-grid; place-items: center; min-inline-size: 20px; block-size: 20px; padding-inline: 4px; border-radius: 6px; font: 500 12px/1 var(--oa-font, system-ui); }
+:where(.ab-root) .idf-pbtn-yes .idf-kbd { background: color-mix(in srgb, var(--oa-panel) 22%, transparent); color: color-mix(in srgb, var(--oa-panel) 80%, transparent); }
+:where(.ab-root) .idf-pbtn-no .idf-kbd { background: var(--oa-soft); color: var(--oa-muted); }
+:where(.ab-root) .idf-pbtn:hover { filter: brightness(1.08); }
+:where(.ab-root)[data-oa-dark] .idf-pbtn:hover { filter: brightness(0.92); }
+:where(.ab-root) .idf-pbtn:focus-visible, :where(.ab-root) .idf-btn:focus-visible, :where(.ab-root) .idf-icon:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+
+/* toolbar: two layers that cross-fade into each other */
+:where(.ab-root) .idf-bar { display: grid; box-shadow: inset 0 1px 0 var(--idf-line); border-radius: 0 0 16px 16px; }
+:where(.ab-root) .idf-bar > * { grid-area: 1 / 1; display: flex; align-items: center; gap: 8px; min-block-size: 56px; padding: 8px 18px 8px 12px; padding-inline: 18px 12px; transition: opacity 0.26s ease, filter 0.26s ease, translate 0.3s var(--idf-ease); }
+:where(.ab-root) .idf-bar-b { opacity: 0; filter: blur(4px); translate: 0 4px; pointer-events: none; }
+:where(.ab-root) .idf-bar[data-done] .idf-bar-a { opacity: 0; filter: blur(4px); translate: 0 -4px; pointer-events: none; }
+:where(.ab-root) .idf-bar[data-done] .idf-bar-b { opacity: 1; filter: none; translate: 0 0; pointer-events: auto; transition-delay: 0.08s; }
+
+:where(.ab-root) .idf-count { display: flex; align-items: center; gap: 8px; margin: 0; margin-inline-end: auto; color: var(--oa-muted); font-size: 14px; white-space: nowrap; }
+:where(.ab-root) .idf-num { display: inline-grid; place-items: center; min-inline-size: 24px; block-size: 24px; padding-inline: 4px; border-radius: 8px; background: var(--oa-soft); color: var(--oa-text); font-size: 13.5px; font-weight: 500; }
+:where(.ab-root) .idf-nav { display: flex; align-items: center; gap: 2px; margin-inline-end: 4px; }
+:where(.ab-root) .idf-icon { display: grid; place-items: center; inline-size: 32px; block-size: 32px; border: 0; border-radius: 10px; background: transparent; color: var(--oa-muted); cursor: pointer; transition: background-color 0.18s ease, color 0.18s ease; }
+:where(.ab-root) .idf-icon:hover { background: var(--oa-soft); color: var(--oa-text); }
+:where(.ab-root) .idf:dir(rtl) .idf-flip { transform: scaleX(-1); }
+
+:where(.ab-root) .idf-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; block-size: 34px; padding-inline: 14px; border: 0; border-radius: 10px; background: var(--oa-panel); box-shadow: 0 0 0 1px var(--idf-ring), var(--oa-shadow-sm); color: var(--oa-text); font: inherit; font-size: 14px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; transition: filter 0.18s ease, background-color 0.18s ease; }
+:where(.ab-root) .idf-btn:hover { background: var(--oa-soft); }
+:where(.ab-root) .idf-btn-primary { background: var(--idf-dark); color: var(--oa-panel); box-shadow: none; }
+:where(.ab-root) .idf-btn-primary:hover { background: var(--idf-dark); filter: brightness(1.12); }
+:where(.ab-root)[data-oa-dark] .idf-btn-primary:hover { filter: brightness(0.92); }
+
+:where(.ab-root) .idf-reviewed { display: flex; align-items: center; gap: 10px; margin: 0; margin-inline-end: auto; font-size: 15px; font-weight: 500; }
+:where(.ab-root) .idf-tick { flex: none; }
+:where(.ab-root) .idf-tick-bg { fill: color-mix(in srgb, var(--oa-ok) 16%, var(--oa-panel)); }
+:where(.ab-root) .idf-tick-path { fill: none; stroke: var(--oa-ok); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 0.2s ease; }
+:where(.ab-root) .idf-bar[data-done] .idf-tick-path { stroke-dashoffset: 0; transition: stroke-dashoffset 0.4s var(--idf-ease) 0.2s; }
+
+/* narrow cards: the arrows step aside */
+:where(.ab-root) .idf { container: idf / inline-size; }
+@container idf (max-inline-size: 399px) { :where(.ab-root) .idf-nav { display: none; } }
+
+/* touch: bigger popover buttons, no key hints */
+@media (pointer: coarse) {
+  :where(.ab-root) .idf-pbtn { block-size: 40px; padding-inline: 14px; }
+  :where(.ab-root) .idf-kbd { display: none; }
+  :where(.ab-root) .idf-btn { block-size: 40px; }
+  :where(.ab-root) .idf-icon { inline-size: 40px; block-size: 40px; }
+}
+@media (max-width: 420px) {
+  :where(.ab-root) .idf-body { padding-inline: 14px; }
+  :where(.ab-root) .idf-label { padding-inline: 14px; }
+  :where(.ab-root) .idf-bar > * { padding-inline: 14px 10px; gap: 6px; }
+  :where(.ab-root) .idf-btn { padding-inline: 11px; }
+}
+
+
+:where(.ab-root) .idf-readonly .idf-bar, :where(.ab-root) .idf-readonly .idf-pop { display: none; }
+:where(.ab-root) .idf-readonly .idf-card { box-shadow: none; }

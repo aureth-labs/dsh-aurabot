@@ -39,13 +39,15 @@ export function createOneBotSchema(opts?: { wsDefault?: string; selfIdHint?: str
       .description(opts?.selfIdHint || '填写后会核对网关当前登录的账号。'),
     wsUrl: Schema.string()
       .default(opts?.wsDefault ?? 'ws://127.0.0.1:3001')
-      .description('正向 WebSocket 地址。Docker 分容器部署可填 ws://onebot:3001，请替换为实际服务名和端口。'),
+      .title('正向 WebSocket 地址')
+      .description('Docker 分容器部署时，可将 ws://onebot:3001 中的服务名和端口替换为实际值。'),
     wsToken: Schema.string().role('secret').description('WebSocket 访问令牌'),
     httpEnabled: Schema.boolean().default(false).description('使用 HTTP 接口'),
     httpUrl: Schema.string()
       .default('http://127.0.0.1:3000')
       .visibleWhen('httpEnabled')
-      .description('HTTP 接口地址（可选）'),
+      .title('HTTP 接口地址')
+      .description('使用 HTTP 接口时，请填写以 http:// 或 https:// 开头的地址。'),
     httpToken: Schema.string()
       .visibleWhen('httpEnabled')
       .role('secret')

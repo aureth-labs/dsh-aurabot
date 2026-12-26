@@ -8,6 +8,7 @@ import { missingRequiredFields } from '../../src/core/module/kernel/settings.ts'
 import { registerConfigRoutes } from '../../packages/app/panel/system/config.ts'
 import {
   findMissingRequiredFields,
+  pluginInstanceValues,
   isFieldValueEmpty,
 } from '../../client/tabs/system/required-fields.ts'
 import { platformHomepage } from '../../client/core/ui/platform-links.ts'
@@ -216,4 +217,27 @@ test('后端 /save 在必填配置项未填写时直接拦截启用，不修改�
     assert.equal((await save({ body: { imageGen } })).code, 'missing_required_config')
     assert.equal(currentConfig.imageGen.apiKey, 'test')
   }
+})
+
+test('副本启动校验与内核使用相同快照，主实例的密钥标记不会传给副本', () => {
+  const def = {
+    settings: [
+      { key: 'mode', type: 'string' },
+      { key: 'token', type: 'password', required: true, when: { mode: 'remote' } },
+    ],
+    defaults: { mode: 'local' },
+  }
+  const ext = {
+    mode: 'remote', tokenSet: true,
+    instances: [
+      { id: 'legacy', config: {} },
+      { id: 'copy', detached: true, config: {} },
+      { id: 'saved', detached: true, config: { mode: 'remote', tokenSet: true, token: '' } },
+    ],
+  }
+  const missing = id => findMissingRequiredFields(def.settings, pluginInstanceValues(def, ext, id))
+  assert.deepEqual(missing('legacy'), missingRequiredFields(def, ext, 'legacy'))
+  assert.equal(missing('legacy')[0].key, 'token')
+  assert.deepEqual(missing('copy'), [])
+  assert.deepEqual(missing('saved'), [])
 })

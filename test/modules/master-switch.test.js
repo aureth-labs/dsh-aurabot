@@ -74,7 +74,6 @@ test('总闸：冷启动不执行插件代码，停机回收定时调用、中�
     assert.equal((await app.bridge.ops.think({ prompt: 'test' })).ok, false)
     assert.equal((await app.bridge.ops.call({ module: 'meter', method: 'test' })).ok, false)
     assert.equal(app.bots.list().length, 0)
-    assert.equal((await call('/logs/behavior', {question: '为什么跳过群聊'})).code, 'DISABLED')
     assert.equal((await call('/model/ping', {})).code, 'DISABLED')
     assert.equal((await call('/debug/say', { text: 'test' })).code, 'DISABLED')
     assert.equal((await call('/panel/bootstrap')).controls.enabled, false)
@@ -91,8 +90,6 @@ test('总闸：冷启动不执行插件代码，停机回收定时调用、中�
   await until(() => probe.calls > 0)
   assert.ok(app.modules.tasks().some(t=>t.owner==='meter'))
   assert.ok((await call('/logs/tasks')).tasks.some(t => t.owner === 'meter'))
-  const absent = await call('/logs/behavior', {question: 'zzabsentzzabsent'})
-  assert.deepEqual(absent.lines, [])
   const old = probe.generate
   const llm = app.modules.services.get('llm')
   const pending = assert.rejects(llm.generate({ system: 'hold', text: 'wait' }), { name: 'AbortError' })

@@ -1,10 +1,14 @@
 import React from '../../../../client/core/ui/react.ts'
+import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
 import { useState, useEffect, useRef } from '../../../../client/core/ui/react.ts'
-import { panelGet, post } from '../../../../client/core/api/api.ts'
+import { panelGet } from '../../../../client/core/api/api.ts'
 import { fmtBytes } from '../../../../client/core/ui/format.ts'
 import { LogLine } from '../../../../client/core/log.ts'
 import { Btn, Empty, Seg, Select, Switch } from '../../../../client/core/ui/ui.ts'
+import { LoadSkeleton } from '../../../../client/core/ui/Pending.tsx'
 import styles from './panel.css'
+
+const taskHeadings = ['插件实例', '任务', '调度', '下次执行', '状态', '上次结果', '执行/失败']
 
 function useLogRows(path: string, field: string, poll = false) {
   const [state, setState] = useState(null)
@@ -39,7 +43,7 @@ function useLogRows(path: string, field: string, poll = false) {
   return { ...(state?.path === path ? state : {}), retry: () => setRevision((n) => n + 1) }
 }
 
-function Logs({ st }) {
+function Logs() {
   const listRef = useRef(null)
   const [level, setLevel] = useState('all')
   const [needle, setNeedle] = useState('')
@@ -60,12 +64,9 @@ function Logs({ st }) {
     'lines',
   )
   const tasks = useLogRows(view === 'tasks' ? '/logs/tasks' : '', 'tasks', true)
-  const [question, setQuestion] = useState('')
-  const [answer, setAnswer] = useState('')
-  const [asking, setAsking] = useState(false)
   const items = live.rows
   const lines = tail.rows
-  const failure = view === 'live' ? live : directory.error ? directory : tail
+  const failure = view === 'live' ? live : view === 'tasks' ? tasks : directory.error ? directory : tail
   const latest = items?.[items.length - 1]
   useEffect(() => {
     if (auto && listRef.current) listRef.current.scrollTop = 0
@@ -83,24 +84,39 @@ function Logs({ st }) {
           value={view}
           onChange={setView}
           options={[
-            { value: 'live', label: '实时' },
-            { value: 'files', label: '文件' },
+            { value: 'live', label: '实时日志' },
+            { value: 'files', label: '日志文件' },
             { value: 'tasks', label: '后台任务' },
-            { value: 'behavior', label: '行为查询' },
           ]}
         />
-        {view === 'live' && (
+      </div>
+      {view === 'live' && (
+        <div className="ab-log-toolbar ab-log-filters">
           <Seg
             value={level}
             onChange={setLevel}
-            options={['all', 'info', 'warn', 'error'].map((value) => ({
+            options={['all', 'debug', 'info', 'warn', 'error'].map((value) => ({
               value,
               label: value === 'all' ? '全部' : value.toUpperCase(),
             }))}
           />
-        )}
-        {view === 'live' && (
-          <input
+          <Select
+            value={area}
+            onChange={setArea}
+            ariaLabel="筛选日志模块" width={166}
+            options={[
+              ['', '所有模块'],
+              ['core', '核心'],
+              ['modules', '插件管理'],
+              ['chat', '聊天'],
+              ['adapter', '平台适配器'],
+              ['sticker', '表情'],
+              ['voice', '语音'],
+              ['imagegen', '生图'],
+              ['speakup', '搭话'],
+            ].map(([value, label]) => ({ value, label }))}
+          />
+          <FieldControl
             type="search"
             className="ab-input"
             placeholder="过滤关键字"
@@ -109,32 +125,12 @@ function Logs({ st }) {
             onChange={(e) => setNeedle(e.target.value)}
             data-empty={(needle ?? '') === '' || undefined}
           />
-        )}
-        {view === 'live' && (
-          <>
-            <Select
-              value={area}
-              onChange={setArea}
-              width={130}
-              options={[
-                ['', '所有模块'],
-                ['core', '核心'],
-                ['modules', '插件管理'],
-                ['chat', '聊天'],
-                ['adapter', '平台适配器'],
-                ['sticker', '表情'],
-                ['voice', '语音'],
-                ['imagegen', '生图'],
-                ['speakup', '搭话'],
-              ].map(([value, label]) => ({ value, label }))}
-            />
-            <span className="ab-switch-row">
-              <Switch on={auto} onChange={setAuto} />
-              <span className="ab-muted ab-small">跟随最新</span>
-            </span>
-          </>
-        )}
-      </div>
+          <span className="ab-switch-row">
+            <Switch label="是否实时更新" on={auto} onChange={setAuto} />
+            <span className="ab-muted ab-small">实时更新</span>
+          </span>
+        </div>
+      )}
       {failure.error && (
         <p role="alert">
           {'日志读取失败：' + failure.error}
@@ -144,90 +140,36 @@ function Logs({ st }) {
       )}
       {view === 'tasks' ? (
         <div style={{ overflowX: 'auto' }}>
-          {tasks.error ||
+          {tasks.error && !tasks.rows ? null :
             (!tasks.rows ? (
-              '加载中…'
+              <LoadSkeleton label="正在读取后台任务" />
             ) : !tasks.rows.length ? (
               '当前没有后台任务'
             ) : (
-              <table className="ab-background-tasks">
+              <table className="ab-background-tasks ab-load-result">
                 <thead>
                   <tr>
-                    {[
-                      '插件实例',
-                      '任务',
-                      '调度',
-                      '下次执行',
-                      '状态',
-                      '上次结果',
-                      '执行 / 失败',
-                    ].map((x) => (
-                      <th key={x}>{x}</th>
+                    {taskHeadings.map((x) => (
+                      <th scope="col" key={x}>{x}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {tasks.rows.map((t) => (
                     <tr key={t.id}>
-                      <td>{t.owner}</td>
-                      <td>{t.name}</td>
-                      <td>{t.schedule}</td>
-                      <td>{t.state === '等待' ? new Date(t.next).toLocaleString() : '—'}</td>
-                      <td>{t.state}</td>
-                      <td>{t.result || '—'}</td>
-                      <td>
-                        {t.runs} / {t.failures}
-                      </td>
+                      {[
+                        t.owner, t.name, t.schedule,
+                        t.state === '等待' ? new Date(t.next).toLocaleString() : '—',
+                        t.state, t.result || '—', t.runs + ' / ' + t.failures,
+                      ].map((value, i) => (
+                        <td key={taskHeadings[i]} data-label={taskHeadings[i]}>{value}</td>
+                      ))}
                     </tr>
                   ))}
                 </tbody>
               </table>
             ))}
         </div>
-      ) : view === 'behavior' ? (
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault()
-            if (asking || !question.trim()) return
-            setAsking(true)
-            try {
-              const r = await post('/logs/behavior', { question })
-              setAnswer(
-                [
-                  r.answer || r.message,
-                  ...(r.lines || []).map((line, i) => i + 1 + '. ' + line),
-                ].join('\n'),
-              )
-            } catch {
-              setAnswer('查询失败，请稍后重试')
-            } finally {
-              setAsking(false)
-            }
-          }}
-        >
-          <p className="ab-muted">
-            从最近 400 条日志中匹配线索，最多向当前模型发送 9 条脱敏片段。查询可能消耗 Token。
-          </p>
-          <div className="ab-flex">
-            <input
-              aria-label="行为查询"
-              style={{ flex: 1, minWidth: 0 }}
-              maxLength={240}
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder="例如，20:30 为什么跳过了群聊回复？"
-            />
-            <button type="submit" className="ab-btn" disabled={asking || !question.trim()}>
-              {asking ? '分析中…' : '查询'}
-            </button>
-          </div>
-          <div
-            role="status"
-            style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 16 }}
-          >
-            {answer}
-          </div>
-        </form>
       ) : view === 'files' ? (
         <div>
           <div className="ab-flex" style={{ marginBottom: 8 }}>
@@ -252,11 +194,11 @@ function Logs({ st }) {
             </Btn>
           </div>
           {lines == null && failure.error ? null : !directory.rows || (file && !lines) ? (
-            <Empty icon="⏳" text="加载中…" />
+            <LoadSkeleton label="正在读取日志文件" />
           ) : !file || !lines?.length ? (
             <Empty text={file ? '日志文件为空' : '没有日志文件'} />
           ) : (
-            <div className="ab-logs ab-log-file-lines">
+            <div className="ab-logs ab-log-file-lines ab-load-result">
               {lines.map((line, i) => (
                 <div key={i} className="ab-log-raw">
                   {line}
@@ -266,11 +208,11 @@ function Logs({ st }) {
           )}
         </div>
       ) : failure.error && !visible?.length ? null : items == null ? (
-        <Empty icon="⏳" text="加载中…" />
+        <LoadSkeleton label="正在读取实时日志" />
       ) : !visible.length ? (
         <Empty text="没有符合条件的日志" />
       ) : (
-        <div className="ab-logs" ref={listRef}>
+        <div className="ab-logs ab-load-result" ref={listRef}>
           {visible
             .slice()
             .reverse()

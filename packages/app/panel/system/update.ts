@@ -4,7 +4,7 @@ import { createUpdateChecker, changelogSection } from '../../../../src/core/runt
 import { checkoutCommit, installedCommit, latestCheckoutCommit } from '../../../../src/core/runtime/revision.ts'
 import { join } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
-import { moveWorkspace, grantOwner } from '../../../../src/core/runtime/workspace-move.ts'
+import { workspaceTransfer } from '../../../../src/core/runtime/workspace-transfer.ts'
 import { workspaceDirOf } from '../../../../src/core/config/workspace.ts'
 
 export function registerUpdateRoutes({ PKG, log, getConfig, http, ROOT, VERSION }) {
@@ -39,13 +39,10 @@ export function registerUpdateRoutes({ PKG, log, getConfig, http, ROOT, VERSION 
       return { ok: false, version: VERSION, notes: '' }
     }
   })
-  route('/workspace/move', async (req) => {
-    const r = moveWorkspace(workspaceDirOf(getConfig()), (await readBody(req)).to)
-    if (r.ok) {
-      await grantOwner(r.target, log)
-      log.info(r.message)
-    }
-    return r
+  const transfer = workspaceTransfer(() => workspaceDirOf(getConfig()))
+  route('/workspace/move', async req => {
+    if (req.method !== 'POST') return { ok: false, message: '请使用 POST 请求迁移工作区。' }
+    return transfer(await readBody(req))
   })
   return check
 }

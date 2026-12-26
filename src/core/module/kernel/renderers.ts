@@ -7,7 +7,7 @@ import type { ModuleRecord } from '../loader.ts'
 // independently of Satori component registration.
 const replyTags = new Map([
   ['stickers', ['sticker']],
-  ['chat', ['message', 'text', 'img', 'file', 'quote', 'reply']],
+  ['chat', ['message', 'text', 'img', 'file', 'quote']],
 ])
 
 export function rendererInfo(

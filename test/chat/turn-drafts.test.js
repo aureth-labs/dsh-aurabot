@@ -43,17 +43,17 @@ function setup(chat = {}, overrides = {}) {
 const reasoning = { type: 'reasoning', text: '定稿：<message>绝不发送</message>' }
 const text = (text) => ({ type: 'text', text })
 const call = { type: 'tool-call', id: 'a', name: 'browser_open' }
-test('只有思考最多重写一次，旧开关不能把思考转成正文', () => {
-  const s = setup({ rescueFromThinking: true })
+test('只有思考不重试，旧开关不能把思考转成正文', () => {
+  const s = setup({ rescueFromThinking: true, retryEmptyReply: true })
   for (const n of [1, 2]) {
     s.step(n, [reasoning])
     s.end(n)
   }
-  assert.equal(s.rewrites.length, 1)
+  assert.equal(s.rewrites.length, 0)
   assert.ok(!JSON.stringify(s.rewrites).includes('绝不发送'))
   assert.deepEqual(s.sent, [])
 })
-test('只有思考后重写成功，只发新正文', () => {
+test('只有思考后下一轮正常发送新正文', () => {
   const s = setup()
   s.step(1, [reasoning])
   s.end(1)

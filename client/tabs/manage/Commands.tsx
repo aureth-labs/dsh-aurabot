@@ -7,8 +7,10 @@ import { Btn, Card } from '../../core/ui/ui.ts'
 function CommandList({
   st,
   go,
+  visible = true,
   onSelectCommand = undefined,
 }: {
+  visible?: boolean
   st: any
   go: any
   onSelectCommand?: (name: string) => void
@@ -33,6 +35,7 @@ function CommandList({
       live = false
     }
   }, [revision])
+  if (!visible) return null
   return (
     <Card
       title="已注册指令"

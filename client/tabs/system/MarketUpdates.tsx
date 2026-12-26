@@ -1,4 +1,6 @@
 import React, { useRef, useState } from '../../core/ui/react.ts'
+import { DialogSurface } from '../../openaffectui/ui/Modal.tsx'
+import { Button } from '../../openaffectui/ui/Button.tsx'
 import { post } from '../../core/api/api.ts'
 
 interface Result {
@@ -51,8 +53,8 @@ export function MarketUpdates({ items, progress, single, onClose, onUpdated, onL
   }
 
   return (
-    <dialog
-      ref={modal}
+    <DialogSurface
+      elementRef={modal}
       aria-labelledby="market-update-title"
       className="ab-dialog ab-market-updates"
       onCancel={(event) => {
@@ -71,7 +73,7 @@ export function MarketUpdates({ items, progress, single, onClose, onUpdated, onL
                 <p>{row?.startError ? '已更新，启动失败：' + row.startError :
                   row?.message || '未返回具体原因，请查看日志并核对安装状态。'}</p>
                 {row?.startError && (
-                  <button className="ab-btn" disabled={running} onClick={() => leave(() => onSettings(item))}>去配置</button>
+                  <Button variant="plain" className="ab-btn" disabled={running} onClick={() => leave(() => onSettings(item))}>去配置</Button>
                 )}
               </div>
             })}
@@ -112,17 +114,17 @@ export function MarketUpdates({ items, progress, single, onClose, onUpdated, onL
       </div>
       <div className="ab-dialog-actions">
         {result && issues.length > 0 && (
-          <button type="button" className="ab-btn" disabled={running} onClick={() => leave(onLogs)}>查看日志 ↗</button>
+          <Button variant="plain" type="button" className="ab-btn" disabled={running} onClick={() => leave(onLogs)}>查看日志 ↗</Button>
         )}
-        <button type="button" autoFocus className="ab-btn" disabled={running} onClick={onClose}>
+        <Button variant="plain" type="button" autoFocus className="ab-btn" disabled={running} onClick={onClose}>
           {result ? '关闭' : '取消'}
-        </button>
+        </Button>
         {!result && (
-          <button type="button" className="ab-btn primary" disabled={running} onClick={update}>
+          <Button variant="plain" type="button" className="ab-btn primary" disabled={running} onClick={update}>
             {running ? '更新中…' : '确认更新（' + items.length + '）'}
-          </button>
+          </Button>
         )}
       </div>
-    </dialog>
+    </DialogSurface>
   )
 }

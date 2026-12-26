@@ -3,6 +3,8 @@ import { readJson, writeJson } from '../../../../src/core/store/index.ts'
 export interface HubStats {
   received: number
   sent: number
+  totalReceived: number
+  totalSent: number
   voice: number
   images: number
   videos: number
@@ -16,6 +18,8 @@ const KEYS = ['received', 'sent', 'voice', 'stickers', 'images', 'videos', 'erro
 const empty = (day: string): HubStats => ({
   received: 0,
   sent: 0,
+  totalReceived: 0,
+  totalSent: 0,
   voice: 0,
   stickers: 0,
   images: 0,
@@ -29,12 +33,15 @@ export function createStats({ file, log }) {
     const today = new Date().toDateString()
     try {
       const saved = readJson(file, null)
-      if (saved && typeof saved === 'object' && saved.day === today) {
+      if (saved && typeof saved === 'object') {
         const next = empty(today)
-        for (const k of KEYS) {
-          const n = Number(saved[k])
-          if (Number.isFinite(n) && n >= 0) next[k] = Math.floor(n)
+        const count = (key: string) => {
+          const n = Number(saved[key])
+          return Number.isSafeInteger(n) && n >= 0 ? n : 0
         }
+        next.totalReceived = Math.max(count('received'), count('totalReceived'))
+        next.totalSent = Math.max(count('sent'), count('totalSent'))
+        if (saved.day === today) for (const k of KEYS) next[k] = count(k)
         return next
       }
     } catch (error) {
@@ -69,9 +76,15 @@ export function createStats({ file, log }) {
     timer.unref?.()
   }
 
-  function bump(key: keyof Omit<HubStats, 'day'>) {
+  function rollDay() {
     const day = new Date().toDateString()
-    if (value.day !== day) value = empty(day)
+    if (value.day !== day) value = { ...empty(day), totalReceived: value.totalReceived, totalSent: value.totalSent }
+  }
+
+  function bump(key: typeof KEYS[number]) {
+    rollDay()
+    if (key === 'received') value.totalReceived++
+    if (key === 'sent') value.totalSent++
     value[key]++
     dirty = true
     schedule()
@@ -79,8 +92,7 @@ export function createStats({ file, log }) {
 
   return {
     get value() {
-      const today = new Date().toDateString()
-      if (value.day !== today) value = empty(today)
+      rollDay()
       return value
     },
     bump,

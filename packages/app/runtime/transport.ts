@@ -12,7 +12,7 @@ import { oneBotAccountId, oneBotModule } from '../../../src/core/config/state/on
 import type { IdentityDirectory } from '../../../src/core/store/identity.ts'
 import type { OwnerPairing } from '../../../src/core/bot/owner-pairing.ts'
 import {
-  acceptsInbound,
+  createInboundFilter,
   defaultInboundAccess,
   listMembership,
 } from '../../../src/chat/inbound/filter/global-access.ts'
@@ -64,6 +64,7 @@ function addressedToBot(bot: BotLike, message: InboundMessage, wakeWords: string
 }
 
 interface TransportOptions {
+  filter?: ReturnType<typeof createInboundFilter>
   pairing?: OwnerPairing
   database?: () => import('minato').Database | null
   directory: IdentityDirectory
@@ -85,6 +86,7 @@ interface TransportOptions {
 
 export function createTransport({
   getConfig,
+  filter = createInboundFilter(() => getConfig().inboundAccess),
   log,
   speak,
   emit,
@@ -183,6 +185,26 @@ export function createTransport({
     log.warn(`私聊未进入对话 · ${bot.platform}/${bot.id} · ${reason}`)
   }
 
+  // QQ gateways can replay a message after the adapter's socket cache is gone.
+  // Claim its ID before any asynchronous work, across reloads of this adapter.
+  const recentQQ = new Map<string, number>()
+  function replayedQQ(bot: BotLike, message: InboundMessage) {
+    const id = String(message.messageId ?? '').trim()
+    if (bot.platform !== 'qq' || !id || id === '0') return false
+    const key = JSON.stringify([bot.id, bot.selfId, message.type, message.guildId,
+      message.channelId, message.userId, id])
+    const now = Date.now()
+    if ((recentQQ.get(key) ?? 0) > now) return true
+    recentQQ.delete(key)
+    recentQQ.set(key, now + 5 * 60_000)
+    // Entries expire in insertion order. Keep only identifiers, never message text.
+    for (const [old, expires] of recentQQ) {
+      if (expires > now && recentQQ.size <= 4096) break
+      recentQQ.delete(old)
+    }
+    return false
+  }
+
   async function dispatchInbound(
     bot: BotLike,
     message: InboundMessage,
@@ -194,13 +216,13 @@ export function createTransport({
       if (!allowed(bot)) return
       if (!accepts(bot, message.type, message.channelId))
         return privateNotice(bot, message, '该实例未开启私聊，请检查接入范围')
-      const gate = getConfig().inboundAccess
+      if (fromAdapter && replayedQQ(bot, message)) return
       const code = message.content?.trim() || toText(message.elements ?? []).trim()
       if (/^AB-[a-f0-9]{20}$/i.test(code)) {
         if (
           fromAdapter &&
           message.type === 'private' &&
-          listMembership(gate, bot, message) !== 'blacklisted' &&
+          filter.membership(bot, message) !== 'blacklisted' &&
           directory.authority({ platform: bot.platform, botId: bot.id }, message) > 0 &&
           pairing?.redeem(bot.platform, bot.id, bot.selfId, message.userId, code)
         ) {
@@ -211,7 +233,7 @@ export function createTransport({
       }
       if (!hasOwner(bot)) return privateNotice(bot, message, '请先使用验证码绑定主人')
       const scope = { platform: bot.platform, botId: bot.id }
-      const membership = listMembership(gate ?? defaultInboundAccess, bot, message)
+      const membership = filter.membership(bot, message)
       if (membership !== 'whitelisted') {
         if (isCommandOwner(bot, message)) {
           const cfg = getConfig()
@@ -309,10 +331,9 @@ export function createTransport({
         (userId, level) => directory.authorize(scope, actor, userId, level),
         event,
         fromAdapter ? () => {
-          const cfg = getConfig()
           return allowed(bot) && admitted() && bot.selfId === login && botRegistry.get(scope.botId, scope.platform) === bot &&
             hasOwner(bot) && accepts(bot, actor.type, actor.channelId) &&
-            listMembership(cfg.inboundAccess ?? defaultInboundAccess, bot, actor) === 'whitelisted' &&
+            filter.accepts(bot, actor) &&
             directory.authority(scope, actor) === authority &&
             session.bot === bot && session.userId === actor.userId && session.channelId === actor.channelId &&
             session.type === actor.type && session.authority === authority && canSend?.(session) !== false
@@ -378,7 +399,7 @@ export function createTransport({
           if (
             chat?.action === 'group-name' &&
             chat.type === 'group' &&
-            acceptsInbound(getConfig().inboundAccess, bot, {
+            filter.accepts(bot, {
               type: 'group',
               channelId: chat.channelId,
               userId: '',
@@ -398,7 +419,7 @@ export function createTransport({
         ) {
           const actor = payload as Record<string, unknown>
           if (
-            !acceptsInbound(getConfig().inboundAccess, bot, {
+            !filter.accepts(bot, {
               type: actor.type === 'private' ? 'private' : 'group',
               channelId: String(actor.channelId ?? ''),
               userId: String(actor.userId ?? ''),
@@ -483,6 +504,7 @@ export function createTransport({
     recentSent: quotes.recentSent,
     closeQuoteHistory() {
       closed = true
+      recentQQ.clear()
       quotes.close()
     },
   }

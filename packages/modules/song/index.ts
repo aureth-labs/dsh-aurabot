@@ -1,3 +1,4 @@
+import { createPythonRuntime } from '../../../src/core/runtime/python/index.ts'
 import { withActiveBot } from '../../../src/core/module/context/bot-scope.ts'
 import { readFileSync } from 'node:fs'
 import { creationNotice, permits } from '../../../src/core/config/permissions.ts'
@@ -26,6 +27,7 @@ export function nudgeMoodAfterSong(mood, title, chatId) {
 }
 
 export function apply(ctx) {
+  const python = createPythonRuntime(ctx)
   const local = ctx.get('local-scripts')
   const settings = () => ({ ...ctx.root.config.song, ...ctx.config })
   const studio = createSongStudio({
@@ -33,7 +35,7 @@ export function apply(ctx) {
     getConfig: () => ({ song: settings() }),
     log: ctx.logger,
     workDir: ctx.dataDir('songs'),
-    python: () => ctx.python,
+    python: () => python,
     ffmpeg: () => ctx.ffmpeg,
     local,
     renderer: () => ctx.get('song-renderer'),

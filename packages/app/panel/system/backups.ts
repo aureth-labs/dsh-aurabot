@@ -75,7 +75,8 @@ export function registerBackups({
   route(
     '/backup/create',
     backupAction(async () => {
-      if (backupJob?.running) return { ok: false, message: '上一个完整备份还在进行' }
+      if (backupJob?.running || zipJob?.running) return { ok: false, message: '上一个备份还在进行' }
+      zipJob = null
       backupJob = { running: true, kind: 'snapshot', done: 0, total: 0 }
       Promise.resolve()
         .then(() =>
@@ -89,6 +90,7 @@ export function registerBackups({
         .then((snapshot) => {
           backupJob = { running: false, kind: 'snapshot', snapshot }
           log.info(`完整数据备份完成：${snapshot.id}，${snapshot.files} 个文件`)
+          startZip()
         })
         .catch((error) => {
           backupJob = { running: false, kind: 'snapshot', error: error.message }
@@ -97,39 +99,39 @@ export function registerBackups({
       return { ok: true, message: '开始创建完整备份…' }
     }),
   )
-  route(
-    '/backup/create-zip',
-    backupAction(async () => {
-      if (zipJob?.running) return { ok: false, message: '上一个 ZIP 备份还在打包' }
-      zipJob = { running: true, kind: 'zip', done: 0, total: 0 }
-      createBackup({
-        database: database?.(),
-        version: VERSION,
-        workspaceDir: workspaceDirOf(getConfig()),
-        onProgress: (p) => {
-          zipJob = { ...zipJob, ...p }
-        },
-      })
-        .then(async (result) => {
-          let revision = '',
-            gitError = ''
-          if (await localGit()) {
-            try {
-              revision = await recordLocalBackup(result)
-            } catch (error) {
-              gitError = String(error?.message || error)
-            }
+  function startZip() {
+    zipJob = { running: true, kind: 'zip', done: 0, total: 0 }
+    createBackup({
+      database: database?.(),
+      version: VERSION,
+      workspaceDir: workspaceDirOf(getConfig()),
+      onProgress: (p) => {
+        zipJob = { ...zipJob, ...p }
+      },
+    })
+      .then(async (result) => {
+        let revision = '',
+          gitError = ''
+        if (await localGit()) {
+          try {
+            revision = await recordLocalBackup(result)
+          } catch (error) {
+            gitError = String(error?.message || error)
           }
-          zipJob = { running: false, kind: 'zip', result, revision, gitError }
-          log.info(`ZIP 备份完成：${result.name}，${result.files} 个文件`)
-        })
-        .catch((error) => {
-          zipJob = { running: false, kind: 'zip', error: error.message }
-          log.error('ZIP 备份失败：', error.message)
-        })
-      return { ok: true, message: '开始打包 ZIP 备份…' }
-    }),
-  )
+        }
+        zipJob = { running: false, kind: 'zip', result, revision, gitError }
+        log.info(`ZIP 备份完成：${result.name}，${result.files} 个文件`)
+      })
+      .catch((error) => {
+        zipJob = { running: false, kind: 'zip', error: error.message }
+        log.error('ZIP 备份失败：', error.message)
+      })
+  }
+  route('/backup/create-zip', backupAction(async () => {
+    if (backupJob?.running || zipJob?.running) return { ok: false, message: '上一个备份还在进行' }
+    startZip()
+    return { ok: true, message: '开始打包 ZIP 备份…' }
+  }))
   route(
     '/backup/open',
     backupAction(async (req) => {
@@ -208,7 +210,7 @@ export function registerBackups({
   }
   const remoteView = (r: Record<string, any> = getConfig().backup?.remote || {}) => ({
     enabled: !!r.enabled,
-    provider: r.provider === 'webdav' ? 'webdav' : 'gitee',
+    provider: r.provider === 'local' || r.provider === 'webdav' ? r.provider : 'gitee',
     owner: r.owner,
     repo: r.repo,
     branch: r.branch,
@@ -235,20 +237,24 @@ export function registerBackups({
     '/backup/remote/config',
     backupAction(async (req) => {
       const patch = { ...(await readBody(req)) }
+      if (patch.provider !== undefined && !['local', 'gitee', 'webdav'].includes(patch.provider))
+        return { ok: false, message: '请选择可用的备份方式' }
+      if (patch.time !== undefined && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(patch.time))
+        return { ok: false, message: '请用 24 小时制填写时间，例如 03:30' }
+      if (pushJob?.running) return { ok: false, message: '备份正在推送，请在结束后保存' }
       if (patch.token === '') delete patch.token
       if (patch.webdav?.password === '') delete patch.webdav.password
       setConfig(mergeFromPanel(getConfig(), { backup: { remote: patch } }))
       const r = getConfig().backup.remote
-      const where = r.provider === 'webdav' ? r.webdav?.url || 'WebDAV' : `${r.owner}/${r.repo}`
-      log.info(
-        `云备份设置已更新｜${r.enabled ? `每天 ${r.time} 推 ${where}，留 ${r.keep} 份` : '关'}`,
-      )
-      return { ok: true, message: '存好了', remote: remoteView() }
+      const where = r.provider === 'local' ? '本地' : r.provider === 'webdav' ? 'WebDAV' : 'Gitee'
+      log.info(`备份设置已更新｜${where}，${r.enabled ? '每天 ' + r.time : '自动备份已关闭'}`)
+      return { ok: true, message: '备份设置已保存', remote: remoteView() }
     }),
   )
   const doPush = async (pack) => {
+    if (getConfig().backup?.remote?.provider === 'local') return { ok: false, message: '本地备份不会上传到云端' }
     if (pushJob?.running) return { ok: false, message: '上一次推送还没跑完' }
-    if (backupJob?.running) return { ok: false, message: '正在打包，等这轮打包完再推' }
+    if (backupJob?.running || zipJob?.running) return { ok: false, message: '正在打包，等这轮打包完再推' }
     pushJob = { running: true, pack: !!pack, at: Date.now() }
     try {
       const remote: Record<string, any> = getConfig().backup?.remote || {}
@@ -272,14 +278,17 @@ export function registerBackups({
     } catch (error) {
       pushJob = { running: false, ok: false, error: error.message, at: Date.now() }
       log.error('云备份推送失败：', error.message)
-    } finally {
-      scheduleRemoteBackup()
     }
-    return { ok: true, message: '推送流程跑完了，结果看状态' }
+    return { ok: !pushJob.error, message: pushJob.error || pushJob.result?.message || '已完成推送' }
   }
   route(
     '/backup/push',
-    backupAction(async () => doPush(false)),
+    backupAction(async req => {
+      const input = await readBody(req)
+      if (input?.provider && input.provider !== getConfig().backup?.remote?.provider)
+        return { ok: false, message: '备份方式已改变，请刷新后再推送' }
+      return doPush(input?.pack === true)
+    }),
   )
   route(
     '/backup/remote/list',
@@ -316,18 +325,18 @@ export function registerBackups({
       clearTimeout(pushTimer)
       pushTimer = null
     }
-    const r = getConfig().backup?.remote
-    if (!r?.enabled || !alive()) return
-    const [hh, mm] = String(r.time || '03:30')
-      .split(':')
-      .map(Number)
-    const next = new Date()
-    next.setHours(hh, mm, 0, 0)
-    if (next.getTime() <= Date.now()) next.setDate(next.getDate() + 1)
+    const next = nextRemoteAt()
+    if (!next) return
     pushTimer = setTimeout(() => {
-      pushTimer = null
-      if (alive()) doPush(true)
-    }, next.getTime() - Date.now())
+      pushTimer = undefined
+      const config = getConfig().backup?.remote
+      if (!config?.enabled || !alive()) return
+      // Arm tomorrow's timer even when another backup is running today.
+      scheduleRemoteBackup()
+      if (config.provider === 'local') {
+        if (!backupJob?.running && !zipJob?.running && !pushJob?.running) startZip()
+      } else void doPush(true)
+    }, Math.max(1, Date.parse(next) - Date.now()))
     pushTimer.unref?.()
   }
   return { scheduleRemoteBackup, dispose }

@@ -127,6 +127,9 @@ cpSync(
 )
 copyAssets(join(STAGE.dist, 'sdk/types'), join(STAGE.lib, 'packages/sdk/types'))
 copyAssets(join(ROOT, 'client'), STAGE.dist)
+for (const name of ['LICENSE', 'LUCIDE-LICENSE']) {
+  copyFileSync(join(ROOT, 'client/openaffectui', name), join(STAGE.dist, 'openaffectui', name))
+}
 
 function syncDir(stage, target) {
   const keep = new Set()

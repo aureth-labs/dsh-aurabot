@@ -1,11 +1,14 @@
 import React from '../../../core/ui/react.ts'
+import { FieldControl } from '../../../openaffectui/ui/FieldControl.tsx'
 import { useState } from '../../../core/ui/react.ts'
 import { post } from '../../../core/api/api.ts'
 import { Btn, Empty } from '../../../core/ui/ui.ts'
 import styles from './panel.css'
-function DebugChat({ toast }) {
+function DebugChat({ toast, draft = null }) {
   const [msgs, setMsgs] = useState([])
-  const [text, setText] = useState('')
+  const [localText, setLocalText] = useState('')
+  const text = draft?.draft ?? localText
+  const setText = draft?.setDraft ?? setLocalText
   const [busy, setBusy] = useState(false)
   const say = async () => {
     const t = text.trim()
@@ -41,7 +44,7 @@ function DebugChat({ toast }) {
         <Empty icon="🐳" text="说点什么试试 —— 比如「在吗」「今天心情怎么样」" />
       )}
       <div className="ab-flex" style={{ marginTop: 6 }}>
-        <input
+        <FieldControl
           className="ab-input"
           style={{ flex: 1 }}
           value={text}

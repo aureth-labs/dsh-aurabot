@@ -52,7 +52,7 @@ function mountMarket(respond, overrides = {}, confirm = () => true, component = 
       }
     },
     useLayoutEffect(fn, deps) {
-      return this.useEffect(fn, deps)
+      return React.useEffect(fn, deps)
     },
     useMemo: (fn) => fn(),
     useCallback: (fn) => fn,
@@ -64,6 +64,7 @@ function mountMarket(respond, overrides = {}, confirm = () => true, component = 
     TextDecoder,
     TextEncoder,
     window: {
+      setTimeout: () => 1, clearTimeout() {},
       __ModuleLoader__: {
         load: (v) => {
           loader = v
@@ -84,7 +85,7 @@ function mountMarket(respond, overrides = {}, confirm = () => true, component = 
     URL,
     URLSearchParams,
     AbortController,
-    setTimeout: component === 'PluginAlerts' ? () => 1 : setTimeout,
+    setTimeout: () => 1,
     clearTimeout,
     setInterval: () => 1,
     clearInterval() {},
@@ -168,10 +169,10 @@ function text(node) {
 test('插件市场卡片显示版本和分类，作者标签支持精确匹配、组合搜索与移除', async () => {
   const base = { version: '2.0.1', api: 3, category: 'tool', license: 'MIT', owner: 'demo-org' }
   const list = [
-    { ...base, id: 'demo-org/music', name: '点歌', author: 'Alice' },
-    { ...base, id: 'demo-org/news', name: '新闻', author: 'alice' },
+    { ...base, id: 'demo-org/music', name: '点歌', author: 'Alice', source: 'https://raw.githubusercontent.com/demo-org/music/main/package.json' },
+    { ...base, id: 'demo-org/news', name: '新闻', author: 'alice', source: 'javascript:alert(1)' },
     { ...base, id: 'demo-org/other', name: '点歌助手', author: 'alice2' },
-    { ...base, id: 'demo-org/service', name: '浏览器', kind: 'service' },
+    { ...base, category: 'service', id: 'demo-org/service', name: '浏览器', kind: 'service' },
   ]
   const ui = mountMarket(({ path }) =>
     path === '/modules/community' ? { ok: true, list } : { ok: true },
@@ -182,9 +183,14 @@ test('插件市场卡片显示版本和分类，作者标签支持精确匹配�
   const byLabel = (label) => findAll(tree, (n) => n.props?.['aria-label'] === label)[0]
   const names = () => findAll(tree, (n) => n.type === 'h3').map(text)
   assert.match(text(tree), /v2\.0\.1 · 工具/)
-  assert.match(text(tree), /v2\.0\.1 · 服务/)
+  assert.match(text(tree), /v2\.0\.1 · 互动服务/)
   assert.doesNotMatch(text(tree), /接口 v3|MIT/)
   assert.ok(byLabel('筛选作者 demo-org'))
+  assert.equal(findAll(tree, n => n.type === 'h3').flatMap(n => findAll(n, c => c.type === 'a')).length, 0)
+  const versions = findAll(tree, n => n.type === 'a' && text(n) === 'v2.0.1')
+  assert.equal(versions.length, 1)
+  assert.equal(versions[0].props.href, 'https://github.com/demo-org/music/blob/main/package.json')
+  assert.doesNotMatch(text(tree), /查看清单|社区插件|共 4 项/)
   const author = byLabel('筛选作者 Alice')
   assert.equal(text(author), '@Alice')
   assert.equal(findAll(author, (n) => n.type === 'img').length, 0)
@@ -242,7 +248,7 @@ test('首次安装等导航刷新后打开同一配置页，取消、更新和�
     }, () => !scenario.cancel)
     ui.render()
     await flush()
-    const label = scenario.update ? '更新' : '安装'
+    const label = scenario.update ? '版本' : '安装'
     const button = findAll(ui.render(), (n) => n.type === 'button' && text(n) === label)[0]
     await button.props.onClick()
     if (scenario.update) {
@@ -325,16 +331,16 @@ test('插件市场从镜像生成分类、卡片和计数，不加载本机内�
   assert.doesNotMatch(text(ui.render()), /新闻/)
   status().props.onChange({ target: { value: 'all' } })
   assert.doesNotMatch(text(ui.render()), /内置插件|适配器/)
-  button('服务1').props.onClick()
+  button('互动服务1').props.onClick()
   assert.match(text(status()), /全部状态 \(1\)/)
   assert.match(text(ui.render()), /社区数据库/)
   assert.doesNotMatch(text(ui.render()), /新闻/)
 
   list = [{ id: 'demo/adapter-test', name: '社区适配器', kind: 'adapter' }]
   await findAll(ui.render(), (n) => n.props?.['aria-label'] === '刷新市场')[0].props.onClick()
-  assert.ok(!button('服务1'))
+  assert.ok(button('互动服务1'))
   assert.match(text(ui.render()), /社区适配器/)
-  button('适配器1').props.onClick()
+  button('互动服务1').props.onClick()
   assert.match(text(status()), /全部状态 \(1\)/)
   assert.match(text(status()), /已安装 \(0\)/)
   assert.ok(!ui.calls.some(({ path }) => path.startsWith('/modules/builtins')))
@@ -435,11 +441,7 @@ test('Spec 65 & 64：顶部大标题切换无重复标题，详情页结构化�
   const duplicateHeadings = findAll(tree, (n) => n.type === 'h2' && text(n).trim() === '人格市场')
   assert.equal(duplicateHeadings.length, 0, '移除人格市场内部重复大标题')
 
-  const tagFilter = findAll(tree, (n) => n.type === 'select' && n.props?.['aria-label'] === '筛选标签')[0]
-  tagFilter.props.onChange({ target: { value: '日常' } })
-  assert.match(text(ui.render()), /小猫/)
-  assert.doesNotMatch(text(ui.render()), /海风/)
-  tagFilter.props.onChange({ target: { value: '' } })
+  assert.equal(findAll(tree, (n) => ['筛选标签', '筛选分类'].includes(n.props?.['aria-label'])).length, 0)
   const search = findAll(tree, (n) => n.props?.['aria-label'] === '搜索人格')[0]
   for (const [term, name] of [['deepseek', '海风'], ['日常', '小猫']]) {
     search.props.onChange({ target: { value: term } })
@@ -537,8 +539,8 @@ test('Spec 65 & 64：顶部大标题切换无重复标题，详情页结构化�
     new URL('../../client/tabs/system/personas.css', import.meta.url),
     'utf8',
   )
-  const marketCss = readFileSync(new URL('../../client/tabs/system/market.css', import.meta.url), 'utf8')
-  assert.match(marketCss, /\.ab-market-tabs[\s\S]*flex-wrap:\s*wrap/)
+  const theme = readFileSync(new URL('../../client/core/ui/canvas-theme.css', import.meta.url), 'utf8')
+  assert.match(theme, /\.ab-page-tabs[\s\S]*overflow-x:\s*auto/)
   assert.match(css, /\.ps-detail-bar[\s\S]*position:\s*sticky/)
 })
 
@@ -616,7 +618,7 @@ test('单个插件更新成功但启动失败时显示原因，可直接进入�
   const click = name => findAll(ui.render(), n => n.type === 'button' && text(n) === name)[0].props.onClick()
   ui.render()
   await flush()
-  await click('更新')
+  await click('版本')
   ui.render()
   await flush()
   await click('安装所选版本')
@@ -657,8 +659,8 @@ test('一键更新分别统计已更新、未更新和启动失败，显示每�
   assert.equal(findAll(dialog, n => n.type === 'button' && text(n) === '去配置').length, 1)
 })
 
-test('插件市场上下分页同步，每页 30 项，刷新时收回越界页码', async () => {
-  let list = Array.from({ length: 61 }, (_, i) => ({ id: 'demo/p' + i, name: '插件' + (i + 1) }))
+test('插件市场上下分页同步，每页 24 项，刷新时收回越界页码', async () => {
+  let list = Array.from({ length: 49 }, (_, i) => ({ id: 'demo/p' + i, name: '插件' + (i + 1) }))
   const ui = mountMarket(() => ({ ok: true, list }))
   ui.render()
   await flush()
@@ -671,27 +673,27 @@ test('插件市场上下分页同步，每页 30 项，刷新时收回越界页�
     assert.equal(names[0], '插件' + first)
     assert.equal(names.at(-1), '插件' + (first + count - 1))
   }
-  check(1, 1, 30)
+  check(1, 1, 24)
   assert.ok(buttons('上一页').every(b => b.props.disabled))
   buttons('下一页')[1].props.onClick()
-  check(2, 31, 30)
+  check(2, 25, 24)
   buttons('上一页')[0].props.onClick()
-  check(1, 1, 30)
+  check(1, 1, 24)
   buttons('第 3 页')[0].props.onClick()
-  check(3, 61, 1)
+  check(3, 49, 1)
   assert.ok(buttons('下一页').every(b => b.props.disabled))
-  list = list.slice(0, 60)
+  list = list.slice(0, 48)
   await buttons('刷新市场')[0].props.onClick()
-  check(2, 31, 30)
-  list = list.slice(0, 30)
+  check(2, 25, 24)
+  list = list.slice(0, 24)
   await buttons('刷新市场')[0].props.onClick()
-  check(1, 1, 30)
+  check(1, 1, 24)
   assert.equal(buttons('下一页').length, 2)
   assert.ok(buttons('下一页').every(b => b.props.disabled))
 })
 
 test('插件市场先按完整列表筛选排序，再分页，保留首尾页和跨页更新', async () => {
-  const list = Array.from({ length: 271 }, (_, i) => ({
+  const list = Array.from({ length: 217 }, (_, i) => ({
     id: 'demo/p' + i, name: '插件' + (i + 1), downloads: i + 1,
     installed: i < 60 ? '1' : '', update: i < 60, version: '2',
   }))
@@ -702,7 +704,10 @@ test('插件市场先按完整列表筛选排序，再分页，保留首尾页�
   const numbers = () => findAll(byLabel('插件列表上方分页'), n => n.type === 'button' || n.type === 'span').map(text).filter(Boolean)
   const first = () => text(findAll(ui.render(), n => n.type === 'h3')[0])
   assert.deepEqual(numbers(), ['1', '2', '3', '4', '…', '10'])
-  assert.equal(first(), '插件271')
+  assert.equal(byLabel('插件排序').props.value, 'updated')
+  assert.equal(first(), '插件1')
+  byLabel('插件排序').props.onChange({ target: { value: 'hot' } })
+  assert.equal(first(), '插件217')
   byLabel('第 4 页').props.onClick()
   assert.deepEqual(numbers(), ['1', '…', '3', '4', '5', '…', '10'])
   byLabel('第 10 页').props.onClick()
@@ -713,7 +718,7 @@ test('插件市场先按完整列表筛选排序，再分页，保留首尾页�
   assert.deepEqual(numbers(), ['1', '2', '3', '4', '…', '10'])
   byLabel('第 3 页').props.onClick()
   byLabel('安装状态').props.onChange({ target: { value: 'installed' } })
-  assert.deepEqual(numbers(), ['1', '2'])
+  assert.deepEqual(numbers(), ['1', '2', '3'])
   assert.equal(first(), '插件1')
   byLabel('下一页').props.onClick()
   byLabel('搜索插件').props.onChange({ target: { value: '插件12' } })

@@ -87,34 +87,34 @@ test('基线匹配可改窗口接话，空 overrides 可恢复继承；元数据
   assert.notEqual(r.ok, false)
   assert.deepEqual(app.getConfig().group.overrides, {})
 })
-test('其他地方改旁听名单：不能用旧名单覆盖，也不写同次群改动', async () => {
+test('拒绝过时的旁听设置，也不写同次群改动', async () => {
   const old = snapshot()
-  await save({ memory: { passiveGroups: [G] } })
+  assert.equal((await save({ memory: { passiveGroups: [G] } })).code, 'obsolete_group_settings')
   const current = snapshot()
   const r = await save({
     group: { ...old.group, proactiveEnabled: false },
     memory: { passiveGroups: [] },
     _groupSettingsBase: { group: old.group, passiveGroups: old.memory.passiveGroups },
   })
-  assert.equal(r.code, 'group_settings_conflict')
+  assert.equal(r.code, 'obsolete_group_settings')
   assert.deepEqual(app.getConfig(), current)
 })
-test('旁听与群接话是独立部分，改群接话不覆盖后来增加的旁听名单', async () => {
+test('改接话不重新引入旧名单', async () => {
   const base = snapshot().group
   const r = await save({
     group: { ...base, proactiveEnabled: false },
     _groupSettingsBase: { group: base },
   })
   assert.notEqual(r.ok, false)
-  assert.deepEqual(app.getConfig().memory.passiveGroups, [G])
+  assert.equal(snapshot().memory.passiveGroups, undefined)
 })
 test('读取最新设置后可继续保存，/chatty /normal 仍可覆盖新开关', async () => {
   const base = snapshot()
   assert.notEqual(
     (
       await save({
-        memory: { passiveGroups: [] },
-        _groupSettingsBase: { passiveGroups: base.memory.passiveGroups },
+        group: { ...base.group, engagedEnabled: true },
+        _groupSettingsBase: { group: base.group },
       })
     ).ok,
     false,
@@ -131,46 +131,24 @@ test('旧版和模块不带基线的局部保存继续可用', async () => {
   assert.equal(app.getConfig().group.overrides[G].engagedEnabled, true)
 })
 
-test('旁听名单允许平台原始 ID，混入无效 ID 时整次拒绝', async () => {
+test('过时的群设置无法同时写入总开关或名单', async () => {
   const before = snapshot()
-  for (const passiveGroups of [['bad/../id'], ['bad|id'], ['x'.repeat(257)], null, { id: G }]) {
-    const r = await save({ memory: { passiveGroups } })
-    assert.equal(r.code, 'invalid_passive_groups')
-    assert.deepEqual(app.getConfig(), before)
+  for (const value of [[G], null, ['非法|字符'], ['30000003/../40000004']]) {
+    for (const patch of [{ memory: { passiveGroups: value } }, { group: { moduleOnlyGroups: value } }, { group: { disabledGroups: value } }]) {
+      const r = await save({ ...patch, enabled: !before.enabled })
+      assert.equal(r.code, 'obsolete_group_settings')
+      assert.deepEqual(snapshot(), before)
+    }
   }
-  assert.notEqual(
-    (await save({ memory: { passiveGroups: '群30000003，forum/12，0300000340000004' } })).ok,
-    false,
-  )
-  assert.deepEqual(app.getConfig().memory.passiveGroups, [
-    '群30000003',
-    'forum/12',
-    '0300000340000004',
-  ])
 })
 
-test('模式同时改白名单和 AI 限制；旧草稿不能覆盖另一个入口的加白', async () => {
+test('旧草稿不能撤销其他入口在根过滤器中放行的群', async () => {
   const old = snapshot()
-  app.setConfig({ ...old, allow: { ...old.allow, groups: [G] } })
+  const access = { ...old.inboundAccess, groups: [{ platform: 'qq', id: G }] }
+  app.setConfig({ ...old, inboundAccess: access })
   const current = snapshot()
-  let r = await save({
-    allow: { groups: [] },
-    group: { moduleOnlyGroups: [G] },
-    _groupSettingsBase: { groups: old.allow.groups },
-  })
+  assert.notDeepEqual(current.inboundAccess, old.inboundAccess)
+  const r = await save({ inboundAccess: old.inboundAccess, _groupSettingsBase: { inboundAccess: old.inboundAccess } })
   assert.equal(r.code, 'group_settings_conflict')
   assert.deepEqual(snapshot(), current)
-  r = await save({
-    allow: { groups: [G] },
-    group: { moduleOnlyGroups: [G] },
-    _groupSettingsBase: { groups: current.allow.groups, group: current.group },
-  })
-  assert.notEqual(r.ok, false)
-  assert.deepEqual(app.getConfig().group.moduleOnlyGroups, [G])
-  const before = snapshot()
-  for (const value of [null, ['非法|字符'], ['30000003/../40000004']]) {
-    r = await save({ group: { moduleOnlyGroups: value }, enabled: !before.enabled })
-    assert.equal(r.code, 'invalid_group_ids')
-    assert.deepEqual(snapshot(), before)
-  }
 })

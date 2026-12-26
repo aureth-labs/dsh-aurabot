@@ -1,4 +1,5 @@
 import React, { useRef, useState } from '../../core/ui/react.ts'
+import { Button } from '../../openaffectui/ui/Button.tsx'
 import { post } from '../../core/api/api.ts'
 
 export function MarketImport({ kind, toast, reload, open, onImported }) {
@@ -77,7 +78,7 @@ export function MarketImport({ kind, toast, reload, open, onImported }) {
           event.currentTarget.value = ''
         }}
       />
-      <button
+      <Button variant="plain"
         type="button"
         className="ps-import-pick"
         disabled={busy}
@@ -98,11 +99,11 @@ export function MarketImport({ kind, toast, reload, open, onImported }) {
         <span>
           {script ? '或拖入 .js / .mjs 文件，导入后默认停用' : '或拖入 .md / .markdown 人格文件'}
         </span>
-      </button>
+      </Button>
       {saved && open && (
-        <button type="button" className="ps-button" onClick={() => open(saved)}>
+        <Button variant="plain" type="button" className="ps-button" onClick={() => open(saved)}>
           {script ? '前往配置' : '前往人格管理'}
-        </button>
+        </Button>
       )}
     </div>
   )

@@ -677,7 +677,6 @@ export function createPurpose({
       if (
         careCancelled ||
         !live.enabled ||
-        live.debug ||
         (!channel && !friend && ownerId(cfg) !== ownerId(live))
       ) {
         Object.assign(state, beforeAttempt)

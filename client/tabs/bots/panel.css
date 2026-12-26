@@ -11,6 +11,108 @@
   cursor: pointer;
 }
 
+.ab-root .ab-add-bot {
+  color: var(--ink);
+  background: var(--surface);
+  border-color: var(--hair2);
+  box-shadow: var(--t-shadow-pop);
+  overscroll-behavior: contain;
+  scroll-padding-block: 20px 118px;
+}
+.ab-root .ab-add-bot header h2 { overflow-wrap: anywhere; }
+.ab-root .ab-add-bot header button { flex-shrink: 0; }
+.ab-root .ab-add-bot .ab-guide-option {
+  border-radius: 12px;
+  min-height: 46px;
+  padding: 12px;
+  font-size: calc(15px * var(--ab-scale));
+  line-height: 1.5;
+  background: var(--t-field);
+  border-color: var(--t-line);
+  transition: background-color .15s, border-color .15s;
+}
+.ab-root .ab-add-bot .ab-guide-option-main input[type="radio"] {
+  flex: 0 0 17px;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--acc);
+}
+.ab-root .ab-add-bot .ab-guide-option:is(:hover, .is-selected) {
+  background: var(--acc-wash);
+  border-color: var(--acc);
+}
+.ab-root .ab-add-bot .ab-guide-option:has(:focus-visible) {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+.ab-root .ab-add-bot .ab-guide-actions {
+  flex-wrap: wrap;
+  background: var(--surface);
+}
+.ab-root .ab-add-bot .ab-guide-actions a { color: var(--acc); }
+.ab-root .ab-guide-validation {
+  flex: 0 0 100%;
+  color: var(--sub);
+  font-size: calc(13px * var(--ab-scale));
+  line-height: 1.5;
+}
+.ab-root .ab-bind-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ab-root .ab-add-bot .ab-guide .ab-schema-form > .ab-row:has([role=switch]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.ab-root .ab-add-bot .ab-guide .ab-schema-form > .ab-row:not(:has([role=switch])) > .ab-ctl {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  width: 100%;
+  max-width: none;
+  justify-self: stretch;
+}
+.ab-root .ab-add-bot .ab-guide .ab-row:not(:has([role=switch])) .ab-setting-actions {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+.ab-root .ab-add-bot .ab-guide .ab-row .ab-setting-actions > :is(.ab-link-field,.ab-secret-control,.ab-sel) {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
+}
+.ab-root .ab-guide-pair { display: grid; gap: 16px; }
+.ab-root .ab-guide-pair .ab-grid { gap: 10px; }
+.ab-root .ab-guide-pair .ab-guide-import {
+  padding-top: 14px;
+  border-top: 1px solid var(--hair);
+}
+.ab-root .ab-guide-pair .ab-muted {
+  color: var(--sub);
+  font-size: calc(14px * var(--ab-scale));
+  line-height: 1.65;
+}
+@media (max-width: 540px) {
+  .ab-root .ab-add-bot {
+    padding: 16px;
+    max-height: 90dvh;
+  }
+  .ab-root .ab-add-bot .ab-guide-actions {
+    bottom: -16px;
+    margin: 0 -16px -16px;
+    padding: 12px 16px;
+  }
+  .ab-root .ab-add-bot :is(.ab-guide-actions, .ab-guide-pair, header) .ab-btn {
+    min-height: 40px;
+    padding: 6px 12px;
+  }
+}
+
 .ab-guide-option-link {
   flex: none;
   margin-left: auto;
@@ -32,23 +134,6 @@
   gap: .5rem;
   padding: 1rem;
   text-align: center;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .ab-guide-step { position: relative; animation: ab-guide-arrive 160ms ease-out; }
-  .ab-guide-step::after {
-    content: ''; position: absolute; inset: -4px; pointer-events: none;
-    border-radius: 10px; box-shadow: 0 0 14px var(--acc);
-    animation: ab-guide-focus 185ms ease-out both;
-  }
-  @keyframes ab-guide-focus {
-    from { opacity: .34; transform: scale(1.05); }
-    to { opacity: 0; transform: scale(1); }
-  }
-  @keyframes ab-guide-arrive {
-    from { transform: scale(1.025); opacity: .65; }
-    to { transform: scale(1); opacity: 1; }
-  }
 }
 
 .ab-qq-scan img {

@@ -59,7 +59,6 @@ export function createCoordination(deps) {
     return available() && target?.type === 'group' && bot?.status === 'online' && bot.selfId &&
       cfg.enabled && !cfg.debug && !muted?.(room) &&
       inRange(cfg.adapterRanges?.[target.botId], 'group', target.id) &&
-      !cfg.group?.moduleOnlyGroups?.includes(target.id) &&
       listMembership(cfg.inboundAccess, bot, { type: 'group', channelId: target.id, userId: user }) === 'whitelisted' &&
       checkAllowed(cfg, { chatId: room, kind: 'group', channelId: target.id, userId: user }).allowed
   }

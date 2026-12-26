@@ -5,6 +5,7 @@ import { boundPersona } from '../../../src/persona/bindings.ts'
 import { listPersonas, personaDataDir, personaNow } from '../../../src/persona/personas.ts'
 import { createMood } from './state.ts'
 
+export const scoped = true
 export const name = '心情'
 export const usage = '在这里查看机器人的当前心情，并调整心情对表情、语音和回复节奏的影响。'
 

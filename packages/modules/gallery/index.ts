@@ -8,6 +8,8 @@ import { elementBytes, fetchImage } from '../../../src/core/net/index.ts'
 import { Schema } from '../../sdk/index.ts'
 import { bool, defineTool, int, str } from '../../../src/tools/index.ts'
 import type { PluginContext } from '../../../src/types/plugin/ctx.ts'
+import { permits } from '../../../src/core/config/permissions.ts'
+import { folderLimit, folderTools, registerFolderRoutes } from './folder.ts'
 import { createGalleryStore } from './store.ts'
 
 export function personaGalleryDir(personaId: string): string {
@@ -15,20 +17,19 @@ export function personaGalleryDir(personaId: string): string {
   return dataDir('persona-data', sid, 'gallery')
 }
 
-export const name = '图库'
+export const name = '机器人的文件夹'
 export const version = '1.0.0'
-export const description = '按人格隔离的本地分类图库，支持多来源存图、按分类整理检索与主动发图。'
-export const usage =
-  '每个拥有独立目录的人格都有专属分类图库（存放在该人格数据目录的 `gallery/<分类>/` 下）。模型可从聊天收到的图片、网络图片 URL、本地 `file://` 路径存图并自动归类，也能按分类文件夹或标签检索并发送图片。删除、移动、重命名分类等管理操作仅限权限等级 ≥ 5 的主人。'
+export const description = '按人格长期保存图片、文档和压缩包，编辑时使用独立工作副本。'
+export const usage = '在「工作区」打开机器人文件夹。原件只读，修改时先复制到工作区，再收录为新版本。'
 
 export const config = Schema.object({
-  maxFileSizeMb: Schema.number().min(1).max(50).step(1).default(15).title('单张图片体积上限（MB）'),
+  maxFileSizeMb: Schema.number().min(1).max(50).step(1).default(15).title('单个文件大小上限（MB）'),
   maxItemsPerPersona: Schema.number()
     .min(50)
     .max(5000)
     .step(50)
     .default(500)
-    .title('每个人格图库最多保存张数'),
+    .title('每个人格最多保存的文件数'),
 })
 
 const MIN_MANAGE_AUTHORITY = 5
@@ -74,7 +75,7 @@ function matchesRecentLocalPath(
 
 export function apply(ctx: PluginContext) {
   ctx.prompt.section('gallery',
-    '图库按人格隔离。有保存图片的明确要求或长期收图约定时，按约定分类保存。需要查询或发图时，若工具尚未提供，先加载 gallery。收图约定由主人或权限等级 ≥ 4 的发言者通过人格补全设置。',
+    () => ctx.root.config.files?.folderEnabled === false ? '' : '机器人的文件夹按人格隔离。明确要求长期保存时先按用途分类，图片可用 gallery_save。主人要求收录附件或工作区文件时使用 folder_archive，检索用 gallery_list，发送用 folder_send。原件只读，修改请先用 folder_checkout 创建工作副本，再另存新版本。不要把文件路径发给用户。',
   )
 
   function storeFor(personaId: string) {
@@ -92,18 +93,21 @@ export function apply(ctx: PluginContext) {
     if (!id || safeId(id) !== id || !(listing ? personas.some(p => p.id === id) : readPersona(id))) throw Error('请选择有效的人格')
     return { personas, id, store: storeFor(id), q }
   }
+  registerFolderRoutes(ctx, gallery)
   ctx.server?.get?.('/gallery/library', (req) => {
     const { personas, id, store, q } = gallery(req, true)
     const all = store.syncDisk().items.sort((a, b) => b.at - a.at)
     const categories = new Map<string, number>()
     for (const item of all) categories.set(item.category, (categories.get(item.category) || 0) + 1)
-    const filtered = q.category ? all.filter(item => item.category === q.category) : all
+    const query = q.query?.trim().toLowerCase()
+    const filtered = all.filter(item => (!q.category || item.category === q.category) &&
+      (!query || [item.name, item.category, item.note, ...(item.tags || [])].join(' ').toLowerCase().includes(query)))
     const offset = Math.max(0, Math.trunc(Number(q.offset) || 0))
     return {
-      ok: true, personas, id, categories: Array.from(categories, ([name, count]) => ({ name, count })),
+      ok: true, personas, id, maxBytes: folderLimit(ctx), categories: Array.from(categories, ([name, count]) => ({ name, count })),
       total: all.length, matched: filtered.length,
-      items: filtered.slice(offset, offset + 48).map(({ id, name, category, tags, note, width, height, at }) =>
-        ({ id, name, category, tags, note, width, height, at })),
+      items: filtered.slice(offset, offset + 48).map(({ id, name, category, tags, note, width, height, at, mime, bytes, filename, previous }) =>
+        ({ id, name, category, tags, note, width, height, at, mime, bytes, filename, previous })),
     }
   }, { access: 'panel' })
   ctx.server?.get?.('/gallery/image', (req, res) => {
@@ -118,7 +122,10 @@ export function apply(ctx: PluginContext) {
   }, { access: 'panel' })
 
   ctx.toolSummary?.(({ tools }) => [
-    tools.includes('gallery_list') && '查询图库',
+    tools.includes('gallery_list') && '查询文件夹',
+    tools.includes('folder_archive') && '收录文件',
+    tools.includes('folder_checkout') && '创建工作副本',
+    tools.includes('folder_send') && '发送文件',
     tools.includes('gallery_save') && '保存图片',
     tools.includes('gallery_send') && '发送图库图片',
     tools.includes('gallery_manage') && '管理图库',
@@ -126,9 +133,8 @@ export function apply(ctx: PluginContext) {
   ctx.tool(
     (where) => {
       const { chat, target, session } = where
-      if (!target || !chat || !['private', 'group'].includes(target.type)) return []
-      const maxBytes =
-        Math.max(1, Math.min(50, Number(ctx.config.maxFileSizeMb) || 15)) * 1024 * 1024
+      if (!target || !chat || ctx.root.config.files?.folderEnabled === false || !['private', 'group'].includes(target.type)) return []
+      const maxBytes = folderLimit(ctx)
       const resolveStore = () => {
         const cfg = ctx.root.config
         const personaId = where.personaId || personaNow(cfg)
@@ -140,6 +146,7 @@ export function apply(ctx: PluginContext) {
       }
 
       const tools = [
+        ...folderTools(ctx, where, () => resolveStore().store),
         defineTool({
           name: 'gallery_save',
           always: true,
@@ -257,9 +264,9 @@ export function apply(ctx: PluginContext) {
         }),
         defineTool({
           name: 'gallery_list',
-          summary: '列出图库分类或搜索图片',
+          summary: '按分类或关键词检索机器人的文件夹',
           description:
-            '查看当前人格图库的分类文件夹清单，或按分类与关键词搜索已存图片。发图前可先查有哪些分类与图片。',
+            '检索当前人格的图库图片和有权限读取的文件原件，返回 ID、分类、名称和备注。',
           properties: {
             category: str('可选：按分类文件夹名筛选，如「泳装图」「群友女装照」'),
             query: str('可选：按名称、标签或备注关键词搜索'),
@@ -267,8 +274,10 @@ export function apply(ctx: PluginContext) {
           },
           execute: async ({ category, query, limit }) => {
             const { personaId, store } = resolveStore()
-            const cats = store.categories()
+            const includeFiles = authority() >= MIN_MANAGE_AUTHORITY && permits(ctx.root.config, authority(), 'localRead')
+            const cats = store.categories(includeFiles)
             const result = store.list({
+              includeFiles,
               category: category ? String(category) : '',
               query: query ? String(query) : '',
               limit: Number(limit) || 30,
@@ -283,16 +292,16 @@ export function apply(ctx: PluginContext) {
                       `[${i.id}] ${i.category}/${i.name}${i.tags?.length ? ` [${i.tags.join('/')}]` : ''}${i.note ? `：${i.note}` : ''}`,
                   )
                   .join('\n')
-              : '未找到匹配的图片'
+              : '未找到匹配的文件'
             return {
               ok: true,
               personaId,
-              root: store.root,
               total: result.total,
               matched: result.matched,
-              categories: cats,
-              items: result.items,
-              message: `人格「${personaId}」图库共 ${result.total} 张；分类：${catSummary}\n${itemSummary}`,
+              categories: cats.map(({ category, count }) => ({ category, count })),
+              items: result.items.map(({ id, name, category, note, tags, bytes, previous }) =>
+                ({ id, name, category, note, tags, bytes, previous })),
+              message: `人格「${personaId}」的文件夹共 ${result.total} 项；分类：${catSummary}\n${itemSummary}`,
             }
           },
         }),
@@ -499,7 +508,7 @@ export function apply(ctx: PluginContext) {
       )
       return tools
     },
-    ['gallery_save', 'gallery_list', 'gallery_send', 'gallery_manage'],
+    ['gallery_save', 'gallery_list', 'gallery_send', 'gallery_manage', 'folder_archive', 'folder_checkout', 'folder_send'],
   )
 
   return {

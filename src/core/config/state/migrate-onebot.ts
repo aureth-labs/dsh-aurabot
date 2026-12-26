@@ -29,18 +29,21 @@ export function migrateOneBot(config: RawConfig) {
   const rename = (key: string) =>
     key.split('@')[0] === legacyOneBot ? oneBotModule + key.slice(legacyOneBot.length) : key
   // 连接范围跟随实例名，主人、白名单与会话继续使用原账号 ID。
-  const ranges = isObj(config.adapterRanges) ? config.adapterRanges : undefined
-  if (ranges) {
+  for (const field of ['adapterRanges', 'adapterChat']) {
+    const ranges = config[field]
+    if (!isObj(ranges)) continue
     const moved = { ...ranges }
     for (const key of Object.keys(ranges)) {
       const target = rename(key)
       if (target === key) continue
       if (Object.hasOwn(ranges, target) && !isDeepStrictEqual(ranges[target], ranges[key]))
-        throw Error(`新旧 OneBot 实例 ${target} 的收信范围冲突，请核对私聊和频道设置`)
+        throw Error(field === 'adapterRanges'
+          ? `新旧 OneBot 实例 ${target} 的收信范围冲突，请核对私聊和频道设置`
+          : `新旧 OneBot 实例 ${target} 的对话设置冲突，请核对模型和人格`)
       moved[target] = ranges[key]
       delete moved[key]
     }
-    config.adapterRanges = moved
+    config[field] = moved
   }
   if (Array.isArray(state.instanceBotIds))
     state.instanceBotIds = state.instanceBotIds

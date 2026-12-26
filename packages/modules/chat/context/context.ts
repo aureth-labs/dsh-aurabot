@@ -55,6 +55,7 @@ export interface OutputScope {
   sentTypes: Set<string>
   queuedTypes: Set<string>
   blocked: boolean
+  review?: import('../../../../src/core/bot/review.ts').ReviewCategory
   allowPromptEcho: boolean
 }
 

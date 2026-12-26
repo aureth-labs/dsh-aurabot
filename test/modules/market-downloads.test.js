@@ -96,8 +96,9 @@ test('市场面板连续滚动时延迟视口外卡片布局', () => {
   assert.match(css, /\.ab-market-grid>\.ab-card\{[^}]*content-visibility:auto/)
   assert.match(css, /\.ab-market-grid>\.ab-card\{[^}]*contain-intrinsic-block-size:auto \d+px/)
 })
-test('市场面板标题链接使用经过协议检查的插件清单来源', () => {
-  assert.ok(panel.includes("/^https?:\\/\\//i.test(String(m.source || ''))"))
+test('市场面板版本链接使用 GitHub 清单来源', () => {
+  assert.match(panel, /title="在 GitHub 查看 package.json"/)
+  assert.doesNotMatch(panel, /查看清单/)
   assert.match(panel, /href=\{url\}\s+target="_blank"\s+rel="noreferrer"/)
 })
 test('市场面板已移除模块市场地址选择并展示数据更新时间', () => {

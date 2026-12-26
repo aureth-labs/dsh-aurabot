@@ -3,6 +3,7 @@ import { createPurposeScheduler } from './scheduler.ts'
 import { assertTarget } from '../../../src/core/pipeline/target.ts'
 import { defineTool, str } from '../../../src/tools/index.ts'
 
+export const scoped = true
 export const name = '主动私聊'
 export const usage =
   '设置主动私聊的节奏，查看机器人积累的观察和候选话题。预约、周期问候和自主计划到点后，模型根据人格、约定和近期聊天决定是否发送。'

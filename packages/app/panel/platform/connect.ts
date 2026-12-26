@@ -1,6 +1,7 @@
 import { canvasTree } from '../../../../src/core/config/state/files.ts'
 import { indexTree } from '../../../../src/core/config/canvas/tree.ts'
 import { oneBotAccountId } from '../../../../src/core/config/state/onebot.ts'
+import { cancelSlot, untouchedSettings } from './guide-slot.ts'
 import { type OwnerPairing } from '../../../../src/core/bot/owner-pairing.ts'
 import { discoverSatoriLogins, satoriEndpoints } from '../../../adapters/satori/src/client.ts'
 import { randomUUID } from 'node:crypto'
@@ -10,6 +11,7 @@ import { biliQrFailureMessage, startBiliQr } from '../../../modules/bilibili/qr.
 import { qrSessions } from '../../../qr-sessions.ts'
 import { qqScanSessions } from '../../../adapters/qq/qq-official/src/qr.ts'
 import { createNotRainMeowController } from '../../../adapters/qq/onebot-v11/src/notrainmeow.ts'
+import { oneBotAddressError } from '../../../adapters/qq/onebot-v11/src/endpoint.ts'
 import { redact } from '../../../../src/core/support/log/redact.ts'
 import { sandboxAdapterId } from '../../../../src/core/bot/sandbox.ts'
 import { isDeepStrictEqual } from 'node:util'
@@ -26,6 +28,7 @@ import {
 import { INSTANCE_RE, instanceKey } from '../../../../src/core/module/loader.ts'
 type Data = Record<string, unknown>
 interface Options {
+  readTree?: () => ReturnType<typeof canvasTree>
   biliScans?: ReturnType<typeof qqScanSessions>
   qqScans?: ReturnType<typeof qqScanSessions>
   notRainMeow?: ReturnType<typeof createNotRainMeowController>
@@ -44,15 +47,15 @@ function record(value: unknown): Data {
 const fail = (message: string) => ({ ok: false, message })
 
 // 扫码可能跨越多次配置变更。连接只能落到发起引导的那一份配置，不能在根补建新账号。
-function reservedSlot(value: unknown, moduleId: string) {
+function reservedSlot(tree: ReturnType<typeof canvasTree>, value: unknown, moduleId: string) {
   const { id, groupId } = record(value)
-  const tree = canvasTree()
   const entry = tree.instances.find(row => row.id === id && row.moduleId === moduleId && row.groupId === groupId)
   if (!entry || !indexTree(tree).active.has(entry.id)) return
   return entry
 }
 const expiredSlot = () => fail('目标配置已变更或所在分组已关闭，请返回原分组重新接入。')
 export function registerConnectionRoutes({
+  readTree = canvasTree,
   pairing,
   http,
   mods,
@@ -237,7 +240,7 @@ export function registerConnectionRoutes({
     const numericPid = Number(pid)
     if (!Number.isFinite(numericPid) || numericPid <= 0) return fail('无效的 QQ 进程 PID')
     try {
-      if (reserved !== undefined && !reservedSlot(reserved, 'adapter-onebot')) return expiredSlot()
+      if (reserved !== undefined && !reservedSlot(readTree(), reserved, 'adapter-onebot')) return expiredSlot()
       const injected = await nrm.inject(numericPid)
       const connected = (await connectAccount({
         adapterId: 'adapter-onebot',
@@ -283,7 +286,7 @@ export function registerConnectionRoutes({
       if (req.method !== 'POST') return fail('请使用 POST')
       const { action, ticket, requestId, reserved } = await http.readBody(req)
       if (action === 'start') {
-        if (reserved !== undefined && !reservedSlot(reserved, adapterId)) return expiredSlot()
+        if (reserved !== undefined && !reservedSlot(readTree(), reserved, adapterId)) return expiredSlot()
         const onConnected = (scanTicket: string) =>
           connectAccount({
             adapterId,
@@ -375,7 +378,7 @@ export function registerConnectionRoutes({
   })
   http.route('/panel/connect/remove', async (req) => {
     if (req.method !== 'POST') return fail('请使用 POST')
-    const { instance } = record(await http.readBody(req))
+    const { instance, reserved, requestId } = record(await http.readBody(req))
     if (typeof instance !== 'string') return fail('机器人实例无效')
     const [id, suffix, extra] = instance.split('@')
     const adapter = mods.adapterCatalog.list().find((row) => row.id === id)
@@ -384,6 +387,24 @@ export function registerConnectionRoutes({
     const cfg = getConfig()
     const old = record(cfg.ext[id])
     const rows = Array.isArray(old.instances) ? old.instances.map(record) : []
+    let neverConnected = false
+    if (reserved !== undefined) {
+      const row = suffix ? rows.find(item => item.id === suffix) : undefined
+      const ownerKey = oneBotAccountId(instance, cfg.modules[id]?.legacyOneBotInstances)
+      const attempt = suffix ? row?.creationId : cfg.modules[id]?.baseCreationId
+      const status = cancelSlot(
+        readTree().instances, record(reserved), instance, requestId,
+        attempt,
+        !!cfg.modules[id]?.instanceBotIds?.includes(instance) &&
+          !cfg.adapterRanges?.[instance] && !cfg.adapterChat?.[instance] &&
+          untouchedSettings(adapter.fields, suffix ? record(row?.config) : old),
+        cfg.owners.some(owner => owner.botId === ownerKey || owner.botId === instance),
+      )
+      if (status === 'absent') return { ok: true }
+      if (status === 'bound') return { ok: true, bound: true }
+      if (status !== 'remove') return fail('这份配置已在其他位置更改，已保留。')
+      neverConnected = !attempt
+    }
     if (suffix && !rows.some((row) => row.id === suffix)) return fail('实例已移除')
     if (!suffix && cfg.modules[id]?.baseDisabled) return fail('实例已移除')
     const remaining = suffix
@@ -405,33 +426,37 @@ export function registerConnectionRoutes({
     }
     const priorBots = cfg.modules[id]?.legacyOneBotInstances
     if (priorBots) modules[id].legacyOneBotInstances = priorBots.filter((key) => key !== instance)
-    const botIds = new Set([
-      instance,
-      oneBotAccountId(instance, priorBots),
-      ...connections()
-        .filter((row) => row.instance === instance)
-        .map((row) => row.id),
-    ])
-    const platforms = new Set(
-      connections()
-        .filter((row) => row.instance === instance)
-        .map((row) => row.platform),
-    )
-    const removedScope = (scope: { botId?: string; platform: string }) =>
-      scope.botId &&
-      botIds.has(scope.botId) &&
-      (scope.botId === instance || platforms.has(scope.platform))
     const adapterRanges = { ...cfg.adapterRanges }
+    const adapterChat = { ...cfg.adapterChat }
     delete adapterRanges[instance]
+    delete adapterChat[instance]
     const ext = { ...cfg.ext, [id]: settings }
     if (baseDisabled && !remaining.length) {
       delete modules[id]
       delete ext[id]
+    } else if (!suffix && cfg.canvasInitialized) {
+      modules[id].baseEnabled = false
+      modules[id].copiesOnly = true
+      delete modules[id].baseCreationId
     }
+    // An abandoned, unsubmitted form has no account or sessions to purge.
+    // Legacy allow-lists can still mention the same adapter name.
+    if (neverConnected) {
+      setConfig({ ...cfg, modules, ext, adapterRanges, adapterChat })
+      await mods.sync()
+      return { ok: true }
+    }
+    const accounts = connections().filter(row => row.instance === instance)
+    const botIds = new Set([instance, oneBotAccountId(instance, priorBots), ...accounts.map(row => row.id)])
+    const platforms = new Set(accounts.map(row => row.platform))
+    const removedScope = (scope: { botId?: string; platform: string }) =>
+      !!scope.botId && botIds.has(scope.botId) &&
+      (scope.botId === instance || platforms.has(scope.platform))
     setConfig({
       ...cfg,
       modules,
       adapterRanges,
+      adapterChat,
       ext,
       ...(cfg.inboundAccess && {
         inboundAccess: {
@@ -445,6 +470,7 @@ export function registerConnectionRoutes({
       }),
       owners: cfg.owners.filter((owner) => !removedScope(owner)),
     })
+    pairing?.revoke?.(removedScope)
     mods.disposeBotScopes?.({
       adapterInstance: instance,
       matchesScope: removedScope,
@@ -563,7 +589,7 @@ export function registerConnectionRoutes({
             ? instanceKey(id, String(prior.id))
             : ''
       if (body.reserved !== undefined) {
-        const slot = reservedSlot(body.reserved, id)
+        const slot = reservedSlot(readTree(), body.reserved, id)
         if (!slot) return expiredSlot()
         const key = slot.instance ? instanceKey(id, slot.instance) : id
         if (replay && replay !== key) return expiredSlot()
@@ -572,8 +598,8 @@ export function registerConnectionRoutes({
           const existing = slot.instance ? record(entry?.config) : old
           if (slot.enabled !== false || (slot.instance && !entry) ||
               !cfg.modules[id]?.instanceBotIds?.includes(key) ||
-              adapter.fields.some(f => Object.hasOwn(existing, f.key) &&
-                !isDeepStrictEqual(existing[f.key], f.default)) ||
+              cfg.adapterRanges?.[key] || cfg.adapterChat?.[key] ||
+              !untouchedSettings(adapter.fields, existing) ||
               cfg.owners.some(owner => owner.botId === key)) return expiredSlot()
           instance = slot.instance
           revising = true
@@ -649,7 +675,12 @@ export function registerConnectionRoutes({
     }
     const patch = { modules: { [id]: moduleSwitch }, ext: { [id]: settings } }
     const next = mergeFromPanel(cfg, patch, new Map(mods.fields).set(id, adapter.fields))
-    const result = adapter.validate(instanceSettings(next.ext[id], adapter.fields, instance))
+    const instanceConfig = instanceSettings(next.ext[id], adapter.fields, instance)
+    if (id === 'adapter-onebot' && keys.has('wsUrl') && body.newAccount === true) {
+      const problem = oneBotAddressError(instanceConfig)
+      if (problem) return fail(problem)
+    }
+    const result = adapter.validate(instanceConfig)
     if (result && !result.ok) return fail(result.error || '适配器配置无效')
     try {
       next.ext[id] = adapter.normalize(old, next.ext[id])

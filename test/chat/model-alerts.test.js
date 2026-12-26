@@ -13,6 +13,10 @@ test('错误按群和类型限频，只通知对应主人，不包含上游响�
   const notify = createModelAlerts({ getConfig: () => cfg, now: () => time,
     sendText: async (id, msg) => sent.push([id, msg]), log: console })
   const fail = (code, id = 'group:12#qq/a') => notify(id, { kind: 'failed', error: { message: 'HTTP ' + code + ' secret' } })
+  assert.equal(cfg.modelAlerts.enabled, true)
+  await fail(429, 'group:12#qq/unbound')
+  await notify('group:12#qq/a', { failure: { code: 'SensitiveContentDetected' } })
+  cfg.modelAlerts.enabled = false
   await fail(429)
   assert.equal(sent.length, 0)
   assert.equal(cfg.modelAlerts.minutes, 60)

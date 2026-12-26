@@ -1,0 +1,16 @@
+/* DateField: Jalali single date with an inline month grid. No borders. */
+:where(.ab-root) .dfd-btn { display: flex; align-items: center; justify-content: space-between; gap: var(--oa-s2); text-align: start; cursor: pointer; }
+:where(.ab-root) .dfd-v[data-empty] { color: var(--oa-muted); opacity: 0.8; }
+:where(.ab-root) .dfd-cal { padding: var(--oa-s3); border-radius: var(--oa-radius-card); background: var(--oa-soft); display: flex; flex-direction: column; gap: var(--oa-s2); }
+:where(.ab-root) .dfd-nav { display: flex; align-items: center; justify-content: space-between; font-size: var(--oa-fs-md); }
+:where(.ab-root) .dfd-step { display: grid; place-items: center; inline-size: 32px; block-size: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--oa-text); cursor: pointer; }
+:where(.ab-root) .dfd-step:hover:not(:disabled) { background: var(--oa-soft-2); }
+:where(.ab-root) .dfd-step:disabled { opacity: 0.3; cursor: default; }
+:where(.ab-root) .dfd-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+:where(.ab-root) .dfd-wd { font-size: 11.5px; color: var(--oa-muted); padding-block: 2px; }
+:where(.ab-root) .dfd-day { block-size: 34px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--oa-text); font: inherit; font-size: var(--oa-fs-md); cursor: pointer; }
+:where(.ab-root) .dfd-day:hover:not(:disabled) { background: var(--oa-soft-2); }
+:where(.ab-root) .dfd-day:disabled { opacity: 0.28; cursor: default; }
+:where(.ab-root) .dfd-day[data-today] { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--oa-text) 25%, transparent); }
+:where(.ab-root) .dfd-day[data-on] { background: var(--oa-primary); color: var(--oa-on-primary); }
+:where(.ab-root) .dfd-btn:focus-visible, :where(.ab-root) .dfd-day:focus-visible, :where(.ab-root) .dfd-step:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 1px; }

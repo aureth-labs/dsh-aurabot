@@ -1,7 +1,26 @@
-import { groupOrder, hitEdge } from '../../client/core/group-order.ts'
+import { groupOrder, hitEdge, dragPlacement, edgeVelocity, GLOBAL_LINK, navigationMove } from '../../client/core/group-order.ts'
+import { watchTouchDrag } from '../../client/core/touch-drag.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { groupPlugins, groupView, groupRegistrations } from '../../client/core/canvas.ts'
+import { groupPlugins, groupView, groupRegistrations, instanceDirectory } from '../../client/core/canvas.ts'
+
+test('长按拖动只锁定当前行的单指移动，支持取消和卸载', () => {
+  const row = new EventTarget()
+  const move = (fingers, cancelable = true) => {
+    const event = Object.assign(new Event('touchmove', { cancelable }), { touches: { length: fingers } })
+    row.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  let active = false
+  const release = watchTouchDrag(row, () => active)
+  assert.equal(move(1), false)
+  active = true
+  assert.equal(move(1), true)
+  assert.equal(move(2), false)
+  assert.equal(move(1, false), false)
+  release()
+  assert.equal(move(1), false)
+})
 
 const tree = {
   rootId: 'root',
@@ -18,6 +37,36 @@ const tree = {
   ],
 }
 
+test('全局设置在根内排序不修改作用域，跨过快捷入口不会重载相邻插件', () => {
+  const start = groupOrder(tree, [])
+  const local = navigationMove(start, start.move(GLOBAL_LINK, 'x', 'after'))
+  assert.deepEqual(local, { preceding: ['a', 'x'], change: undefined })
+  const next = groupOrder(tree, local.preceding)
+  assert.deepEqual(next.children.get(tree.rootId).map(row => row.id), ['a', 'x', GLOBAL_LINK, 'b'])
+  assert.equal(next.move(GLOBAL_LINK, 'b', 'inside'), undefined)
+  assert.equal(next.move(GLOBAL_LINK, 'y', 'after'), undefined)
+  assert.equal(next.move('b', GLOBAL_LINK, 'inside'), undefined)
+  assert.deepEqual(navigationMove(next, next.move('x', GLOBAL_LINK, 'after')),
+    { preceding: ['a'], change: undefined })
+  assert.deepEqual(navigationMove(next, next.move('y', GLOBAL_LINK, 'before')), {
+    change: { type: 'move', id: 'y', groupId: 'root', before: 'b' }, preceding: ['a', 'x', 'y'],
+  })
+  assert.equal(navigationMove(next, next.move('z', GLOBAL_LINK, 'inside')).change.groupId, 'root')
+  assert.deepEqual(groupOrder(tree).children.get('root').map(row => row.id), ['a', 'x', 'b'])
+})
+
+test('搜索时优先名称和包名，无法新增的配置始终排在可用结果后面', () => {
+  const mods = [
+    { id: 'emoji', name: '表情回应', description: 'OneBot 群聊' },
+    { id: 'adapter-onebot', kind: 'adapter', name: 'QQ' },
+    { id: 'local/onebot', name: '协议日志' },
+    { id: 'voice', name: 'OneBot' },
+  ]
+  assert.deepEqual(groupPlugins(tree, mods, ' OneBot ').map(row => row.id),
+    ['local/onebot', 'adapter-onebot', 'emoji', 'voice'])
+  assert.equal(groupPlugins(tree, mods, '').at(-1).id, 'voice')
+})
+
 test('分组视图按树序混排，禁止移入自身及后代，停用祖先不改子项开关', () => {
   const view = groupView(tree, 'removed')
   assert.deepEqual(view.children.map(x => x.id), ['a', 'x', 'b'])
@@ -32,6 +81,19 @@ test('分组视图按树序混排，禁止移入自身及后代，停用祖先�
   assert.deepEqual(inner.breadcrumbs.map(row => row.id), ['root', 'b', 'inner'])
   assert.equal(inner.frozen, true)
   assert.equal(inner.current.enabled, true)
+})
+
+test('多份配置遵循侧栏顺序，手动关闭的配置优先显示停用，启用项才随祖先暂停', () => {
+  const data = { ...tree, instances: [
+    { id: 'v', moduleId: 'voice', instance: '4', groupId: 'inner', order: 2, enabled: false },
+    { id: 'b0', moduleId: 'other', instance: '', groupId: 'a', order: 3 },
+    { id: 'w', moduleId: 'voice', instance: '5', groupId: 'inner', order: 1, enabled: true },
+    ...tree.instances,
+  ] }
+  const directory = instanceDirectory(data, 'voice')
+  assert.deepEqual(directory.map(x => x.row.id), ['y', 'z', 'x', 'w', 'v'])
+  assert.deepEqual(directory.map(x => x.status), ['已启用', '已启用', '已启用', '已暂停', '已停用'])
+  assert.equal(directory[3].path, '全局设置 / 乙 / 子组')
 })
 
 test('分组只统计本组运行实例，主实例、附加实例、停用和适配器支持列表不混算', () => {
@@ -71,6 +133,28 @@ test('侧栏拖放按 UUID 区分上方、下方、组内与根目录，不按�
   assert.equal(index.move('z', 'a', 'inside'), undefined)
 })
 
+test('快速经过和擦边只提示同级排序，停稳后才允许进入目标分组', () => {
+  const index = groupOrder(tree)
+  assert.deepEqual(dragPlacement(index, 'x', 'a', .46, false), { target: 'a', edge: 'before' })
+  assert.deepEqual(dragPlacement(index, 'x', 'a', .56, false), { target: 'a', edge: 'after' })
+  assert.deepEqual(dragPlacement(index, 'x', 'y', .4, false), { target: 'a', edge: 'after' })
+  assert.deepEqual(dragPlacement(index, 'x', 'a', .51, true), { target: 'a', edge: 'inside' })
+  assert.deepEqual(dragPlacement(index, 'x', 'a', .18, true), { target: 'a', edge: 'before' })
+  assert.equal(dragPlacement(index, 'y', 'b', .46, false), undefined)
+  assert.deepEqual(dragPlacement(index, 'y', 'root', .5, true), { target: 'root', edge: 'inside' })
+  assert.equal(dragPlacement(index, 'a', 'y', .5, false), undefined)
+  assert.equal(dragPlacement(index, 'x', 'gone', .4, true), undefined)
+})
+
+test('边缘滑动速度在两侧对称、居中停止、离开边缘后不会无限加速', () => {
+  assert.equal(edgeVelocity(400, 140, 790), 0)
+  assert.ok(edgeVelocity(784, 140, 790) > edgeVelocity(744, 140, 790))
+  assert.equal(edgeVelocity(140, 140, 790), -edgeVelocity(790, 140, 790))
+  assert.equal(edgeVelocity(1350, 140, 790), edgeVelocity(790, 140, 790))
+  assert.equal(edgeVelocity(117, 100, 150), 0)
+  assert.equal(edgeVelocity(110, 100, 100), 0)
+})
+
 test('禁止拖动未保存实例和祖先，独立的插件仍能移动，Hook 固定在根目录', () => {
   const index = groupOrder({ ...tree, instances: [...tree.instances,
     { id: 'hook', moduleId: 'hook', groupId: 'root', order: 3 },
@@ -83,11 +167,13 @@ test('禁止拖动未保存实例和祖先，独立的插件仍能移动，Hook 
   assert.equal(index.move('hook', 'a', 'inside'), undefined)
 })
 
-test('根目录按分类显示，只能对同类插队，移到子组后可混排', () => {
-  const index = groupOrder(tree, new Map([['x', '服务'], ['y', '服务'], ['z', '社区插件']]))
-  assert.equal(index.move('x', 'root', 'inside'), undefined)
-  assert.equal(index.move('z', 'x', 'before'), undefined)
-  assert.equal(index.move('b', 'x', 'before'), undefined)
+test('根目录和子组按同一份顺序混排，分组和配置可以互相插队', () => {
+  const index = groupOrder(tree)
+  assert.deepEqual(index.children.get('root').map(row => row.id), ['a', 'x', 'b'])
+  assert.deepEqual(index.move('x', 'root', 'inside'), { type: 'move', id: 'x', groupId: 'root', before: undefined })
+  assert.equal(index.move('z', 'x', 'before').before, 'x')
+  assert.equal(index.move('b', 'x', 'before').before, 'x')
+  assert.equal(index.move('x', 'a', 'before').before, 'a')
   assert.equal(index.move('x', 'a', 'after'), undefined)
   assert.equal(index.move('y', 'x', 'before').before, 'x')
   assert.equal(index.move('b', 'a', 'before').before, 'a')
@@ -110,6 +196,9 @@ test('搜索按插件来源和名称匹配，过滤器只补一次，固定及�
   assert.equal(groupPlugins(tree, mods, 'echo')[0].source, '本地插件')
   assert.equal(groupPlugins(tree, mods, '原始消息')[0].id, 'author/echo')
   assert.equal(groupPlugins(tree, mods, '内部服务').length, 0)
+  const sandbox = { id: 'adapter-sandbox', name: 'adapter-sandbox', kind: 'adapter' }
+  assert.deepEqual(groupPlugins(tree, [sandbox], '聊天沙盒'), [])
+  assert.deepEqual(groupPlugins(tree, [sandbox], 'sandbox'), [])
   const [filter] = groupPlugins(tree, mods, '过滤器')
   assert.equal(filter.id, 'filter')
   assert.equal(groupPlugins(tree, [...mods, filter], 'filter').length, 1)

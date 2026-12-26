@@ -1,5 +1,6 @@
 import styles from './panel.css'
 import React from '../../../../client/core/ui/react.ts'
+import { AreaControl, FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
 import { confirmAction } from '../../../../client/core/ui/dialog.ts'
 import { useState, useEffect, useRef, Fragment } from '../../../../client/core/ui/react.ts'
 import { MemoryAccounts, usePersonApi } from './person-api.ts'
@@ -12,40 +13,29 @@ import {
   resizeMemoryCapacity,
 } from '../../../../client/core/memory.ts'
 import { ModOff, modOn } from '../../../../client/core/nav.ts'
-import { Btn, Card, Empty, Fold, Row, Select, cx, useField } from '../../../../client/core/ui/ui.ts'
+import { Btn, Card, Empty, Fold, Row, Seg, Select, cx, useField } from '../../../../client/core/ui/ui.ts'
 import { AssocPreview, BotPersonaMemory, RecallLog } from './People.tsx'
 
 function MemoryTab({ memoryView, setMemoryView, st, draft, setDraft, toast }) {
   const view = memoryView || 'person'
-  const tab = (id, label) => (
-    <button
-      key={id}
-      type="button"
-      role="tab"
-      aria-selected={view === id}
-      className={cx(view === id && 'on')}
-      onClick={() => setMemoryView(id)}
-    >
-      {label}
-    </button>
-  )
   const seg = (
-    <div className="ab-seg" role="tablist" aria-label="记忆子视图">
-      {tab('person', '人物墙')}
-      {tab('chats', '群印象')}
-      {tab('timeline', '时间轴')}
-      {tab('entries', '记忆条目')}
-    </div>
+    <Seg tabs={{ label: '记忆子视图', id: 'ab-memory', panel: 'ab-memory-view' }}
+      value={view} onChange={setMemoryView} options={[
+        { value: 'person', label: '人物墙' }, { value: 'chats', label: '群印象' },
+        { value: 'timeline', label: '时间轴' }, { value: 'entries', label: '记忆条目' },
+      ]} />
   )
   return (
     <div className="ab-memory-panel">
       <style>{styles}</style>
       <div className="ab-flex ab-memory-tabs">{seg}</div>
-      <BotPersonaMemory toast={toast} page={view === 'person' ? 'wall' : view}>
-        {view === 'entries' && (
-          <MemoryPage st={st} draft={draft} setDraft={setDraft} toast={toast} />
-        )}
-      </BotPersonaMemory>
+      <div role="tabpanel" id="ab-memory-view" aria-labelledby={'ab-memory-' + view}>
+        <BotPersonaMemory toast={toast} page={view === 'person' ? 'wall' : view}>
+          {view === 'entries' && (
+            <MemoryPage st={st} draft={draft} setDraft={setDraft} toast={toast} />
+          )}
+        </BotPersonaMemory>
+      </div>
     </div>
   )
 }
@@ -149,7 +139,7 @@ function MemoryPage({ st, draft, setDraft, toast }) {
               : '共 ' + memTotal + ' 条' + (memMore ? '（已显示 ' + mem.length + '）' : '')
         }
       >
-        <input
+        <FieldControl
           className="ab-input wide"
           placeholder="搜索记忆，例如：白米饭、游戏、约定…"
           value={q}
@@ -158,7 +148,7 @@ function MemoryPage({ st, draft, setDraft, toast }) {
         {mem === null ? (
           <Empty icon="⏳" text="加载中…" />
         ) : mem.length === 0 ? (
-          <Empty icon="🫧" text={q ? '没找到相关的记忆' : '还没有记住什么。'} />
+          <Empty icon="📖" text={q ? '没找到相关的记忆' : '还没有记住什么。'} />
         ) : (
           <div>
             <div className="ab-list" style={{ marginTop: 8 }}>
@@ -242,7 +232,7 @@ function MemoryPage({ st, draft, setDraft, toast }) {
             label="自动记忆容量（条）"
             hint="默认 3000 条，可调高到 100000；聊天提炼、经历和日记按现有比例分配。手动记忆和分档事实不受此限制，过期与压缩规则照常生效。"
           >
-            <input
+            <FieldControl
               className="ab-input sm"
               type="number"
               min={3000}
@@ -834,14 +824,14 @@ function MemoryPage({ st, draft, setDraft, toast }) {
       ])}
       <Fold title="手动加一条" icon="✍️" summary="你想让她一定记住的事">
         <div className="ab-flex" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <input
+          <FieldControl
             className="ab-input"
             style={{ flex: '2 1 260px' }}
             placeholder="要ta记住的事，例如：主人不吃香菜"
             value={adding.text}
             onChange={(e) => setAdding({ ...adding, text: e.target.value })}
           />
-          <input
+          <FieldControl
             className="ab-input"
             style={{ flex: '1 1 120px' }}
             placeholder="关于谁（可选）"
@@ -921,7 +911,7 @@ function MemoryImport({ toast, onDone }) {
       title="导入旧档案"
       desc="以前写过的设定、聊天笔记、别的机器人的记忆文件（txt / md），贴进来或者上传。ta会挑出值得记的，你勾选以后再存进记忆库；和已有记忆重复的会自动去掉。"
     >
-      <textarea
+      <AreaControl
         className="ab-textarea"
         style={{ minHeight: 110 }}
         placeholder="把旧档案的文字粘贴到这里（最多 3 万字）"
@@ -1156,7 +1146,7 @@ function MemoryInherit({ toast, onDone, accounts }) {
                         style={{ accentColor: 'var(--ab-sea)', marginTop: 3 }}
                       />
                       <div className="body">
-                        <input
+                        <FieldControl
                           className="ab-input"
                           value={x.next}
                           aria-label="存进去的文字"
@@ -1260,7 +1250,7 @@ function MemoryRow({
         </span>
       </div>
       {edit ? (
-        <input
+        <FieldControl
           className="ab-input wide"
           value={text}
           onChange={(e) => setText(e.target.value)}

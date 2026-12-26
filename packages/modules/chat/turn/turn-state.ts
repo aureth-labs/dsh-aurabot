@@ -82,7 +82,10 @@ export function createTurnState(deps: TurnStateDeps) {
     return mins * 60_000
   }
   function markRunning(chatId, key?) {
-    if (key) running.set(chatId, key)
+    if (key) {
+      running.set(chatId, key)
+      deps.onThinking?.(chatId, true)
+    }
     const old = runningTimers.get(chatId)
     if (old) {
       clearTimeout(old)
@@ -92,8 +95,7 @@ export function createTurnState(deps: TurnStateDeps) {
     if (!limit) return
     const timer = setTimeout(() => {
       if (!key || running.get(chatId) !== key) return
-      running.delete(chatId)
-      runningTimers.delete(chatId)
+      clearRunning(chatId, key)
       log.warn(
         `${chatId}：这一轮超过 ${Math.round(limit / 60000)} 分钟没结束，强制放开（后面的消息不会再被塞进卡住的轮次）`,
       )
@@ -103,7 +105,7 @@ export function createTurnState(deps: TurnStateDeps) {
   }
   function clearRunning(chatId, key?) {
     if (key && running.get(chatId) !== key) return
-    running.delete(chatId)
+    if (running.delete(chatId)) deps.onThinking?.(chatId, false)
     const timer = runningTimers.get(chatId)
     if (timer) {
       clearTimeout(timer)
@@ -119,6 +121,7 @@ export function createTurnState(deps: TurnStateDeps) {
     busy.clear()
     busyTurns.clear()
     busySessions.clear()
+    for (const chatId of running.keys()) deps.onThinking?.(chatId, false)
     running.clear()
   }
 

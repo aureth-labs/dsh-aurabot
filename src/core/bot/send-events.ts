@@ -5,6 +5,7 @@ import type { BotLike } from '../../types/adapter/bot.ts'
 import type { Target } from '../../types/core/target.ts'
 import type { SessionLike } from '../../types/core/session.ts'
 import type { Element } from '../../types/core/element.ts'
+import type { ReviewCategory } from './review.ts'
 
 export interface SendEvent {
   bot: BotLike
@@ -14,6 +15,7 @@ export interface SendEvent {
   channelId?: string
   userId?: string
   authority?: number
+  review?: ReviewCategory
   target: Target
   elements: Element[]
   messageId?: string
@@ -41,12 +43,12 @@ export function knownChannel(bot: BotLike, id: string) {
   return conversations.get(bot)?.get(id)
 }
 
-type DeliveredContent = { bot: BotLike; id: string; elements?: Element[] }
+type DeliveredContent = { bot: BotLike; id: string; elements?: Element[]; review?: ReviewCategory }
 const deliveryContent = new AsyncLocalStorage<DeliveredContent>()
 export async function captureSentContent<T>(bot: BotLike, id: string, send: () => Promise<T>) {
   const record: DeliveredContent = { bot, id }
   const result = await deliveryContent.run(record, send)
-  return { result, elements: record.elements }
+  return { result, elements: record.elements, review: record.review }
 }
 
 const receipts = new WeakSet<string[]>()
@@ -149,7 +151,12 @@ export function createSendEvents(
       elements: structuredClone(data.elements),
     }
     const before = JSON.stringify(event.elements)
-    if (await claim('before-send', event)) return { ok: false, cancelled: true }
+    if (await claim('before-send', event)) {
+      const observer = deliveryContent.getStore()
+      if (event.review && observer?.bot.id === bot.id && observer.bot.platform === bot.platform && observer.id === id)
+        observer.review = event.review
+      return { ok: false, cancelled: true }
+    }
     const after = JSON.stringify(event.elements)
     const changed = before !== after
     if (changed) {

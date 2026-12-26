@@ -188,7 +188,7 @@ test('开启主动插话时恢复零概率，并保留未指定的旧式窗口�
   const r = await call(s, { proactive: true, engaged: true })
   assert.equal(r.state.engaged, true)
 })
-test('reset 对齐 /normal，只恢复群覆盖，不删除其它群或旁听名单', async () => {
+test('reset 对齐 /normal，只恢复群覆盖，不删除其它群，不恢复旧名单', async () => {
   const s = setup({
     chatRooms: {
       [key]: { group: { engagedEnabled: true, cooldownSec: 99 }, chat: { bubbleMinMs: 400 } },
@@ -200,38 +200,33 @@ test('reset 对齐 /normal，只恢复群覆盖，不删除其它群或旁听名
   assert.equal(r.changed, true)
   assert.deepEqual(s.cfg().chatRooms[key], { chat: { bubbleMinMs: 400 } })
   assert.ok(s.cfg().group.overrides[H])
-  assert.deepEqual(s.cfg().memory.passiveGroups, [G])
+  assert.equal(structuredClone(s.cfg()).memory.passiveGroups, undefined)
   assert.equal(r.state.overrides.engaged, null)
   r = await call(s, { action: 'reset' })
   assert.equal(r.changed, false)
   assert.equal(s.saves(), 1)
 })
-test('旁听只操作名单，不擅自开记忆、不加聊天白名单；移除对白名单群不会夸称停止记录', async () => {
+test('旧名单字段和接话设置一起提交时拒绝整次请求', async () => {
   const s = setup({ memory: { enabled: false, passiveGroups: [G] } })
-  let r = await call(s, { group_id: H, passive_memory: true })
-  assert.deepEqual(s.cfg().memory.passiveGroups, [G, H])
-  assert.equal(s.cfg().memory.enabled, false)
-  assert.equal(r.state.chat_whitelisted, false)
-  assert.match(r.message, /未列入群白名单/)
-  assert.match(r.message, /记忆开关已关闭，不会新增旁听记录/)
-  r = await call(s, { passive_memory: false })
-  assert.match(r.message, /移出旁听名单不等于停止记录/)
-  assert.deepEqual(s.cfg().allow.groups, [G])
-  assert.deepEqual(s.cfg().memory.passiveGroups, [H])
-  r = await call(s, { group_id: H, passive_memory: false })
-  assert.match(r.message, /已有记忆不删除/)
+  const before = structuredClone(s.cfg())
+  for (const value of [true, false]) {
+    const r = await call(s, { group_id: H, engaged: true, passive_memory: value })
+    assert.equal(r.ok, false)
+    assert.deepEqual(s.cfg(), before)
+  }
+  assert.equal(s.saves(), 0)
 })
 test('debug 只预览，不保存；查看仍返回当前真实状态', async () => {
   for (const patch of [{ debug: true }]) {
     const s = setup(patch),
       before = structuredClone(s.cfg())
-    const r = await call(s, { proactive: false, passive_memory: true })
+    const r = await call(s, { proactive: false })
     assert.equal(r.preview, true)
     assert.equal(r.changed, false)
     assert.match(r.message, /未保存/)
     assert.deepEqual(s.cfg(), before)
     assert.equal(s.saves(), 0)
-    assert.equal((await read(s)).state.passive_memory, false)
+    assert.equal((await read(s)).state.passive_memory, undefined)
   }
 })
 test('保存时在最新配置上规划，保留同时改的其它项', async () => {
@@ -244,14 +239,14 @@ test('保存时在最新配置上规划，保留同时改的其它项', async ()
           ...cur.group,
           overrides: { [G]: { cooldownSec: 99 }, [H]: { engagedEnabled: false } },
         },
-        memory: { ...cur.memory, passiveGroups: [H] },
+        memory: { ...cur.memory, enabled: false },
       }),
     },
   )
-  await call(s, { engaged: true, passive_memory: true })
+  await call(s, { engaged: true })
   assert.equal(s.cfg().group.overrides[G].cooldownSec, 99)
   assert.ok(s.cfg().group.overrides[H])
-  assert.deepEqual(s.cfg().memory.passiveGroups, [H, G])
+  assert.equal(s.cfg().memory.enabled, false)
 })
 test('写入边界再次复核权限与调试，发生变化就拒绝', async () => {
   for (const patch of [
@@ -277,7 +272,7 @@ test('规划器不修改输入对象', () => {
     before = structuredClone(cfg)
   const plan = planGroupSettings(
     cfg,
-    { action: 'set', group_id: G, proactive: false, passive_memory: true },
+    { action: 'set', group_id: G, proactive: false },
     target.platform,
   )
   assert.equal(plan.ok, true)
@@ -299,7 +294,7 @@ test('查询把保存的设置和暂停、试运行、零上限区分开，恢�
   r = await call(s, { action: 'reset' })
   assert.equal(r.state.follows_defaults, true)
   assert.equal(r.state.reply_paused, true)
-  assert.match(r.message, /已恢复跟随全局，旁听名单没改/)
+  assert.match(r.message, /已恢复跟随全局。/)
   s.mutes.until = () => Date.now() - 1000
   assert.equal(
     (await read(s)).state.reply_paused,
@@ -307,7 +302,7 @@ test('查询把保存的设置和暂停、试运行、零上限区分开，恢�
     '过期暂停不误报，也不调用会写文件的 muted',
   )
   s.set({ enabled: false })
-  assert.match((await read(s)).message, /总开关已关闭：不会回复/)
+  assert.match((await read(s)).message, /总开关已关闭，不会回复/)
   s.set({ enabled: true, debug: true })
   assert.match((await read(s)).message, /调试模式：不发消息/)
 })
@@ -321,7 +316,7 @@ test('错误回执提供操作指导，不暴露接口字段名', async () => {
   }
 })
 
-test('一次查询给出完整群设置，区分白名单、发言开关、概率、窗口、旁听和记忆', async () => {
+test('一次查询给出完整群设置，区分白名单、发言开关、概率、窗口和记忆', async () => {
   const s = setup({
     group: {
       proactiveEnabled: false,
@@ -344,24 +339,23 @@ test('一次查询给出完整群设置，区分白名单、发言开关、概�
   assert.equal(r.state.engaged_max, 3)
   assert.equal(r.state.memory_enabled, true)
   assert.equal(r.state.memory_scope, 'whitelist')
-  assert.equal(r.state.passive_memory, false)
+  assert.equal(r.state.passive_memory, undefined)
   for (const label of [
     '聊天白名单：在',
     '被叫到时：按原规则回复',
     '主动加入话题：关',
     '基础概率 25%',
     '窗口内接话：开',
-    '旁听名单：未加入',
     '记忆开关：开',
     '静默时段：未设置',
   ])
     assert.ok(r.message.includes(label), label)
   r = await call(s, { action: 'get', group_id: H })
   assert.equal(r.state.can_reply_by_settings, false)
-  assert.equal(r.state.memory_scope, 'passive')
-  assert.equal(r.state.passive_memory, true)
+  assert.equal(r.state.memory_scope, 'none')
+  assert.equal(r.state.passive_memory, undefined)
   assert.match(r.message, /聊天白名单：不在/)
-  assert.match(r.message, /放行前不会收到/)
+  assert.match(r.message, /未放行此群/)
   assert.equal(s.saves(), 0)
 })
 
@@ -396,7 +390,7 @@ test('全群总览含非白名单群，不改配置，分页明确且不遗漏',
   assert.equal(last.groups.length, 4)
   assert.equal(last.complete, true)
   assert.equal(last.next_offset, null)
-  assert.equal(last.groups.find((g) => g.group_id === H).memory_scope, 'passive')
+  assert.equal(last.groups.find((g) => g.group_id === H).memory_scope, 'none')
   assert.equal(new Set([...first.groups, ...last.groups].map((g) => g.group_id)).size, 24)
   assert.deepEqual(actions, ['list', 'list'])
   assert.deepEqual(s.cfg(), before)
@@ -459,18 +453,15 @@ test('取群列表失败不冒充全群结果、不泄露路径；等待期间�
   assert.equal(s.saves(), 0)
 })
 
-test('模式工具操作、单群和全群查询一致，恢复默认不重新开放 AI', async () => {
+test('模式已移除，工具既不能修改也不会返回旧字段', async () => {
   const s = setup()
-  let r = await call(s, { mode: 'modules' })
-  assert.equal(r.ok, true)
-  assert.equal(r.state.response_mode, 'modules')
-  assert.equal(r.state.can_reply_by_settings, false)
+  for (const mode of ['off', 'chat', 'modules']) {
+    assert.equal((await call(s, { mode })).ok, false)
+  }
+  assert.equal(s.saves(), 0)
+  assert.equal((await read(s)).state.response_mode, undefined)
   s.bot.getGuildList = async () => [{ id: G, name: '测试' }]
-  r = await s.tool.execute({ action: 'list' })
-  assert.equal(r.groups[0].response_mode, 'modules')
-  assert.match(r.message, /仅模块/)
-  await call(s, { action: 'reset' })
-  assert.deepEqual(s.cfg().group.moduleOnlyGroups, [G])
-  await call(s, { mode: 'chat' })
-  assert.equal((await read(s)).state.response_mode, 'chat')
+  const r = await s.tool.execute({ action: 'list' })
+  assert.equal(r.groups[0].response_mode, undefined)
+  assert.doesNotMatch(r.message, /仅模块|旁听/)
 })

@@ -1,0 +1,25 @@
+:where(.ab-root) .modal-back {
+  position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: var(--oa-s4);
+  background: color-mix(in srgb, #000 42%, transparent); backdrop-filter: blur(3px);
+  animation: ab-oa-modal-fade 0.2s var(--oa-ease, ease) both;
+}
+:where(.ab-root) .modal {
+  box-sizing: border-box; inline-size: min(480px, 100%); max-block-size: min(88vh, 100%); overflow: auto; display: flex; flex-direction: column; gap: var(--oa-s4);
+  padding: var(--oa-s5); border-radius: var(--oa-radius-panel); background: var(--oa-panel); color: var(--oa-text);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.28); animation: ab-oa-modal-pop 0.26s var(--oa-ease, ease) both;
+}
+:where(.ab-root) .modal:focus { outline: none; }
+:where(.ab-root) .modal[data-wide] { inline-size: min(640px, 100%); }
+:where(.ab-root) .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--oa-s3); }
+:where(.ab-root) .modal-head h2 { margin: 0; font-size: var(--oa-fs-lg); font-weight: 600; line-height: 1.6; }
+:where(.ab-root) .modal-x { flex: none; display: grid; place-items: center; inline-size: 32px; block-size: 32px; border: 0; border-radius: 50%; background: var(--oa-soft); color: var(--oa-muted); }
+:where(.ab-root) .modal-x:hover { background: var(--oa-soft-2); color: var(--oa-text); }
+:where(.ab-root) .modal-x:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+:where(.ab-root) .modal-body { display: flex; flex-direction: column; gap: var(--oa-s3); line-height: 1.8; }
+:where(.ab-root) .modal-foot { display: flex; flex-wrap: wrap; gap: var(--oa-s2); justify-content: flex-start; }
+@keyframes ab-oa-modal-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ab-oa-modal-pop { from { opacity: 0; transform: translateY(10px) scale(0.98); } to { opacity: 1; transform: none; } }
+
+/* long content scrolls inside the body; head and footer buttons stay in view */
+:where(.ab-root) .modal { overflow: hidden; }
+:where(.ab-root) .modal-body { flex: 1 1 auto; min-block-size: 0; overflow: auto; margin-inline: calc(var(--oa-s5) * -1); padding-inline: var(--oa-s5); padding-block: 2px; }

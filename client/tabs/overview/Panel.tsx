@@ -1,12 +1,11 @@
-import { FrameworkUpdate, SourceUpgrade, useFrameworkInstall } from '../../core/ui/FrameworkUpdate.tsx'
-import { sandboxAdapterId } from '../../../src/core/bot/sandbox.ts'
-import React from '../../core/ui/react.ts'
 import {
-  accountName,
-  isAccountEnabled,
-  platformLabel,
-  STATUS_TEXT,
-} from '../../core/ui/bot-account.ts'
+  FrameworkUpdate,
+  SourceUpgrade,
+  useFrameworkInstall,
+} from '../../core/ui/FrameworkUpdate.tsx'
+import { platformSearch } from '../../core/canvas.ts'
+import React from '../../core/ui/react.ts'
+import { Button } from '../../openaffectui/ui/Button.tsx'
 import {
   buildBotMoodRows,
   onlineOwnersForBot,
@@ -20,13 +19,15 @@ import { useState, useEffect, useRef, Fragment } from '../../core/ui/react.ts'
 import { get, panelGet, post } from '../../core/api/api.ts'
 import { timeAgo } from '../../core/ui/format.ts'
 import { modOn } from '../../core/nav.ts'
-import { LogLine } from '../../core/log.ts'
-import { Btn, Card, Empty, Select, Switch } from '../../core/ui/ui.ts'
-import { ManageTools } from '../manage/Panel.tsx'
+import { Btn, Card, Select, ValueSwap } from '../../core/ui/ui.ts'
 import { UsageSummary } from './usage.ts'
 import { ModelAvailability } from '../../core/ui/ModelAvailability.tsx'
-import { DebugChat } from '../system/system.ts'
+import { Activity } from './Activity.tsx'
+import { CompanionChat } from './CompanionChat.tsx'
 import styles from './panel.css'
+import { BotMoodDialog } from './BotMoodDialog.tsx'
+import { AccountFace } from '../../core/ui/AccountFace.tsx'
+import { conversationPatch, homeConversation } from '../../core/console-view.ts'
 function UpdateNotes({ st, toast }) {
   const [hidden, setHidden] = useState('')
   const [upd, setUpd] = useState(null)
@@ -42,11 +43,19 @@ function UpdateNotes({ st, toast }) {
   const showUpdate = (upd?.newer || upd?.switchable) && hidden !== updateKey
   const ignore = () => {
     setHidden(updateKey)
-    try { localStorage.setItem('aurabot.ignoredUpdate', updateKey) } catch {}
+    try {
+      localStorage.setItem('aurabot.ignoredUpdate', updateKey)
+    } catch {}
   }
   const install = async () => {
     const target = 'v' + upd.latest + (upd.commit ? ' · ' + upd.commit.slice(0, 8) : '')
-    if (!(await confirmAction('确认安装 ' + target + '？请先备份。安装会重载框架，可能需要重启 Harness。'))) return
+    if (
+      !(await confirmAction(
+        '确认安装 ' + target + '？请先备份。安装会重载框架，可能需要重启 Harness。',
+        { title: '安装框架更新', accept: '安装更新', destructive: true },
+      ))
+    )
+      return
     await update.start(upd.latest, upd.commit)
   }
   const refresh = async (force = false) => {
@@ -61,7 +70,9 @@ function UpdateNotes({ st, toast }) {
     if (registry !== checks.current) return
     let ignored = ''
     if (!force) {
-      try { ignored = localStorage.getItem('aurabot.ignoredUpdate') || '' } catch {}
+      try {
+        ignored = localStorage.getItem('aurabot.ignoredUpdate') || ''
+      } catch {}
     }
     setHidden(ignored)
     setUpd({ current: st.version, ...result })
@@ -94,10 +105,11 @@ function UpdateNotes({ st, toast }) {
   }
   return (
     <Fragment>
-      <div className="ab-version-pair">
-        <div>当前版本<b>v{upd?.current || st.version}</b>{upd?.currentCommit && <code>{upd.currentCommit.slice(0, 8)}</code>}</div>
-        <div>最新版本<b>{upd?.latest ? 'v' + upd.latest : checking || !upd ? '检查中…' : '暂未获取'}</b>{upd?.commit && <code>{upd.commit.slice(0, 8)}</code>}</div>
-      </div>
+      {!!checkingSince && !update.task && <FrameworkUpdate update={update} checkingSince={checkingSince} />}
+      {!checkingSince && <div className="release-headline" role="status" data-new={showUpdate || undefined}>
+        <strong>{checking || !upd ? '正在检查更新' : installed ? '安装完成' : !upd.ok ? '检查更新失败' : showUpdate ? (upd.switchable ? '可切换开发版' : '检测到新版本') : upd.newer ? '已忽略此版本' : '已是最新版本'}</strong>
+        {showUpdate && upd.latest && <span>{upd.latest}</span>}
+      </div>}
       {notes ? (
         <div className="ab-note">
           <div className="ab-flex">
@@ -111,37 +123,75 @@ function UpdateNotes({ st, toast }) {
         </div>
       ) : null}
       {upd ? (
-        <div className={showUpdate ? 'ab-note' : 'ab-release-version'}>
-          {showUpdate && <div className="ab-small">
-            {upd.count ? <strong>新增 {upd.count} 次提交</strong> : null}
-            {upd.changes?.map((change, i) => <div key={i}>{change}</div>)}
-            {upd.releases && <a href={upd.releases} target="_blank" rel="noopener noreferrer">查看变更 ↗</a>}
-          </div>}
+        <div className="release-info">
+          {showUpdate && (upd.count || upd.changes?.length || upd.releases) ? (
+            <details className="release-changes"><summary>更新内容</summary>
+              {upd.commit && <code>{upd.commit.slice(0,8)}</code>}
+              {upd.count ? <strong>新增 {upd.count} 次提交</strong> : null}
+              {upd.changes?.map((change, i) => (
+                <div key={i}>{change}</div>
+              ))}
+              {upd.releases && (
+                <a href={upd.releases} target="_blank" rel="noopener noreferrer">
+                  查看变更 ↗
+                </a>
+              )}
+            </details>
+          ) : null}
           <div className="ab-flex ab-version-actions">
-            <span>{source ? '本地源码' : upd.channel === 'development' ? '开发版通道' : upd.channel === 'canvas' ? 'Canvas 实验版' : upd.channel === 'stable' ? '稳定版通道' : '更新检查'}
-              {upd.message && ' · ' + upd.message}</span>
-            <Btn small kind="ghost" disabled={checking || installing || installed} onClick={() => refresh(true)}>
+            {upd.message && <span style={{ visibility: checking ? 'hidden' : undefined }}>{upd.message}</span>}
+            <Btn
+              small
+              disabled={checking || installing || installed}
+              onClick={() => refresh(true)}
+            >
               {checking ? '检查中…' : '检查更新'}
             </Btn>
-            {showUpdate && <Btn small kind="ghost" disabled={checking || installing} onClick={ignore}>忽略此版本</Btn>}
+            {showUpdate && (
+              <Btn small kind="ghost" disabled={checking || installing} onClick={ignore}>
+                忽略此版本
+              </Btn>
+            )}
             {showUpdate && !source && (
-              <Btn small disabled={checking || installing || installed} onClick={install}>
+              <Btn small kind="primary" trackBusy={false} disabled={checking || installing || installed} onClick={install}>
                 {installing ? '正在安装…' : upd.switchable ? '切换到开发版' : '立即更新'}
               </Btn>
             )}
           </div>
           {source && !upd.ok && upd.releases && (
-            <a href={upd.releases} target="_blank" rel="noopener noreferrer">查看变更 ↗</a>
+            <a href={upd.releases} target="_blank" rel="noopener noreferrer">
+              查看变更 ↗
+            </a>
           )}
           {source && (showUpdate || !upd.ok) && <SourceUpgrade toast={toast} />}
         </div>
       ) : null}
-      <FrameworkUpdate update={update} checkingSince={checkingSince} />
+      {update.task && <FrameworkUpdate update={update} />}
+      <small className="current-release">当前版本 {upd?.current || st.version}{upd?.currentCommit && ' · ' + upd.currentCommit.slice(0,8)}</small>
     </Fragment>
   )
 }
 
-function Overview({ st, boot, toast, go, reload, lastSyncAt, onAddBot, runState, toggleRuntime }) {
+function Overview({
+  st,
+  toast,
+  go,
+  reload,
+  lastSyncAt,
+  onAddBot,
+  reloadAccounts,
+  overviewMode = 'ambient',
+  overviewVisit = 0,
+}) {
+  const [draft, setDraft] = useState('')
+  const [compose, setCompose] = useState(false)
+  const [moodKey, setMoodKey] = useState('')
+  const ambient = overviewMode === 'ambient'
+  useEffect(() => {
+    if (compose) void reload?.()
+    setCompose(false)
+    setMoodKey('')
+  }, [overviewVisit, ambient])
   const cfg = st.config
   const moodEnabled = modOn(st, 'mood')
   const [fetchedMoodBots, setFetchedMoodBots] = useState(null)
@@ -150,7 +200,7 @@ function Overview({ st, boot, toast, go, reload, lastSyncAt, onAddBot, runState,
   const [usageRevision, resetUsageView] = useState(0)
 
   useEffect(() => {
-    if (!moodEnabled) return
+    if (ambient || !moodEnabled) return
     let alive = true
     get('/mood/bots')
       .then((res) => {
@@ -160,17 +210,21 @@ function Overview({ st, boot, toast, go, reload, lastSyncAt, onAddBot, runState,
     return () => {
       alive = false
     }
-  }, [moodEnabled, st.connections, st.mood, st.moodBots])
+  }, [ambient, moodEnabled, st.connections, st.mood, st.moodBots])
 
   const botRows = buildBotMoodRows(st, cfg, fetchedMoodBots)
   const targets = resetTargets(st.connections || [])
   const [resetReport, setResetReport] = useState([] as string[])
   const restartAll = async () => {
     if (busyKey || !targets.length) return
-    if (!(await confirmAction(
-      `重新开始全部 ${targets.length} 个机器人账号的会话（含离线账号）？旧会话将归档，记忆保留。` +
-        '成功重开的账号将清零本地 Token 用量、费用和插件占比。忙碌账号和沙盒将跳过。模型服务商已产生的账单不变。',
-    ))) return
+    if (
+      !(await confirmAction(
+        `重新开始全部 ${targets.length} 个机器人账号的会话（含离线账号）？旧会话将归档，记忆保留。` +
+          '成功重开的账号将清零本地 Token 用量、费用和插件占比。忙碌账号将跳过。模型服务商已产生的账单不变。',
+        { title: '重新开始所有会话', accept: '归档并重开', destructive: true },
+      ))
+    )
+      return
     setBusyKey('reset-all')
     setResetReport([])
     try {
@@ -185,19 +239,22 @@ function Overview({ st, boot, toast, go, reload, lastSyncAt, onAddBot, runState,
       setBusyKey('')
     }
   }
-  const handleAddBot = () => {
-    if (typeof onAddBot === 'function') onAddBot()
-    else go('bots')
+  const addPlugin = (search = '') => {
+    if (typeof onAddBot === 'function') onAddBot(search)
+    else go('global')
   }
   const restartSessions = async (row: BotMoodRow) => {
     if (!row.isOnline || busyKey) return
     if (
       !(await confirmAction(
-        '重新开始「' + row.displayName + '」的所有会话？旧会话将归档，' +
+        '重新开始「' +
+          row.displayName +
+          '」的所有会话？旧会话将归档，' +
           (botRows.length === 1
             ? '全部本地 Token 用量和插件占比将归零。'
             : '该机器人的本地 Token 用量和插件占比将归零，其他机器人不受影响。') +
           '模型服务商已产生的账单不变。',
+        { title: '重新开始会话', accept: '归档并重开', destructive: true },
       ))
     )
       return
@@ -219,7 +276,7 @@ function Overview({ st, boot, toast, go, reload, lastSyncAt, onAddBot, runState,
     }
   }
   const firePurpose = async (row: BotMoodRow, owner: BotOwnerOption | null) => {
-    if (!row.isOnline || !owner || cfg.debug || busyKey) return
+    if (!row.isOnline || !owner || busyKey) return
     setBusyKey('fire:' + row.key)
     try {
       const result = await post('/purpose/fire', { target: owner.target })
@@ -232,646 +289,284 @@ function Overview({ st, boot, toast, go, reload, lastSyncAt, onAddBot, runState,
   }
   const openBotMood = (row: BotMoodRow) => {
     writeStoredMoodBotKey(row.key)
-    go('mood')
+    setMoodKey(row.key)
   }
+  const selectedMood = moodKey && botRows.find(row => row.key === moodKey)
   const sessionCount = Object.keys(st.sessions || {}).filter((k) => !k.startsWith('system:')).length
+  const stats = st.stats || {}
   return (
-    <div className="ab-ov">
+    <div className="ab-ov" data-mode={overviewMode}>
       <style>{styles}</style>
-      <Stage
-        st={st}
-        version={st.version || boot?.version}
-        go={go}
-        runState={runState}
-        toggleRuntime={toggleRuntime}
-      />
-      <UpdateNotes st={st} toast={toast} />
-      {cfg.enabled ? <ModelAvailability /> : null}
-      {!cfg.enabled ? (
-        <div className="ab-note warn">机器人总开关已关闭。所有插件、聊天沙盒、定时任务和模型调用均已停止。重新开启后按原配置恢复。</div>
-      ) : null}
-      {cfg.enabled && cfg.debug ? (
-        <div className="ab-note warn">
-          当前处于调试模式。她会照常思考和回复，调试对话只出现在日志里，不会发到聊天平台或写入记忆和聊天流水。
-          <div className="ab-flex" style={{ marginTop: 6, alignItems: 'center' }}>
-            <Btn
-              small
-              kind="primary"
-              onClick={async () => {
-                const r = await post('/debug/session')
-                toast(r.message || (r.ok ? '好了' : '没建好'), r.ok ? 'ok' : 'err')
-              }}
+      {ambient ? (
+        <Companion st={st} go={go} refresh={reloadAccounts || reload} toast={toast}
+          compose={{ draft, setDraft, setCompose, open: compose, refresh: reload }}
+        />
+      ) : <Fragment>
+      {selectedMood && moodEnabled && <BotMoodDialog row={selectedMood} close={() => setMoodKey('')} />}
+      <div className="canvas-dashboard">
+        <section className="window-card version-summary">
+          <h3>版本更新</h3>
+          <UpdateNotes st={st} toast={toast} />
+        </section>
+          <div className="ab-bento-bots">
+            <Card
+              title={moodEnabled ? '机器人账号与心情' : '机器人账号'}
+              right={
+                <div className="ab-ov-bots-head">
+                  {lastSyncAt ? (
+                    <small className="ab-muted">{timeAgo(lastSyncAt) + '更新'}</small>
+                  ) : null}
+                  <Btn small onClick={() => addPlugin(platformSearch)}>添加机器人</Btn>
+                  {targets.length > 1 && (
+                    <Btn small trackBusy={false} disabled={!!busyKey} onClick={restartAll}>
+                      {busyKey === 'reset-all' ? '归档中…' : '重新开始所有会话'}
+                    </Btn>
+                  )}
+                </div>
+              }
             >
-              新建 / 打开调试会话
-            </Btn>
-            <span className="ab-muted ab-small">
-              去左侧栏「Aurabot」工作区打开它，直接在输入框里跟她说话
-            </span>
-          </div>
-        </div>
-      ) : null}
-      {cfg.enabled && cfg.debug ? (
-        <Card
-          title="调试对话"
-          desc="在这里直接跟她说话：走她的人格和工具，但不经过聊天平台、不写记忆。和左侧栏那个调试会话是同一个会话。"
-        >
-          <DebugChat toast={toast} />
-        </Card>
-      ) : null}
-      {st.outbox && st.outbox.count ? (
-        <div className="ab-note warn">{`网关还没就绪：已有 ${st.outbox.count} 条消息排队，连接后会自动补发。`}</div>
-      ) : null}
-      <div className="ab-bento">
-        <div className="ab-bento-bots">
-          <Card
-            title="机器人账号"
-            right={
-              <div className="ab-ov-bots-head">
-                {lastSyncAt ? (
-                  <small className="ab-muted">{timeAgo(lastSyncAt) + '更新'}</small>
-                ) : null}
-                {targets.length > 0 && (
-                  <Btn small disabled={!!busyKey} onClick={restartAll}>
-                    {busyKey === 'reset-all' ? '归档中…' : '重新开始所有会话'}
-                  </Btn>
-                )}
-                <Btn small kind="ghost" onClick={handleAddBot}>
-                  ＋ 添加机器人
-                </Btn>
-              </div>
-            }
-          >
-            {resetReport.length > 0 && (
-              <div className="ab-note warn" role="status">
-                {resetReport.map((message, i) => <div key={i}>{message}</div>)}
-              </div>
-            )}
-            {botRows.length === 0 ? (
-              <div className="ab-quick-empty">
-                <p className="ab-muted">暂未接入任何平台机器人。先添加适配器并登录机器人。</p>
-                <Btn small kind="primary" onClick={handleAddBot}>
-                  添加机器人
-                </Btn>
-              </div>
-            ) : (
-              <div className="ab-ov-bot-list">
-                {botRows.map((row) => {
-                  const owners = onlineOwnersForBot(cfg, row)
-                  const pickedKey = selectedOwners[row.key]
-                  const selectedOwner =
-                    owners.find((item) => item.key === pickedKey) || owners[0] || null
-                  const pokeDisabledReason = row.isDisabled
-                    ? '机器人已停用'
-                    : !row.isOnline
-                      ? '机器人当前离线'
-                      : cfg.debug
-                        ? '调试模式下不发送主动消息'
+              {resetReport.length > 0 && (
+                <div className="ab-note warn" role="status">
+                  {resetReport.map((message, i) => (
+                    <div key={i}>{message}</div>
+                  ))}
+                </div>
+              )}
+              {botRows.length === 0 ? (
+                <div className="ab-quick-empty">
+                  <p className="ab-muted">暂无机器人账号。选择「添加机器人」并配置适配器即可接入。</p>
+                </div>
+              ) : (
+                <div className="ab-ov-bot-list" data-mood={moodEnabled || undefined}>
+                  {botRows.map((row) => {
+                    const owners = onlineOwnersForBot(cfg, row)
+                    const pickedKey = selectedOwners[row.key]
+                    const selectedOwner =
+                      owners.find((item) => item.key === pickedKey) || owners[0] || null
+                    const pokeDisabledReason = row.isDisabled
+                      ? '机器人已停用'
+                      : !row.isOnline
+                        ? '机器人当前离线'
                         : !selectedOwner
-                          ? '没有在线主人私聊'
+                          ? '绑定主人后可主动私聊'
                           : ''
-                  const resetDisabledReason = row.isDisabled
-                    ? '机器人已停用'
-                    : !row.isOnline
-                      ? '机器人当前离线'
-                      : ''
-                  const moodLevel = row.mood.value
-                  const moodTitle = [
-                    `${row.displayName} · ${row.mood.label}（${moodLevel} / 100）`,
-                    row.mood.reason ? `原因：${row.mood.reason}` : '',
-                    '点击查看该机器人的详细心情与历史',
-                  ]
-                    .filter(Boolean)
-                    .join('\n')
-                  return (
-                    <div
-                      key={row.key}
-                      className="ab-ov-bot-row"
-                      data-offline={!row.isOnline || undefined}
-                    >
-                      <button
-                        type="button"
-                        className="ab-ov-bot-id"
-                        title="查看该机器人的连接配置"
-                        onClick={() => go(row.instanceId ? 'ext:' + row.instanceId : 'bots')}
+                    const resetDisabledReason = row.isDisabled
+                      ? '机器人已停用'
+                      : !row.isOnline
+                        ? '机器人当前离线'
+                        : ''
+                    const moodLevel = row.mood.value
+                    const moodTitle = [
+                      `${row.displayName} · ${row.mood.label}（${moodLevel} / 100）`,
+                      row.mood.reason ? `原因：${row.mood.reason}` : '',
+                      '点击查看该机器人的详细心情与历史',
+                    ]
+                      .filter(Boolean)
+                      .join('\n')
+                    return (
+                      <div
+                        key={row.key}
+                        className="ab-ov-bot-row"
+                        data-offline={!row.isOnline || undefined}
                       >
-                        <span className="ab-ov-bot-avatar" aria-hidden>
-                          <b>{Array.from(String(row.displayName))[0]}</b>
-                          {row.avatar ? (
-                            <img
-                              key={row.avatar}
-                              src={row.avatar}
-                              alt=""
-                              referrerPolicy="no-referrer"
-                              onError={(e) => {
-                                e.currentTarget.hidden = true
-                              }}
+                        <Button variant="plain"
+                          type="button"
+                          className="ab-ov-bot-id"
+                          title={row.displayName + ' · 查看连接配置'}
+                          aria-label={[row.displayName, row.platformText, row.statusText, '查看配置'].join(' · ')}
+                          onClick={() => go(row.instanceId ? 'ext:' + row.instanceId : 'global')}
+                        >
+                          <AccountFace row={row} />
+                          <span className="ab-ov-bot-info">
+                            <span className="ab-ov-bot-name-line">
+                              <b title={row.displayName}>{row.displayName}</b>
+                              <span
+                                className="ab-ov-bot-status"
+                                data-online={row.isOnline || undefined}
+                              >
+                                {row.statusText}
+                              </span>
+                            </span>
+                            <small>
+                              <span>
+                                {[row.instanceId?.startsWith('adapter-onebot') ? 'OneBot v11' : row.platformText,
+                                  row.platform !== 'sandbox' && row.displayId].filter(Boolean).join(' · ')}
+                              </span>
+                              <span>人格：{row.personaName}</span>
+                            </small>
+                          </span>
+                        </Button>
+                        {moodEnabled && <Button variant="plain"
+                          type="button"
+                          aria-haspopup="dialog"
+                          className="ab-ov-bot-mood"
+                          title={moodTitle}
+                          onClick={() => openBotMood(row)}
+                        >
+                          <span className="ab-ov-mood-head">
+                            <b>{row.mood.label}</b>
+                            <span className="ab-ov-mood-value">{moodLevel + ' / 100'}</span>
+                          </span>
+                          <div
+                            className="ab-ov-mood-bar"
+                            role="meter"
+                            aria-label={`${row.displayName} 的心情值`}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={moodLevel}
+                          >
+                            <i style={{ width: moodLevel + '%' }} />
+                          </div>
+                          {row.mood.reason ? (
+                            <span className="ab-ov-mood-meta">
+                              <small>{row.mood.reason}</small>
+                            </span>
+                          ) : null}
+                        </Button>}
+                        <div className="ab-ov-bot-actions">
+                          {owners.length > 1 ? (
+                            <Select
+                              ariaLabel={'选择 ' + row.displayName + ' 联系的主人'}
+                              value={selectedOwner?.key || ''}
+                              disabled={Boolean(busyKey)}
+                              width="100%"
+                              options={owners.map((owner) => ({
+                                value: owner.key,
+                                label: owner.label,
+                              }))}
+                              onChange={(key) =>
+                                setSelectedOwners((prev) => ({ ...prev, [row.key]: key }))
+                              }
                             />
                           ) : null}
-                          <i
-                            data-presence={
-                              row.isOnline ? 'online' : row.isDisabled ? 'disabled' : 'offline'
-                            }
-                          />
-                        </span>
-                        <span className="ab-ov-bot-info">
-                          <span className="ab-ov-bot-name-line">
-                            <b title={row.displayName}>{row.displayName}</b>
-                            <span
-                              className="ab-ov-bot-status"
-                              data-online={row.isOnline || undefined}
+                          <div className="ab-ov-bot-btns">
+                            <Btn
+                              small
+                              trackBusy={false}
+                              disabled={!row.isOnline || Boolean(busyKey)}
+                              title={
+                                resetDisabledReason || '归档该机器人的旧会话并重置本地 Token 统计'
+                              }
+                              onClick={() => restartSessions(row)}
                             >
-                              {row.statusText}
-                            </span>
-                          </span>
-                          <small>
-                            <span>{[row.platformText, row.displayId].filter(Boolean).join(' · ')}</span>
-                            <span>人格：{row.personaName}</span>
-                          </small>
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        className="ab-ov-bot-mood"
-                        title={moodTitle}
-                        onClick={() => openBotMood(row)}
-                      >
-                        <span className="ab-ov-mood-head">
-                          <b>{row.mood.label}</b>
-                          <span className="ab-ov-mood-value">{moodLevel + ' / 100'}</span>
-                        </span>
-                        <div
-                          className="ab-ov-mood-bar"
-                          role="meter"
-                          aria-label={`${row.displayName} 的心情值`}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={moodLevel}
-                        >
-                          <i style={{ width: Math.max(4, moodLevel) + '%' }} />
+                              {busyKey === 'reset:' + row.key ? '处理中…' : '重新开始会话'}
+                            </Btn>
+                            {row.platform !== 'sandbox' && <Btn
+                              small
+                              kind="primary"
+                              disabled={Boolean(pokeDisabledReason) || Boolean(busyKey)}
+                              title={
+                                pokeDisabledReason ||
+                                `通过 ${row.displayName} 主动找主人（${selectedOwner?.userId}）`
+                              }
+                              onClick={() => firePurpose(row, selectedOwner)}
+                            >
+                              {busyKey === 'fire:' + row.key ? '发送中…' : '主动私聊'}
+                            </Btn>}
+                          </div>
+                          {row.platform !== 'sandbox' && pokeDisabledReason ? (
+                            <small className="ab-ov-bot-reason">{pokeDisabledReason}</small>
+                          ) : null}
                         </div>
-                        {row.mood.reason ? (
-                          <span className="ab-ov-mood-meta">
-                            <small>{row.mood.reason}</small>
-                          </span>
-                        ) : null}
-                      </button>
-                      <div className="ab-ov-bot-actions">
-                        {owners.length > 1 ? (
-                          <Select
-                            ariaLabel={'选择 ' + row.displayName + ' 联系的主人'}
-                            value={selectedOwner?.key || ''}
-                            disabled={Boolean(busyKey)}
-                            width="100%"
-                            options={owners.map((owner) => ({ value: owner.key, label: owner.label }))}
-                            onChange={(key) => setSelectedOwners((prev) => ({ ...prev, [row.key]: key }))}
-                          />
-                        ) : null}
-                        <div className="ab-ov-bot-btns">
-                          <Btn
-                            small
-                            disabled={!row.isOnline || Boolean(busyKey)}
-                            title={resetDisabledReason || '归档该机器人的旧会话并重置本地 Token 统计'}
-                            onClick={() => restartSessions(row)}
-                          >
-                            {busyKey === 'reset:' + row.key ? '处理中…' : '重新开始会话'}
-                          </Btn>
-                          <Btn
-                            small
-                            kind="primary"
-                            disabled={Boolean(pokeDisabledReason) || Boolean(busyKey)}
-                            title={
-                              pokeDisabledReason ||
-                              `通过 ${row.displayName} 主动找主人（${selectedOwner?.userId}）`
-                            }
-                            onClick={() => firePurpose(row, selectedOwner)}
-                          >
-                            {busyKey === 'fire:' + row.key ? '发送中…' : '让他现在来找你'}
-                          </Btn>
-                        </div>
-                        {pokeDisabledReason ? (
-                          <small className="ab-ov-bot-reason">{pokeDisabledReason}</small>
-                        ) : null}
                       </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-            <p className="ab-quick-hint">
-              {sessionCount +
-                ' 个聊天会话都在 DSH 侧栏「Aurabot」工作区里：点开能看ta和每个人聊了什么、调了什么工具，也可以直接插话。'}
-            </p>
-          </Card>
-        </div>
-        <div className="ab-bento-usage">
-          <UsageSummary key={usageRevision} st={st} go={go} />
-        </div>
-        <div className="ab-bento-logs">
-          <RecentLogs go={go} />
-        </div>
+                    )
+                  })}
+                </div>
+              )}
+              {sessionCount > 0 && <p className="ab-quick-hint">
+                {sessionCount +
+                  ' 个会话，可在 DSH 侧栏的「Aurabot」工作区查看记录和工具调用。'}
+              </p>}
+            </Card>
+          </div>
+        {[(stats.totalReceived ?? stats.received), (stats.totalSent ?? stats.sent)].some(count => count > 0) && (
+          <section className="window-card message-total">
+            <h3>累计消息</h3>
+            <div>
+              <span>
+                收到
+                <ValueSwap value={stats.totalReceived ?? stats.received ?? 0} />
+              </span>
+              <span>
+                发出
+                <ValueSwap value={stats.totalSent ?? stats.sent ?? 0} />
+              </span>
+            </div>
+            <MediaCounts stats={stats} />
+          </section>
+        )}
+        <UsageSummary key={usageRevision} st={st} go={go} />
       </div>
-      <ManageTools mods={st.modules || []} st={st} go={go} origin="overview" />
+      <div className="dashboard-details">
+        {cfg.enabled ? <ModelAvailability /> : null}
+        {!cfg.enabled ? (
+          <div className="ab-note warn">
+            机器人总开关已关闭。所有插件、首页对话、定时任务和模型调用均已停止。重新开启后按原配置恢复。
+          </div>
+        ) : null}
+        {st.outbox && st.outbox.count ? (
+          <div className="ab-note warn">{`网关还没就绪：已有 ${st.outbox.count} 条消息排队，连接后会自动补发。`}</div>
+        ) : null}
+      </div>
+      </Fragment>}
     </div>
   )
 }
 
-function stageSlides(st) {
-  const cfg = st.config
-  const fallback = cfg.persona?.current || ''
-  const rows = (st.connections || []).filter(
-    (row) => row.instanceId !== sandboxAdapterId && isAccountEnabled(row),
-  )
-  if (!rows.length) return [{ key: 'default', persona: fallback, row: null }]
-  return rows.map((row) => {
-    return { key: JSON.stringify([row.instanceId, row.platform, row.id]), persona: fallback, row }
-  })
-}
-
-function slideState(cfg, row, runState) {
-  if (!cfg.enabled) return { state: 'off', text: '休息中', presence: 'resting' }
-  if (!row)
-    return {
-      state: runState?.cls || 'err',
-      text: runState?.text || '没有机器人在线',
-      presence: runState?.cls === 'ok' ? 'online' : 'offline',
-    }
-  if (row.stage === 'connected')
-    return cfg.debug
-      ? { state: 'warn', text: '在线 · 调试', presence: 'debug' }
-      : { state: 'ok', text: '在线', presence: 'online' }
-  if (row.stage === 'connecting')
-    return { state: 'warn', text: STATUS_TEXT[row.status] || '连接中', presence: 'debug' }
-  return {
-    state: 'err',
-    text: row.reason || STATUS_TEXT[row.status] || '未连接',
-    presence: 'offline',
-  }
-}
-
-function Stage({ st, version, go, runState, toggleRuntime }) {
-  const cfg = st.config
-  const s = st.stats || {}
-  const personas = st.personas || []
-  const slides = stageSlides(st)
-  const count = slides.length
-  const [picked, pick] = useState(0)
-  const [paused, setPaused] = useState(false)
-  const [dragOffset, setDragOffset] = useState(0)
-  const [dragging, setDragging] = useState(false)
-  const [direction, setDirection] = useState(1)
-  const dragRef = useRef(
-    null as { id: number; startX: number; startY: number; moved: boolean } | null,
-  )
-  const suppressClickRef = useRef(false)
-  const wheelAtRef = useRef(0)
-  const at = ((picked % count) + count) % count
-  const step = (delta: number) => {
-    if (count < 2) return
-    setDirection(delta >= 0 ? 1 : -1)
-    pick((i) => (((i + delta) % count) + count) % count)
-  }
-  useEffect(() => {
-    if (
-      count < 2 ||
-      paused ||
-      dragging ||
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    )
-      return
-
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'hidden') return
-      setDirection(1)
-      pick((i) => (i + 1) % count)
-    }, 6500)
-    return () => clearInterval(timer)
-  }, [at, count, paused, dragging])
-  const onLeadPointerDown = (e: any) => {
-    if (count < 2) return
-    if (e.pointerType === 'mouse' && e.button !== 0) return
-    if (e.target?.closest?.('.ab-stage-nav')) return
-    dragRef.current = { id: e.pointerId, startX: e.clientX, startY: e.clientY, moved: false }
-    suppressClickRef.current = false
-  }
-  const onLeadPointerMove = (e: any) => {
-    const current = dragRef.current
-    if (!current || current.id !== e.pointerId) return
-    const dx = e.clientX - current.startX
-    const dy = e.clientY - current.startY
-    if (!current.moved) {
-      if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) return
-      current.moved = true
-      setDragging(true)
-      e.currentTarget.setPointerCapture?.(e.pointerId)
-    }
-    setDragOffset(Math.max(-96, Math.min(96, dx)))
-  }
-  const finishDrag = (e: any, cancelled = false) => {
-    const current = dragRef.current
-    if (!current || current.id !== e.pointerId) return
-    const dx = e.clientX - current.startX
-    const moved = current.moved
-    dragRef.current = null
-    if (moved) {
-      e.currentTarget.releasePointerCapture?.(e.pointerId)
-      suppressClickRef.current = true
-      if (!cancelled && Math.abs(dx) >= 40) step(dx < 0 ? 1 : -1)
-    }
-    setDragging(false)
-    setDragOffset(0)
-  }
-  const onLeadWheel = (e: any) => {
-    if (count < 2) return
-    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || Math.abs(e.deltaX) < 24) return
-    e.preventDefault?.()
-    const now = Date.now()
-    if (now - wheelAtRef.current < 260) return
-    wheelAtRef.current = now
-    step(e.deltaX > 0 ? 1 : -1)
-  }
-  const onStageKeyDown = (e: any) => {
-    if (count < 2) return
-    if (e.key === 'ArrowLeft') {
-      e.preventDefault?.()
-      step(-1)
-    } else if (e.key === 'ArrowRight') {
-      e.preventDefault?.()
-      step(1)
-    }
-  }
-  const slide = slides[at]
-  const row = slide.row
-  const name = personas.find((p) => p.id === slide.persona)?.name || slide.persona || 'AuraBot'
-  const look = slideState(cfg, row, runState)
-
-  const ownPortrait = !row?.avatar && (slide.persona === cfg.persona?.current || !slide.persona)
-  const fallback = '/aurabot/api/avatar?default=1'
-  const portrait = row?.avatar || (slide.persona
-    ? '/aurabot/api/persona/look/image?id=' + encodeURIComponent(slide.persona)
-    : fallback)
-  const rows = slides.map((item) => item.row).filter(Boolean)
-  const online = rows.filter((item) => item.stage === 'connected').length
+function MediaCounts({ stats }) {
+  const counts = [stats.voice, stats.stickers, stats.images, stats.videos]
+  if (!counts.some((count) => count > 0)) return null
   return (
-    <section
-      className="ab-stage"
-      aria-label="机器人概况"
-      aria-roledescription={count > 1 ? '轮播' : undefined}
-      onPointerEnter={() => setPaused(true)}
-      onPointerLeave={() => setPaused(false)}
-      onFocus={() => setPaused(true)}
-      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setPaused(false)}
-      onKeyDown={onStageKeyDown}
-    >
-      <div className="ab-stage-top">
-        <div
-          className="ab-stage-lead"
-          data-swipeable={count > 1 || undefined}
-          data-dragging={dragging || undefined}
-          title={count > 1 ? '左右拖动或滑动切换机器人' : undefined}
-          onPointerDown={onLeadPointerDown}
-          onPointerMove={onLeadPointerMove}
-          onPointerUp={(e) => finishDrag(e, false)}
-          onPointerCancel={(e) => finishDrag(e, true)}
-          onWheel={onLeadWheel}
-        >
-          <div
-            className="ab-stage-id"
-            key={slide.key}
-            data-dir={direction < 0 ? 'prev' : 'next'}
-            style={
-              dragOffset
-                ? { transform: `translateX(${dragOffset}px)`, animation: 'none' }
-                : undefined
-            }
-            aria-live={paused ? 'polite' : 'off'}
-          >
-            <button
-              type="button"
-              className="ab-stage-portrait"
-              data-default={(ownPortrait && !st.avatar?.custom) || undefined}
-              title={row ? '打开这个机器人的配置' : '打开人格设置'}
-              aria-label={
-                row ? '打开「' + name + '」所在机器人的配置' : '打开「' + name + '」的人格设置'
-              }
-              onClick={() => {
-                if (suppressClickRef.current) {
-                  suppressClickRef.current = false
-                  return
-                }
-                go(row?.instanceId ? 'ext:' + row.instanceId : 'character')
-              }}
-            >
-              <span>
-                <b aria-hidden>{Array.from(String(name))[0]}</b>
-                <img
-                  key={portrait}
-                  src={portrait}
-                  alt=""
-                  draggable={false}
-                  referrerPolicy="no-referrer"
-                  onError={(e) => {
-                    const img = e.currentTarget
-                    if (img.getAttribute('src') !== fallback) img.src = fallback
-                    else img.style.display = 'none'
-                  }}
-                />
-              </span>
-              <i data-presence={look.presence} aria-hidden />
-            </button>
-            <div className="ab-stage-who">
-              <span className="ab-stage-eyebrow">
-                {row
-                  ? [platformLabel(row.platform), accountName(row, rows)]
-                      .filter(Boolean)
-                      .join(' · ')
-                  : version
-                    ? 'AuraBot v' + version
-                    : 'AuraBot'}
-              </span>
-              <h1>{name}</h1>
-              <p className="ab-stage-line">
-                <span className="ab-stage-state" data-state={look.state} title={look.text}>
-                  <i aria-hidden />
-                  {look.text}
-                </span>
-                <span>
-                  {rows.length
-                    ? online + ' / ' + rows.length + ' 个平台账号在线'
-                    : '还没接入平台账号'}
-                </span>
-              </p>
-            </div>
-          </div>
-          {count > 1 && (
-            <div className="ab-stage-nav">
-              <button
-                type="button"
-                className="ab-stage-arrow"
-                aria-label="上一个机器人"
-                title="上一个机器人"
-                onClick={() => step(-1)}
-              >
-                ‹
-              </button>
-              <div className="ab-stage-dots" role="tablist" aria-label="切换机器人">
-                {slides.map((item, i) => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={i === at}
-                    aria-label={'第 ' + (i + 1) + ' 个机器人'}
-                    data-running={(i === at && !paused && !dragging) || undefined}
-                    onClick={() => {
-                      setDirection(i >= at ? 1 : -1)
-                      pick(i)
-                    }}
-                  />
-                ))}
-              </div>
-              <button
-                type="button"
-                className="ab-stage-arrow"
-                aria-label="下一个机器人"
-                title="下一个机器人"
-                onClick={() => step(1)}
-              >
-                ›
-              </button>
-              <span className="ab-stage-counter" aria-hidden>
-                {at + 1} / {count}
-              </span>
+    <div className="media-counts">
+      <span>今日发出</span>
+      {[
+        ['语音', stats.voice],
+        ['表情包', stats.stickers],
+        ['图片', stats.images],
+        ['视频', stats.videos],
+      ].map(([label, amount]) => (
+        <span key={label}>
+          {label} {(amount || 0).toLocaleString()}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+function Companion({ st, go, compose, refresh, toast }) {
+  const persona = st.config.persona?.current
+  const name = st.personas?.find(row => row.id === persona)?.name || 'AuraBot'
+  const stats = st.stats || {}
+  const chat = st.homeChat ?? homeConversation(st)
+  async function resumeChat() {
+    try {
+      const result = await post('/save', conversationPatch())
+      if (!result?.ok) throw Error(result?.message || '启用首页对话失败，请稍后重试。')
+      await refresh?.()
+    } catch (error) {
+      toast(error.message, 'err')
+    }
+  }
+  return (
+    <section className="companion">
+      <CompanionChat compose={compose} name={name} enabled={st.config.enabled}
+        chat={chat} resumeChat={resumeChat}>
+        <div className="ab-stage-lead">
+          {stats.activity ? <Activity stats={stats} /> : (
+            <div className="companion-line">
+              <blockquote>
+                <span>共收到 <b>{(stats.totalReceived ?? stats.received ?? 0).toLocaleString()}</b> 条消息，</span>{' '}
+                <span>发出 <b>{(stats.totalSent ?? stats.sent ?? 0).toLocaleString()}</b> 条。</span>
+              </blockquote>
             </div>
           )}
         </div>
-        {toggleRuntime ? (
-          <div className="ab-stage-controls">
-            <label className="ab-stage-switch">
-              <span>
-                <b>机器人总开关</b>
-                <small>{cfg.enabled ? '按配置运行插件和平台账号' : '已停止运行，仅保留管理面板'}</small>
-              </span>
-              <Switch
-                on={cfg.enabled}
-                title="机器人总开关"
-                onChange={(v) => toggleRuntime('enabled', v)}
-              />
-            </label>
-            <label className="ab-stage-switch">
-              <span>
-                <b>调试日志</b>
-                <small>{cfg.debug ? '回复只进日志，不发出' : '关闭'}</small>
-              </span>
-              <Switch on={cfg.debug} title="调试日志" onChange={(v) => toggleRuntime('debug', v)} />
-            </label>
-          </div>
-        ) : null}
-      </div>
-      <div className="ab-stage-foot">
-        <dl className="ab-stage-stats" aria-label="今日消息">
-          <div data-major>
-            <dt>今天收到</dt>
-            <dd>
-              <Counter value={s.received || 0} />
-            </dd>
-          </div>
-          <div data-major>
-            <dt>今天发出</dt>
-            <dd>
-              <Counter value={s.sent || 0} delay={40} />
-            </dd>
-          </div>
-          {[
-            ['语音', s.voice],
-            ['表情包', s.stickers],
-            ['图片', s.images],
-            ['视频', s.videos],
-          ].map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{(value || 0).toLocaleString()}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
+      </CompanionChat>
+      <footer aria-hidden={compose.open || undefined} inert={compose.open ? true : undefined}>
+        <MediaCounts stats={stats} />
+      </footer>
     </section>
   )
 }
 
-function Counter({ value, delay = 0 }) {
-  const [shown, show] = useState(value)
-  useEffect(() => {
-    if (
-      !window.requestAnimationFrame ||
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      show(value)
-      return
-    }
-    let frame = 0
-    const start = performance.now() + delay
-    const tick = (now) => {
-      const t = Math.min(1, Math.max(0, (now - start) / 450))
-      show(Math.round(value * (t === 1 ? 1 : 1 - 2 ** (-10 * t))))
-      if (t < 1) frame = requestAnimationFrame(tick)
-    }
-    frame = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frame)
-  }, [value, delay])
-  return <strong>{shown.toLocaleString()}</strong>
-}
-
-function RecentLogs({ go }) {
-  const [items, setItems] = useState(null)
-  useEffect(() => {
-    let alive = true
-    let lastSnap = ''
-    const load = () =>
-      get('/logs?limit=8&level=info').then((r) => {
-        if (!alive) return
-        const next = r.entries || []
-        const snap = JSON.stringify(next)
-        if (snap !== lastSnap) {
-          lastSnap = snap
-          setItems(next)
-        }
-      })
-    load()
-
-    const t = setInterval(() => document.visibilityState !== 'hidden' && load(), 5000)
-    return () => {
-      alive = false
-      clearInterval(t)
-    }
-  }, [])
-  return (
-    <Card
-      className="ab-ov-logs-card"
-      title="最近动态"
-      right={
-        <Btn kind="ghost" small onClick={() => go('logs')}>
-          全部日志 →
-        </Btn>
-      }
-    >
-      {items === null ? (
-        <Empty text="加载中…" />
-      ) : items.length === 0 ? (
-        <Empty text="还没有动静" />
-      ) : (
-        <div className="ab-ov-logs-shell">
-          <div className="ab-logs ab-ov-logs-list">
-            {items
-              .slice()
-              .reverse()
-              .map((e, i) => (
-                <LogLine key={i} e={e} />
-              ))}
-          </div>
-        </div>
-      )}
-    </Card>
-  )
-}
-
-export { Overview, UpdateNotes, RecentLogs }
+export { Overview, UpdateNotes }

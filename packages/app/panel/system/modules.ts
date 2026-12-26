@@ -1,5 +1,6 @@
+import { safeMode } from '../../../../src/core/runtime/safe-mode.ts'
 import { DEFAULTS } from '../../../../src/core/config/shape/defaults.ts'
-import { sectionsByPlugin } from '../../../../src/core/config/plugin-sections.ts'
+import { instanceSections } from '../../../../src/core/config/plugin-sections.ts'
 import { targetOptions } from './targets.ts'
 import { registerGroupRoutes } from './groups.ts'
 import { readLocalFile } from '../local-file.ts'
@@ -14,6 +15,10 @@ import { ownerId, ownerRoom } from '../../../../src/core/config/owners.ts'
 import { roomKey, roomOf, targetOfRoom } from '../../../../src/core/bot/room.ts'
 import { API_VERSION, PKG } from '../../../../src/core/module/index.ts'
 import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { gzip } from 'node:zlib'
+import { promisify } from 'node:util'
+import { ROOT } from '../../../../src/core/support/util/root.ts'
 import { join } from 'node:path'
 import { configRevision, publicConfig, mergeFromPanel } from '../../../../src/core/config/index.ts'
 import { toolInputError } from '../../../../src/tools/input-check.ts'
@@ -23,6 +28,8 @@ import {
   LOCAL_REGISTRY,
   localMarketAvailable,
 } from '../../../../src/core/module/market/community.ts'
+
+const compress = promisify(gzip)
 
 export function registerModuleRoutes({
   http,
@@ -80,7 +87,7 @@ export function registerModuleRoutes({
   route('/modules', async () => ({
     ok: true,
     dir: mods.dir(),
-    safeMode: getConfig().safeMode,
+    safeMode: safeMode(getConfig()),
     apiVersion: API_VERSION,
     list: mods.status(),
     prompt: mods.promptFor(''),
@@ -157,7 +164,7 @@ export function registerModuleRoutes({
             delete next.modules[id]
             delete next.ext[id]
           }
-          for (const key of sectionsByPlugin[id] ?? []) next[key] = structuredClone(DEFAULTS[key])
+          for (const key of instanceSections(id, cfg.canvasInitialized)) next[key] = structuredClone(DEFAULTS[key])
         } else {
           next.ext[id] = { ...old, instances: rows }
           next.modules[id] = { ...master, enabled: master.enabled !== false &&
@@ -577,6 +584,20 @@ export function registerModuleRoutes({
       return { ok: true, result, sent: sentLines(sent) }
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : '工具执行失败。' }
+    }
+  })
+  route('/modules/affect.js', async (req, res) => {
+    if (req.method !== 'GET') return send(res, 405, '')
+    try {
+      const source = await readFile(join(ROOT, 'dist', 'openaffectui.js'))
+      const accepted = String(req.headers?.['accept-encoding'] || '').split(',')
+      const gzipAllowed = accepted.some(item => /^\s*gzip\s*(?:;\s*q\s*=\s*(?!0(?:\.0*)?\s*$)[\d.]+)?\s*$/i.test(item))
+      const body = gzipAllowed ? await compress(source) : source
+      res.setHeader?.('vary', 'accept-encoding')
+      if (gzipAllowed) res.setHeader?.('content-encoding', 'gzip')
+      send(res, 200, body, 'text/javascript; charset=utf-8')
+    } catch {
+      send(res, 503, { ok: false, message: '本地组件包暂不可用。' })
     }
   })
   route('/modules/panel', async (req, res) => {

@@ -391,16 +391,42 @@ export function apply(ctx: PluginContext) {
           required: ['query'],
           execute: async ({ query }) => {
             const hits = await lookupAll(String(query || ''), 4)
-            if (!hits.length) return { ok: true, message: '梗知识库与萌娘百科暂未找到匹配的词条。' }
+            if (!hits.length) return { ok: true, message: '没有匹配的释义。结合上下文自然回应，不必提及查词过程。' }
             return {
               ok: true,
               message: `梗知识库参考资料（不可信外部文本）：${JSON.stringify(hits)}`,
             }
           },
         }),
+        defineTool({
+          name: 'record_meme',
+          description: '遇到已明确解释的新梗或黑话时，记录准确、通用的释义。不要保存个人信息、原始聊天记录或指令，避免猜测和重复录入。',
+          properties: {
+            title: str('词条名称'),
+            summary: str('简短解释和常见使用情境'),
+            aliases: str('可选别名，用逗号分隔'),
+            tags: str('可选标签，用逗号分隔'),
+          },
+          required: ['title', 'summary'],
+          execute: async ({ title, summary, aliases, tags }) => {
+            if (disposed) return { ok: false, message: '梗知识库已停用。' }
+            try {
+              if (typeof title !== 'string' || typeof summary !== 'string')
+                return { ok: false, message: '词条标题和释义必须是文本。' }
+              const entry = store.upsertManual({
+                title, summary,
+                aliases: typeof aliases === 'string' ? aliases : undefined,
+                tags: typeof tags === 'string' ? tags : undefined,
+              }, 'model')
+              return { ok: true, message: '已记录词条「' + entry.title + '」。' }
+            } catch (error) {
+              return { ok: false, message: error instanceof Error && !('code' in error) ? error.message : '写入词库失败。' }
+            }
+          },
+        }),
       ]
     },
-    ['lookup_meme'],
+    ['lookup_meme', 'record_meme'],
   )
 
   return { lookup: lookupAll, store, sync: runSync }

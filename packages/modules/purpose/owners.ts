@@ -112,7 +112,6 @@ export function openOwnerChannel(
       !ctx.chat.backgroundScope && boundPersona(ctx.root.config, target) === binding) &&
     ctx.root.config.enabled &&
     inRange(ctx.root.config.adapterRanges?.[bot.id], target.type, target.id) &&
-    !ctx.root.config.debug &&
     accountSettings(ctx.root.config, { ...target, selfId: self }).enabled &&
     !ctx.chat.muted(roomKey(target)) &&
     ctx.get<RoomTimeline>('room-timeline')?.enabled() === true &&

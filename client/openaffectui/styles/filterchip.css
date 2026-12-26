@@ -1,0 +1,4 @@
+:where(.ab-root) .fchip { display: inline-flex; align-items: center; gap: 6px; min-block-size: 32px; padding-inline: 12px; border: 0; border-radius: 999px; background: var(--oa-soft); color: var(--oa-text); font: inherit; font-size: var(--oa-fs-md); cursor: pointer; transition: background-color 0.2s var(--oa-ease); }
+:where(.ab-root) .fchip:hover { background: var(--oa-soft-2); }
+:where(.ab-root) .fchip:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+:where(.ab-root) .fchip svg { color: var(--oa-muted); }

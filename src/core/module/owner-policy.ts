@@ -10,8 +10,15 @@ export {
   groupSettingsKey,
   isGroupSettingsId,
   planGroupSettings,
-  readSettings,
 } from '../../chat/policy/rules/group-settings.ts'
+import { readSettings as inspectSettings } from '../../chat/policy/rules/group-settings.ts'
+
+// 旧版社区指令使用这两个只读字段展示会话限制。运行时只有根过滤器能决定放行。
+export function readSettings(...args: Parameters<typeof inspectSettings>) {
+  const result = inspectSettings(...args)
+  const state = { ...result.state, response_mode: result.state.chat_whitelisted ? 'chat' : 'off', passive_memory: false }
+  return { ...result, state }
+}
 export { DEFAULT_GROUP_POLICY, policyFor } from '../../chat/policy/rules/group.ts'
 export { changePermissions, privatePermissionCatalog } from '../../chat/policy/rules/permission.ts'
 export { isChatId } from '../bot/id.ts'

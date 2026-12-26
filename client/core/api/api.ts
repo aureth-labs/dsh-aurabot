@@ -100,7 +100,7 @@ const panelGet = (p, opts) => {
           : r.status === 401
             ? 'DSH 会话未通过认证，请重新打开 DSH 控制台后重试。'
             : '请求被拒绝，请检查 DSH 会话、访问地址和代理设置。'
-        return done({ ok: false, code: 'AUTH', message: API + p + ' 返回 HTTP ' + r.status + '。' + reason })
+        return done({ ok: false, code: 'AUTH', reason, message: API + p + ' 返回 HTTP ' + r.status + '。' + reason })
       }
       if (r.status === 404)
         return done({

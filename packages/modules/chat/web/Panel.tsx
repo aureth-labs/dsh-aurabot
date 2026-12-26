@@ -1,4 +1,6 @@
 import * as React from 'react'
+import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../../../client/openaffectui/ui/Button.tsx'
 import { useState } from 'react'
 import styles from './panel.css'
 import {
@@ -45,10 +47,6 @@ function Group({ draft, setDraft, st }) {
     setEditing('')
   }
   if (editing) {
-    const [, kind, id] = JSON.parse(editing)
-    const group = draft.group
-    const mode = group.disabledGroups?.includes(id) ? '不响应'
-      : group.moduleOnlyGroups?.includes(id) ? '仅模块' : '允许 AI 聊天'
     return (
       <div className="ab-grid ab-chat-settings">
         <style>{styles}</style>
@@ -62,14 +60,6 @@ function Group({ draft, setDraft, st }) {
             删除独立配置
           </Btn>
         </div>
-        {kind !== 'private' && (
-          <div className="ab-note">
-            群响应模式：{mode}。{mode !== '允许 AI 聊天' && '本页的 AI 设置暂不生效。'}
-            平台准入和群响应模式请在「会话限制」中调整。
-            {Object.keys(group.overrides?.[id] || {}).length > 0 &&
-              '此群另有旧版设置，删除独立配置后旧值仍生效，可在「会话限制 → 群聊」清除。'}
-          </div>
-        )}
         <ChatSettingsForm perRoom draft={roomSettings(draft, editing)} setDraft={update} />
       </div>
     )
@@ -116,9 +106,9 @@ function Group({ draft, setDraft, st }) {
                 placeholder={directory.loading ? '正在读取…' : options.length ? '选择群聊、频道或私聊' : '暂无可用会话'} />
             </div>
             <Btn small disabled={directory.loading} onClick={directory.refresh}>刷新</Btn>
-            <button type="submit" className="ab-btn primary" disabled={!key}>
+            <Button variant="plain" type="submit" className="ab-btn primary" disabled={!key}>
               {key && Object.hasOwn(profiles, key) ? '编辑会话' : '添加会话'}
-            </button>
+            </Button>
           </form>
           {directory.message && <small role="alert">{directory.message}</small>}
           {Object.keys(profiles).length > 0 && <p className="ab-muted ab-small">删除后请保存设置。该会话将恢复共用设置，聊天记录会保留。</p>}
@@ -171,7 +161,7 @@ function ChatSettingsForm({ draft, setDraft, perRoom = false }) {
               title: '聊起来后继续回应',
             })}
           </Row>
-          <Row label="旁听查看概率" hint="群里出现新的公开话题时，按此概率交给主模型决定是否参与。">
+          <Row label="主动接话概率" hint="群里出现新的公开话题时，按此概率交给主模型决定是否参与。">
             {f.percent('group.interjectChance')}
           </Row>
           <Row
@@ -222,7 +212,7 @@ function ChatSettingsForm({ draft, setDraft, perRoom = false }) {
           <Row label="免打扰" hint="开启时段内，群里只有主人的消息能触发回复。">
             <div className="ab-quiet-period">
               <div className="ab-time-pair">
-                <input
+                <FieldControl
                   className="ab-input"
                   type="time"
                   aria-label="免打扰开始时间"
@@ -231,7 +221,7 @@ function ChatSettingsForm({ draft, setDraft, perRoom = false }) {
                   onChange={(e) => setDraft(setPath(draft, 'group.guestQuietFrom', e.target.value))}
                 />
                 <span className="ab-muted ab-small">至</span>
-                <input
+                <FieldControl
                   className="ab-input"
                   type="time"
                   aria-label="免打扰结束时间"
@@ -287,16 +277,6 @@ function ChatSettingsForm({ draft, setDraft, perRoom = false }) {
             {f.range('chat.maxInputWaitSec', 30, 90, 1, (v) => v + ' 秒')}
           </Row>
           <Row
-            label="多步骤回复"
-            hint="选择何时发送各生成步骤的正文。每个 <message> 仍是单独一条消息，<br/> 在消息内换行。显式标记的工具前回复会先发。"
-          >
-            {f.select('chat.everyStep', [
-              { value: false, label: '结束时一起发' },
-              { value: 'auto', label: '自动（工具步骤合并）' },
-              { value: true, label: '按步骤发送' },
-            ])}
-          </Row>
-          <Row
             label="相邻步骤去重阈值"
             hint="按步骤发送时比较前后两步正文的字面相似度。达到阈值就保留后一步。默认 0.45，越高越少合并，设为 1 仅去掉完全重复的内容。"
           >
@@ -317,7 +297,7 @@ function ChatSettingsForm({ draft, setDraft, perRoom = false }) {
           label="不主动说话的时段"
           hint="暂停主动插话和继续接话；被 @ 等仍按规则回复，模块不受影响。起止相同表示不限制。"
         >
-          <input
+          <FieldControl
             className="ab-input sm"
             aria-label="不主动说话的开始小时"
             type="number"
@@ -334,7 +314,7 @@ function ChatSettingsForm({ draft, setDraft, perRoom = false }) {
             }
           />
           <span className="ab-muted">点 到</span>
-          <input
+          <FieldControl
             className="ab-input sm"
             aria-label="恢复主动说话的小时"
             type="number"
@@ -368,13 +348,6 @@ function ChatSettingsForm({ draft, setDraft, perRoom = false }) {
           {f.sw('chat.seedHistory')}
         </Row>,
         <Row
-          key="rt"
-          label="只有思考时重新请求正文"
-          hint="普通对话只有思考、没有正文且未调用工具时，再请求一次回复，可能额外消耗 Token。不会发送思考内容。"
-        >
-          {f.sw('chat.retryEmptyReply')}
-        </Row>,
-        <Row
           key="tt"
           label="一轮最多等多久（分钟）"
           hint="模型或工具卡住时，超过这么多分钟就强制放开，后面的消息正常开新一轮；不然会一直哑着。填 0 不兜底。默认 30"
@@ -383,43 +356,14 @@ function ChatSettingsForm({ draft, setDraft, perRoom = false }) {
         </Row>,
       ])}
       {more(
-        '群管理与本机工具',
+        '文件与媒体',
         [
-          <Row key="ot" label="群里的本机工具" hint="选择谁可以在本群聊天时使用工具。">
-            {f.choices('group.ownerTools', [
-              { value: 'off', label: '谁都不行' },
-              { value: 'owner', label: '管理员及主人（权限 ≥ 4）' },
-              {
-                value: 'members',
-                label: '任何人',
-                desc: '群成员可读取本群上传的文件。管理员及主人可使用本机命令和文件工具。',
-              },
-            ])}
-          </Row>,
-
-          draft.group.ownerTools && draft.group.ownerTools !== 'off' ? (
-            <Row
-              key="og2"
-              label="工具只在这些群生效"
-              hint="一行一个群号；留空 = 白名单里所有群都生效"
-            >
-              {f.list('group.ownerToolsGroups', { placeholder: '100200300' })}
-            </Row>
-          ) : null,
-        ].filter(Boolean),
-      )}
-      {more(
-        '发文件',
-        [
-          <Row key="fe" label="允许发文件" hint="关了之后ta不能发任何本机文件。">
-            {f.sw('files.enabled')}
-          </Row>,
           <Row label="单条消息最多接收的图片数（张）">
             {f.num('media.maxImages', { min: 1, max: 16 })}
           </Row>,
           !perRoom && <Row key="cache" label="缓存平台媒体" hint="图片和语音保存到本机，沉默时也可稍后查看。关闭后停止新增和读取，原缓存到期清理。">{f.sw('media.cacheEnabled')}</Row>,
           !perRoom && <Row key="large" label="同时缓存视频和附件" hint="仍受单文件上限限制。">{f.sw('media.cacheLarge')}</Row>,
-          !perRoom && <Row key="hours" label="媒体保留时间（小时）" hint="默认 12 小时，容量不足时可能提前清理。">{f.num('media.cacheHours', { min: 6, max: 720 })}</Row>,
+          !perRoom && <Row key="hours" label="媒体保留时间（小时）" hint="默认 6 小时，容量不足时可能提前清理。">{f.num('media.cacheHours', { min: 6, max: 720 })}</Row>,
           !perRoom && <Row key="gb" label="每个登录账号的缓存容量（GB）">{f.num('media.cacheGB', { min: 1, max: 1024 })}</Row>,
           !perRoom && (
             <Row
@@ -430,13 +374,6 @@ function ChatSettingsForm({ draft, setDraft, perRoom = false }) {
               {f.num('files.maxMB', { min: 1, max: 2048 })}
             </Row>
           ),
-          <Row
-            key="dir"
-            label="额外允许的目录"
-            hint="一行一个完整路径。聊天工作区里的文件一直允许，不用写；留空 = 只能发工作区里的"
-          >
-            {f.list('files.dirs', { placeholder: 'D:\\Aurabot\\要发的文件' })}
-          </Row>,
         ].filter(Boolean),
       )}
     </div>

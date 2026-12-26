@@ -100,10 +100,11 @@ export const Config = Schema.object({
   personaId: Schema.string().title('人格卡 ID').description('留空时沿用上级人格或默认绑定'),
 })
 export const name = '人格'
-export const usage = '选择或编辑人格卡，设置机器人在对话中使用的名字和人格内容。停用后不注入该人格的提示词。'
+export const usage = '选择当前分组使用的人格。人格卡和默认人格可在控制台的「人格管理」中编辑。'
 export function apply(ctx: PluginContext) {
   const selected = ctx.config?.personaId?.trim()
   ctx.chat.providePolicy({ personaId: selected || null })
+  if (ctx.inRootGroup === false || ctx.instanceId?.startsWith('persona@')) return {}
   ctx.prompt.section('appearance',
     '【人设参考图】严禁调用文件读取、搜索或终端工具去查看你自己的人格设定文件或本地人设图；仅当你确实需要核对自己的外貌设定（例如对方发图询问画里是不是你或询问外貌细节）时，才按需调用 aura-tool-persona_view_reference_images（未提供时先加载 persona） 读取当前人格参考图，普通闲聊和表情包不要调用。',
   )

@@ -194,7 +194,7 @@ test('异步读取订阅目标期间撤销来源的分组权限，旧请求不�
   assert.deepEqual(delivered, [['qq', '1']])
 })
 
-test('失败重试保留账号和目标，过期、停用、取消与调试状态阻断投递', async (t) => {
+test('失败重试保留账号和目标，过期、停用与取消状态阻断投递', async (t) => {
   const { ctx, origin, send, bots, start, delivered } = fixture(t)
   const sendMessage = bots[0].sendMessage
   bots[0].sendMessage = async () => {
@@ -211,11 +211,11 @@ test('失败重试保留账号和目标，过期、停用、取消与调试状�
   assert.equal((await send('expired', { source: origin, expiresAt: 1 })).ok, false)
   assert.equal((await send('aborted', { source: origin }, AbortSignal.abort())).ok, false)
   ctx.root.config.debug = true
-  assert.equal((await send('debug', { source: origin })).ok, false)
+  assert.equal((await send('debug', { source: origin })).ok, true)
   ctx.root.config.enabled = false
   ctx.root.config.debug = false
   assert.equal((await send('disabled', { source: origin })).ok, false)
-  assert.deepEqual(delivered, [['qq', '1']])
+  assert.deepEqual(delivered, [['qq', '1'], ['qq', '1']])
 })
 test('同名玩家按来源隔离，私聊和群独立，退订后旧任务不能继续投递', async (t) => {
   const { ctx, origin, delivered } = fixture(t)

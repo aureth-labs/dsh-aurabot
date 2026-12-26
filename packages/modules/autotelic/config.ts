@@ -100,10 +100,6 @@ export const config = Schema.object({
     .default(false)
     .title('允许写用户模块')
     .description('模块在宿主进程内运行，可以访问当前系统账户能够读取的文件。'),
-  allowPython: Schema.boolean()
-    .default(false)
-    .title('允许跑 Python 脚本')
-    .description('子进程执行、超时击杀、不继承插件的敏感环境变量（白名单 env）'),
   scriptTimeoutMs: Schema.natural().min(1000).max(600000).default(120000).title('脚本超时（毫秒）'),
   takeover: Schema.boolean()
     .default(false)

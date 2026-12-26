@@ -6,7 +6,7 @@ import { clientBundleText, injectExports, PanelScript } from '../helpers/client-
 import { find, findAll } from '../helpers/panel-render.js'
 
 const CLIENT = () =>
-  injectExports(clientBundleText(), '{ panelTest: { AurabotPage, TABS, nativePages, UsageBreakdown, distribution, usageSources } }')
+  injectExports(clientBundleText(), '{ panelTest: { AurabotPage, TABS, nativePages, UsageSummary, UsageBreakdown, distribution, usageSources } }')
 
 function makeReact() {
   let slots = []
@@ -100,7 +100,8 @@ function loadPanel(tab = 'overview', archived = [], failures = []) {
             { id: 'root', label: '全局设置', parentId: null, enabled: true, order: 0 },
             { id: 'work', label: '工作机器人', parentId: 'root', enabled: false, order: 0 },
             { id: 'sub', label: '海外功能', parentId: 'work', enabled: true, order: 0 },
-          ], instances: [],
+            { id: 'services', label: '服务', parentId: 'root', enabled: true, order: 1, sharedRoot: true },
+          ], instances: [{ id: 'speech', moduleId: 'voice', instance: '', groupId: 'services', order: 0 }],
         },
         '/panel/bootstrap': minimalBoot,
         '/panel/state': minimalSt,
@@ -187,7 +188,7 @@ function loadPanel(tab = 'overview', archived = [], failures = []) {
     const raw = comp ? panelTest[comp](props || {}) : panelTest.AurabotPage()
     return { raw, tree: expand(raw) }
   }
-  return { panelTest, render, calls, timeouts }
+  return { panelTest, render, calls, timeouts, env }
 }
 
 const text = (node) =>
@@ -238,6 +239,7 @@ const minimalSt = {
   persona: { current: 'dafeiyu', dataOwner: 'dafeiyu' },
   modules: [
     { id: 'logger', name: '日志', enabled: true, running: 'builtin', usage: '按 **级别** 筛选' },
+    { id: 'adapter-sandbox', name: '聊天沙盒', enabled: true, configured: true, running: 'builtin', kind: 'adapter' },
     ...['persona', 'chat', 'llm'].map((id) => ({
       id,
       name: id,
@@ -334,13 +336,31 @@ test('AurabotPage 首帧（!ready 骨架）：不抛异常、返回元素树、�
   assert.match(text(tree), /正在读取面板/, '骨架帧要有加载占位文案')
 })
 
+test('直达全局设置时状态先返回、配置后返回也能完成挂载，不访问保存请求', async () => {
+  const p = loadPanel('global')
+  const fetch = p.env.fetch
+  let release
+  const waiting = new Promise(resolve => { release = resolve })
+  p.env.fetch = async (url, opts) => {
+    if (url.endsWith('/panel/config')) await waiting
+    return fetch(url, opts)
+  }
+  p.render()
+  await flush()
+  assert.ok(p.calls.some(call => call.url.endsWith('/panel/state')))
+  release()
+  await flush()
+  assert.match(text(p.render().tree), /重置全部数据/)
+  assert.ok(!p.calls.some(call => call.url.endsWith('/save')))
+})
+
 test('DSH 认证短暂失效后无需刷新即可自动进入面板', async () => {
   const panel = loadPanel('overview', [], [{ path: '/panel/bootstrap', status: 401 }])
   panel.render()
   await flush()
   panel.timeouts.at(-1)()
   await flush()
-  assert.match(text(panel.render().tree), /机器人账号/)
+  assert.ok(find(panel.render().tree, n => n.props?.['aria-label'] === '首页聊天输入'))
 })
 
 test('DSH 持续拒绝时停止自动重试，显示状态码并可手动恢复', async () => {
@@ -357,7 +377,7 @@ test('DSH 持续拒绝时停止自动重试，显示状态码并可手动恢复'
     assert.doesNotMatch(text(tree), /当前身份没有打开|正在读取面板/)
     find(tree, (n) => n.type === 'button' && text(n) === '重试').props.onClick()
     await flush()
-    assert.match(text(panel.render().tree), /机器人账号/)
+    assert.ok(find(panel.render().tree, n => n.props?.['aria-label'] === '首页聊天输入'))
     assert.equal(panel.calls.filter(c => c.url.endsWith(path)).length, 4)
   }
 })
@@ -375,27 +395,51 @@ async function readyPanel(tab, archived = []) {
   return panel.render().tree
 }
 
-test('AurabotPage 就绪后展示概览账号与总开关', async () => {
-  const tree = await readyPanel('overview')
-  const content = text(tree)
-  assert.doesNotMatch(content, /正在读取面板/)
-  assert.match(content, /机器人账号/)
-  assert.match(content, /机器人总开关/)
+test('首页默认直接聊天，切换运行概览后显示总开关和账号', async () => {
+  const panel = loadPanel('overview')
+  panel.render()
+  await flush()
+  const { tree } = panel.render()
+  assert.equal(find(tree, n => n.props?.['aria-label'] === '首页聊天输入').props.disabled, false)
+  assert.doesNotMatch(text(tree), /正在读取面板|机器人总开关|调试对话|机器人账号/)
+  find(tree, n => n.props?.['aria-label'] === '切换到运行概览仪表盘').props.onClick()
+  const dashboard = panel.render().tree
+  assert.match(text(dashboard), /机器人账号/)
+  assert.match(text(dashboard), /机器人总开关/)
 })
 
-test('侧栏收纳最后一个入口后隐藏空分组，移出后恢复原位置', async () => {
-  const groups = (tree) => findAll(tree, (n) => n.props?.['data-group'])
-  const names = (tree) => groups(tree).map((n) => n.props['data-group'])
-  const original = await readyPanel('overview')
-  assert.ok(!names(original).includes('平台'))
-  const platform = groups(original).find((n) => n.props['data-group'] === '服务')
-  const ids = findAll(platform, (n) => n.props?.['data-tab']).map((n) => n.props['data-tab'])
-  assert.ok(ids.length > 0)
-  const hidden = await readyPanel('overview', ids)
-  assert.deepEqual(names(hidden), names(original).filter((name) => name !== '服务'))
-  const count = find(hidden, (n) => n.props?.className === 'v2-archive-count')
-  assert.equal(text(count), String(ids.length))
-  assert.deepEqual(names(await readyPanel('overview', ids.slice(1))), names(original))
+test('首页对话在旧配置停用或缺失时提供原地恢复，无需进入插件配置', async () => {
+  const sandbox = minimalSt.modules.find(m => m.id === 'adapter-sandbox')
+  const original = { ...sandbox }
+  try {
+    Object.assign(sandbox, { running: null, enabled: false })
+    const stopped = await readyPanel('overview')
+    assert.equal(find(stopped, n => n.props?.['aria-label'] === '首页聊天输入').props.disabled, true)
+    assert.match(text(stopped), /首页对话已停用。启用对话/)
+    assert.doesNotMatch(text(stopped), /重新连接聊天沙盒/)
+    sandbox.configured = false
+    const missing = await readyPanel('overview')
+    assert.match(text(missing), /启用对话/)
+    assert.doesNotMatch(text(missing), /聊天沙盒|查看配置|自动连接/)
+    assert.equal(find(missing, n => n.props?.['data-tab'] === 'ext:adapter-sandbox'), null)
+  } finally {
+    Object.assign(sandbox, original)
+  }
+})
+
+test('旧收纳偏好不再隐藏服务分组中的插件入口', async () => {
+  for (const archived of [[], ['voice'], []]) {
+    const panel = loadPanel('folder:services', archived)
+    panel.render()
+    await flush()
+    panel.render()
+    await flush()
+    const { tree } = panel.render()
+    const group = find(tree, n => n.props?.['data-folder'] === 'services')
+    assert.ok(find(group, n => n.props?.['data-tab'] === 'folder:services'))
+    assert.ok(find(tree, n => n.props?.['aria-label'] === '停用分组'))
+    assert.ok(find(group, n => n.props?.['data-tab'] === 'voice'))
+  }
 })
 
 test('指令详情和旧指令链接共用控制台的管理功能入口，保留独立编辑页和两个管理标签', async () => {
@@ -487,23 +531,25 @@ test('根目录和失效的分组链接都不会显示可修改根目录的工�
 
 test('关键页面在外壳内渲染各自的正文', async () => {
   for (const [tab, expected] of Object.entries({
-    appearance: '实时预览',
-    logs: '跟随最新',
+    appearance: '主题配色',
+    logs: '实时更新',
     global: '重置全部数据',
     about: '鸣谢与许可',
-    overview: '机器人账号',
+    overview: '共收到',
     bots: '添加机器人',
     access: '平台权限',
     voice: '说话（文字转语音）',
     memory: '记忆条目',
     manage: '聊天命令',
-    connect: '聊天会话放在哪',
+    connect: '会话工作区',
     group: '群聊通用设置',
     character: '新建人格',
-    model: '群聊默认模型',
+    model: '分组模型',
   })) {
     const tree = await readyPanel(tab)
     assert.ok(text(tree).includes(expected), tab + ' 应渲染 ' + expected)
+    if (tab === 'global') assert.match(text(tree), /群聊默认模型/)
+    if (tab === 'model') assert.doesNotMatch(text(tree), /群聊默认模型/)
   }
 })
 
@@ -534,6 +580,50 @@ test('TABS 每个 id 都在 body 映射里有落点（防「映射到不存在�
   }
 })
 
+test('今日没有数据时不画空饼图，自定义切回近七天首帧不混用数据', async () => {
+  const page = loadPanel()
+  const plots = node => findAll(node, el => el.props?.['data-ui'] === 'breakdown')
+  const button = (node, label) => find(node, el => el.type === 'button' && text(el) === label)
+  const slice = (name, tokens) => ({
+    totalTokens: tokens, promptTokens: tokens, completionTokens: 0, runs: tokens > 0 ? 1 : 0,
+    byModule: [{ key: name, totalTokens: tokens, runs: 1 }], chatParts: { history: tokens, output: 0 },
+    byDay: [{ key: 'today', totalTokens: tokens }],
+  })
+  const weekly = slice('一周的插件', 700)
+  const custom = slice('自定义范围的插件', 123)
+  const ranges = { today: slice('空记录', 0), yesterday: slice('昨天的插件', 500), last7: weekly, all: weekly }
+  const calls = []
+  Object.assign(page.env, {
+    fetch: async url => {
+      calls.push(url)
+      const current = url.includes('range=custom') ? custom : weekly
+      return { status: 200, ok: true, json: async () => ({ ok: true, ranges, current }) }
+    },
+  })
+  const render = () => page.render('UsageSummary', { st: {}, go: () => {} }).tree
+  render()
+  await flush()
+  const today = render()
+  assert.equal(plots(today).length, 0)
+  assert.match(text(today), /所选时段还没有用量记录/)
+  button(today, '昨日').props.onClick()
+  const yesterday = render()
+  assert.match(text(yesterday), /昨天的插件/)
+  assert.equal(plots(yesterday).length, 3)
+  assert.equal(calls.length, 1)
+  button(yesterday, '自定义').props.onClick()
+  const loading = render()
+  assert.doesNotMatch(text(loading), /昨天的插件/)
+  await flush()
+  const other = render()
+  assert.match(text(other), /自定义范围的插件/)
+  button(other, '近 7 天').props.onClick()
+  const week = render()
+  assert.match(text(week), /一周的插件/)
+  assert.doesNotMatch(text(week), /自定义范围的插件|123 Token/)
+  assert.equal(calls.filter(url => url.includes('range=7')).length, 1)
+})
+
 test('概览用量图保留所有来源，扇区合并后占比守恒，空数据不产生无效坐标', () => {
   const p = loadPanel()
   const rows = Array.from({ length: 13 }, (_, i) => ({
@@ -551,7 +641,10 @@ test('概览用量图保留所有来源，扇区合并后占比守恒，空数�
     totals: { promptTokens: 9000, cachedTokens: 8000, completionTokens: 1000, runs: 91 },
     rows, hitRate: '88.9%',
   })
-  assert.match(text(tree), /plugin-12/)
+  assert.match(text(tree), /更多（9）/)
+  assert.doesNotMatch(text(tree), /plugin-12/)
+  assert.equal(result.items.at(-1).key, 'plugin-12')
+  assert.equal(result.items.at(-1).arc, result.arcs.at(-1))
   assert.match(text(tree), /88.9%/)
   assert.match(text(tree), /91 次调用/)
   const empty = p.render('UsageBreakdown', { totals: {}, rows: [], hitRate: '—' })

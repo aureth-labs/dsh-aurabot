@@ -170,6 +170,8 @@ interface AuraContext {
 
   readonly signal: AbortSignal
   readonly instanceId: string
+  /** 当前插件实例是否直接放在全局设置所在的根分组。 */
+  readonly inRootGroup: boolean
   /** 配置实例的持久身份。未挂载到 Canvas 的临时上下文可能没有映射。 */
   readonly instanceUuid?: string
   readonly id: string
@@ -183,12 +185,25 @@ interface AuraContext {
       mode: 'light' | 'dark'
       colors: string
       dots: string
+      artwork?: { d: string; fill: string }[]
       styles?: Partial<
         Record<
           | 'sidebar'
           | 'sidebarHeader'
           | 'breadcrumb'
           | 'card'
+          | 'dialog'
+          | 'button'
+          | 'segments'
+          | 'distribution'
+          | 'deck'
+          | 'disclosure'
+          | 'feedback'
+          | 'pending'
+          | 'retry'
+          | 'steps'
+          | 'value'
+          | 'pointerLight'
           | 'activeEntry'
           | 'headerDecoration'
           | 'breadcrumbDecoration',
@@ -409,24 +424,6 @@ interface AuraContext {
     executablePath(): string
     launch<B = ManagedBrowser>(options?: object): Promise<B>
     touch(page: object): void
-  } | null
-  readonly python: {
-    ensureUv(options?: { executable?: string; signal?: AbortSignal }): Promise<string>
-    detect(options?: {
-      executable?: string
-      userSite?: boolean
-      modules?: string[]
-      force?: boolean
-    }): { path: string; version: string; modules: Record<string, boolean> } | null
-    prepare(
-      directory: string,
-      options?: {
-        version?: string
-        uv?: string
-        env?: Record<string, string>
-        signal?: AbortSignal
-      },
-    ): Promise<string>
   } | null
   readonly ffmpeg: {
     path(): string

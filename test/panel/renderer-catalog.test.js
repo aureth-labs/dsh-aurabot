@@ -2,6 +2,16 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { loadPanel, find, text } from '../helpers/panel-render.js'
 import { rendererInfo } from '../../src/core/module/kernel/renderers.ts'
+import { accountServicePreview } from '../../client/tabs/manage/renderers.ts'
+
+test('账号专用服务只有绑定信息一致时可以折叠，保留原始名称供查看', () => {
+  const names = ['voice-source/["qq","adapter@1"]', 'face-table/["qq","adapter@1"]']
+  assert.deepEqual(accountServicePreview(names), ['voice-source', 'face-table'])
+  assert.equal(names[0], 'voice-source/["qq","adapter@1"]')
+  assert.equal(accountServicePreview([...names, 'face-table/["qq","adapter@2"]']), undefined)
+  assert.equal(accountServicePreview(['database', 'foo/bar']), undefined)
+  assert.equal(accountServicePreview(['foo/[bad]']), undefined)
+})
 
 test('XML 目录按实例合并私聊、群和频道能力，忽略不支持的目标类型', () => {
   const bots = ['first', 'second'].map((id) => ({

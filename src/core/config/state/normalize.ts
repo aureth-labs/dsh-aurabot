@@ -1,6 +1,7 @@
 import { timeZoneId } from '../../support/time/time-zone.ts'
 import { normalizeVolcanoCloneModel } from '../shape/volcano.ts'
 import { normalizeRanges } from '../../bot/adapter-range.ts'
+import { normalizeAdapterChats } from '../adapter-chat.ts'
 import { isPluginImageProvider } from '../shape/imagegen.ts'
 import { LEGACY_SATORI_PLATFORMS } from './satori-platform.ts'
 import { migratePermissions, fileGrants } from '../permissions.ts'
@@ -165,7 +166,7 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
   c.timeZone = timeZoneId(c.timeZone)
   const minutes = Number(c.modelAlerts?.minutes)
   c.modelAlerts = {
-    enabled: c.modelAlerts?.enabled === true,
+    enabled: c.modelAlerts?.enabled !== false,
     minutes: Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440 ? minutes : 60,
   }
   c.chatModels = normalizeChatModels(c.chatModels)
@@ -205,7 +206,10 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
   c.browser.idleMinutes = num(c.browser.idleMinutes, 10, 1, 1440)
   c.browser.enableSearchTools = bool(c.browser.enableSearchTools, true)
   c.update = { channel: c.update?.channel === 'stable' ? 'stable' : 'development' }
-  c.files.enabled = bool(c.files.enabled, true)
+  // 新配置默认允许发送。兼容旧档案的显式禁用，升级时不扩大本机文件的可访问范围。
+  // 发送仍需通过文件权限、路径范围和平台能力检查，不再受旧版单独开关影响。
+  c.files.enabled = true
+  c.files.folderEnabled = bool(c.files.folderEnabled, true)
   const legacyDownloadLimit = isObj(raw?.security) ? raw.security.downloadMaxMB : undefined
   const configuredLimit = isObj(raw?.files) ? raw.files.maxMB : undefined
   c.files.maxMB = num(
@@ -225,8 +229,8 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
     .slice(0, 20)
   const g = c.group
   Reflect.deleteProperty(g, 'privateCommandsEnabled')
-  g.disabledGroups = channelIdList(g.disabledGroups)
-  g.moduleOnlyGroups = channelIdList(g.moduleOnlyGroups)
+  Reflect.deleteProperty(g, 'disabledGroups')
+  Reflect.deleteProperty(g, 'moduleOnlyGroups')
   delete (c as RawConfig).wakeWords
   delete (g as RawConfig).wakeWords
   delete (g as RawConfig).interests
@@ -271,7 +275,7 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
   g.ownerBrief.groups = channelIdList(g.ownerBrief.groups)
 
   g.ownerTools = ['members', 'owner'].includes(g.ownerTools) ? g.ownerTools : 'off'
-  g.ownerToolsGroups = channelIdList(g.ownerToolsGroups)
+  Reflect.deleteProperty(g, 'ownerToolsGroups')
   c.memory.adaptStyle = c.memory.adaptStyle !== false
   c.voice.autoChance = num(c.voice.autoChance, 0, 0, 1)
   c.voice.autoMaxChars = num(c.voice.autoMaxChars, 80, 1, BIG)
@@ -413,7 +417,7 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
     ? c.stickers.collectWho
     : 'trusted'
   delete (c.stickers as RawConfig).collectMode
-  c.stickers.maxPerHour = num(c.stickers.maxPerHour, 20, 0, BIG)
+  c.stickers.maxPerHour = num(c.stickers.maxPerHour, 5, 0, BIG)
   c.stickers.maxLibrary = num(c.stickers.maxLibrary, 300, 1, BIG)
   c.stickers.maxSide = num(c.stickers.maxSide, 1024, 80, 4096)
 
@@ -473,7 +477,7 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
   c.chat.seedHistory = bool(c.chat.seedHistory, true)
   c.chat.seedHistoryCount = num(c.chat.seedHistoryCount, 20, 1, BIG)
 
-  c.chat.everyStep = typeof c.chat.everyStep === 'boolean' ? c.chat.everyStep : 'auto'
+  c.chat.everyStep = 'auto'
 
   const dupRaw = c.chat.dupSimilarity as unknown
   c.chat.dupSimilarity =
@@ -483,7 +487,7 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
         ? Math.min(1, Math.max(0, Number(dupRaw)))
         : 0.45
   delete c.chat['rescueFromThinking']
-  c.chat.retryEmptyReply = bool(c.chat.retryEmptyReply, true)
+  delete (c.chat as RawConfig).retryEmptyReply
   c.chat.thinkingGuard = { enabled: bool(c.chat.thinkingGuard?.enabled, true) }
   c.chat.replyMarker = { enabled: bool(c.chat.replyMarker?.enabled, false) }
 
@@ -548,7 +552,10 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
   for (const k of Object.keys(DEFAULT_TIER_DAYS))
     c.memory.tierDays[k] = Math.round(num(c.memory.tierDays[k], DEFAULT_TIER_DAYS[k], 0, BIG))
 
-  c.memory.passiveGroups = channelIdList(c.memory.passiveGroups)
+  // 老版 commands 在生成批量确认摘要时直接调用 .includes()。仅提供空快照，绝不加载或保存旧名单。
+  Object.defineProperty(c.memory, 'passiveGroups', {
+    value: Object.freeze([]), configurable: true, enumerable: false, writable: true,
+  })
   const keepUnset = rawMemory.keepChatlogDays === 0 && !rawMemory.keepChatlogSet
   c.memory.keepChatlogDays = keepUnset ? 7 : num(c.memory.keepChatlogDays, 7, -1, 3650)
   c.memory.keepChatlogSet = true
@@ -951,13 +958,6 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
     m.useBuiltin = bool(m.useBuiltin, false)
   }
   if (!isObj(c.ext)) c.ext = {}
-  const previousPython = c.ext.autotelic?.pythonBin
-  if (typeof previousPython === 'string') {
-    if (previousPython.trim() && c.ext.python?.executable === undefined) {
-      c.ext.python = { ...c.ext.python, executable: previousPython.trim() }
-    }
-    delete c.ext.autotelic.pythonBin
-  }
   const satori = c.ext['adapter-satori']
   if (isObj(satori)) {
     const migrate = (settings, botId, inherited = '') => {
@@ -1002,6 +1002,7 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
   delete c.ext['group-roles']
   delete c.modules['group-roles']
   c.adapterRanges = normalizeRanges(c.adapterRanges)
+  c.adapterChat = normalizeAdapterChats(c.adapterChat)
   delete (c as RawConfig).pluginFilters
   delete (c as RawConfig).toolLoading
   c.safeMode = bool(c.safeMode, false)

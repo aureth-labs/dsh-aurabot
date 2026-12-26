@@ -1,0 +1,14 @@
+/* SleepBar. No borders and no inset shadows: stages are told apart by tint (and by the legend). */
+:where(.ab-root) .sleepbar { margin: 0; display: flex; flex-direction: column; gap: var(--oa-s2); inline-size: 100%; }
+:where(.ab-root) .sleepbar-chart { display: flex; flex-direction: column; gap: var(--oa-s1); }
+:where(.ab-root) .sleepbar-track { position: relative; block-size: 40px; border-radius: 10px; background: var(--oa-soft-2); overflow: hidden; }
+:where(.ab-root) .sleepbar-seg { position: absolute; inset-block: 0; min-inline-size: 2px; }
+:where(.ab-root) .sleepbar-seg[data-stage='awake'], :where(.ab-root) .sleepbar-sw[data-stage='awake'] { background: color-mix(in srgb, var(--oa-busy) 62%, var(--oa-panel)); }
+:where(.ab-root) .sleepbar-seg[data-stage='light'], :where(.ab-root) .sleepbar-sw[data-stage='light'] { background: color-mix(in srgb, var(--oa-accent) 24%, var(--oa-panel)); }
+:where(.ab-root) .sleepbar-seg[data-stage='rem'], :where(.ab-root) .sleepbar-sw[data-stage='rem'] { background: color-mix(in srgb, var(--oa-accent) 52%, var(--oa-panel)); }
+:where(.ab-root) .sleepbar-seg[data-stage='deep'], :where(.ab-root) .sleepbar-sw[data-stage='deep'] { background: color-mix(in srgb, var(--oa-accent) 92%, var(--oa-text)); }
+:where(.ab-root) .sleepbar-times { display: flex; justify-content: space-between; gap: var(--oa-s3); color: var(--oa-muted); font-size: var(--oa-fs-sm); font-variant-numeric: tabular-nums; }
+:where(.ab-root) .sleepbar-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--oa-s2) var(--oa-s4); color: var(--oa-muted); font-size: var(--oa-fs-sm); }
+:where(.ab-root) .sleepbar-legend li { display: inline-flex; align-items: center; gap: var(--oa-s2); }
+:where(.ab-root) .sleepbar-sw { display: inline-block; flex: none; inline-size: 14px; block-size: 14px; border-radius: 4px; }
+:where(.ab-root) .sleepbar-note { color: var(--oa-text); font-weight: 500; }

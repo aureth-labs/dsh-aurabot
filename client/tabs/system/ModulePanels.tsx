@@ -1,11 +1,18 @@
+import { CATEGORY_LABEL, marketCategories } from './market-categories.ts'
+import { isLocalSandboxPage } from '../../core/ui/page-url.ts'
+import { ThemeArtwork } from '../../core/ui/ThemeArtwork.tsx'
+import { pluginInstanceValues } from './required-fields.ts'
 import { VoiceInstance } from '../../../packages/modules/voice/web/Instance.tsx'
-import { GalleryPanel } from '../../../packages/modules/gallery/Panel.tsx'
+import { ScopedModel } from '../../../packages/modules/llm/web/Panel.tsx'
+import { PersonaChoice } from '../../core/ui/PersonaChoice.tsx'
 import { SubscriptionBoard } from '../../../packages/modules/subscriptions/web/Panel.tsx'
 import { VersionDialog } from '../../core/ui/VersionDialog.tsx'
+import { PluginRequirements } from '../../core/ui/PluginRequirements.tsx'
 import { SchemaRows } from './SchemaRows.tsx'
+import { MailSetup } from './MailSetup.tsx'
 import { PersonaMarket } from './PersonaMarket.tsx'
 import { ScriptMarket } from './ScriptMarket.tsx'
-import { MarketToolbar, MarketFilters } from './MarketToolbar.tsx'
+import { MarketDate, MarketToolbar, MarketFilters } from './MarketToolbar.tsx'
 import { PluginGrid } from './PluginGrid.tsx'
 import { MarketUpdates } from './MarketUpdates.tsx'
 import { MarketDescription } from './MarketDescription.tsx'
@@ -15,6 +22,13 @@ import { Asr } from '../../../packages/modules/voice/web/Recognition.tsx'
 import { ConflictNotice } from '../../core/ui/reset-settings.ts'
 import { PluginUsage } from './plugin-usage.ts'
 import { internalFeatures } from '../../core/nav.ts'
+import { dependencyRows } from '../../core/ui/database-status.ts'
+import { Disclosure } from '../../core/ui/Disclosure.tsx'
+import { Deck } from '../../core/ui/Deck.tsx'
+import { MarketProgress, MarketStatus, useMarketCatalog, useMarketProgress } from './MarketStatus.tsx'
+import { PieBreakdown } from '../../core/ui/PieBreakdown.tsx'
+import { StepProgress, ValueSwap } from '../../core/ui/Progress.tsx'
+import { motionAllowed, playMotion } from '../../core/ui/interaction.ts'
 import { confirmAction, confirmRemoval } from '../../core/ui/dialog.ts'
 import {
   Schema,
@@ -25,17 +39,21 @@ import {
 import { SatoriAccount } from '../overview/satori-account.ts'
 import { SchemaField, fieldVisible } from './schema-field.ts'
 import React, { useState, useEffect, useRef, useMemo } from '../../core/ui/react.ts'
+import { FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../openaffectui/ui/Button.tsx'
 import { API, get, panelGet, post } from '../../core/api/api.ts'
+import { Affect, useAffect, usePanelStyle } from '../../openaffectui/panel.ts'
 import { copy, setPath } from '../../core/ui/format.ts'
 import { pluginSettingsTab, PanelBoundary } from '../../core/nav.ts'
-import { Btn, Card, Empty, Range, Row, Seg, Select, Switch, cx, h } from '../../core/ui/ui.ts'
+import { Btn, Card, Empty, Pending, Range, RetryNotice, Row, Seg, Select, Switch, cx, h } from '../../core/ui/ui.ts'
 
 const MOD_STATE = (m) => {
   if (m.safeSkipped) return { cls: 'dim', text: '安全模式，没加载' }
   if (!m.enabled) return { cls: 'dim', text: '关着' }
+  if (m.serviceState === 'inactive') return { cls: 'warn', text: '数据库服务未启用' }
   if (m.running && m.serviceState)
     return m.serviceState === 'ready'
-      ? { cls: 'ok', text: '最近一次调用成功' }
+      ? { cls: 'ok', text: '服务已就绪' }
       : {
           cls: m.serviceState === 'failed' ? 'err' : 'warn',
           text:
@@ -94,12 +112,12 @@ function ModuleRow({ m, st, draft, setModules, toast, reload, changePlugin, go }
       action === '卸载' ? '卸载好了' : m.builtin ? '副本删掉了，现在用内置的' : '删掉了',
     )
   }
-  const what = [
-    m.tools.length ? '工具：' + m.tools.join('、') : '',
-    m.commands.length ? '命令：' + m.commands.map((c) => '/' + c).join(' ') : '',
-  ]
-    .filter(Boolean)
-    .join('　')
+  const capabilities = [
+    { label: '服务', rows: m.services?.filter(name => name !== 'database-backend') },
+    { label: '工具', rows: m.tools },
+    { label: '指令', rows: m.commands },
+    { label: 'XML 渲染器', rows: m.renderers?.components },
+  ].filter(item => item.rows?.length)
   const errs = (m.error ? [{ label: '加载', message: m.error }] : []).concat(m.errors || [])
   return (
     <div className="ab-mod">
@@ -126,7 +144,11 @@ function ModuleRow({ m, st, draft, setModules, toast, reload, changePlugin, go }
           ) : null}
         </div>
         {m.description ? <div className="ds">{m.description}</div> : null}
-        {what ? <div className="what">{what}</div> : null}
+        {capabilities.length > 0 && <Disclosure className="what"
+          label={capabilities.map(({ label, rows }) => label + ' ' + rows.length).join(' · ')}
+          children={() => capabilities.map(({ label, rows }) => (
+            <div key={label}><b>{label}</b> {rows.join('、')}</div>
+          ))} />}
         {errs.length ? (
           <div className="ab-note err" style={{ marginTop: 6 }}>
             <div style={{ cursor: 'pointer' }} onClick={() => setOpen(!open)}>
@@ -154,6 +176,7 @@ function ModuleRow({ m, st, draft, setModules, toast, reload, changePlugin, go }
           <Btn small onClick={() => go(pluginSettingsTab(m.id, m.kind, st))}>
             去设置
           </Btn>
+          {m.databaseApi && <Btn small onClick={() => go('database')}>查看数据表</Btn>}
           {m.hasUser && (
             <details className="ab-module-actions">
               <summary>更多操作</summary>
@@ -255,18 +278,6 @@ const CAP_LABEL = {
   'plugin-internals': '使用插件内部接口',
 }
 
-const CATEGORY_LABEL = {
-  adapter: '适配器',
-  service: '服务',
-  platform: '逛平台',
-  social: '聊天互动',
-  prompt: '系统提示词',
-  creative: '创作',
-  desktop: '桌面',
-  manage: '管理',
-  tool: '工具',
-}
-
 const capText = (m) => (m.capabilities || []).map((c) => CAP_LABEL[c] || c)
 
 const marketTimeOf = (m, mode) => {
@@ -299,13 +310,6 @@ const sortMarketModules = (list, mode) => {
   return arr
 }
 
-function marketCategories(m) {
-  const categories: string[] = []
-  if (m.kind === 'adapter' || m.kind === 'service') categories.push(m.kind)
-  if (m.category && !categories.includes(m.category)) categories.push(m.category)
-  return categories
-}
-
 function marketAuthor(m): string {
   for (const value of [m.author, m.owner]) {
     const login = typeof value === 'string' ? value.trim().replace(/^@/, '') : ''
@@ -331,24 +335,8 @@ function Market(props) {
   ]
   return (
     <div className="ab-grid ab-market">
-      <div className="ab-market-tabs" role="tablist" aria-label="市场切换">
-        {tabs.map((tab) => {
-          const active = section === tab.value
-          return (
-            <button
-              key={tab.value}
-              type="button"
-              role="tab"
-              id={'market-tab-' + tab.value}
-              aria-selected={active}
-              aria-controls={'market-panel-' + tab.value}
-              className={cx('ab-market-tab', active && 'on')}
-              onClick={() => setSection(tab.value)}
-            >
-              {tab.label}
-            </button>
-          )
-        })}
+      <div className="ab-page-tabs">
+        <Seg sliding tabs={{ label: '市场切换', id: 'market' }} value={section} options={tabs} onChange={setSection} />
       </div>
       <div role="tabpanel" id={'market-panel-' + section} aria-labelledby={'market-tab-' + section}>
         {section === 'personas' ? (
@@ -364,14 +352,13 @@ function Market(props) {
 }
 
 function PluginMarket({ st, toast, reload, go }) {
-  const [data, setData] = useState(null)
+  const { data, loading, load, active: inMarket } = useMarketCatalog('/modules/community')
   const [updateList, setUpdateList] = useState(null)
   const [busy, setBusy] = useState('')
-  const [prog, setProg] = useState(null)
+  const { progress: prog, stale } = useMarketProgress(!!busy, load)
   const [q, setQ] = useState('')
   const [author, setAuthor] = useState('')
   const search = useRef(null)
-  const inMarket = useRef(false)
   const query = marketQuery(q)
   const activeAuthor = (query.author || author).toLowerCase()
   const selectAuthor = (login: string) => {
@@ -381,84 +368,17 @@ function PluginMarket({ st, toast, reload, go }) {
   }
   const [show, setShow] = useState('all')
   const [cat, setCat] = useState('')
-  const [sort, setSort] = useState('hot')
-  const [loading, setLoading] = useState(false)
-  const requestId = useRef(0)
-  const load = async (force?) => {
-    const id = ++requestId.current
-    setLoading(true)
-    try {
-      const result = await panelGet('/modules/community' + (force ? '?force=1' : ''), {
-        timeout: 25000,
-      })
-      if (id === requestId.current) setData(result)
-    } catch (error) {
-      if (id === requestId.current)
-        setData({
-          ok: false,
-          message: error instanceof Error ? error.message : '请检查网络连接',
-        })
-    } finally {
-      if (id === requestId.current) setLoading(false)
-    }
+  const searchMarket = (query: string) => {
+    setAuthor('')
+    setCat('')
+    setShow('all')
+    setQ(query)
+    requestAnimationFrame(() => {
+      search.current?.focus({ preventScroll: true })
+      search.current?.scrollIntoView({ block: 'nearest' })
+    })
   }
-  useEffect(() => {
-    inMarket.current = true
-    load()
-    return () => {
-      inMarket.current = false
-    }
-  }, [])
-
-  useEffect(() => {
-    let was = false
-    const tick = () =>
-      get('/modules/community/progress').then((r) => {
-        const now = r.progress || null
-        setProg(now)
-        if (was && !now) load()
-        was = Boolean(now)
-      })
-    const t = setInterval(tick, busy ? 300 : 1000)
-    tick()
-    return () => clearInterval(t)
-  }, [busy])
-  const percent =
-    prog && prog.total ? Math.min(100, Math.round((prog.received / prog.total) * 100)) : 0
-  const stageText = () => {
-    if (prog.stage === 'index') return '读取模块列表…'
-    if (prog.stage === 'install') return '解压安装…'
-    if (prog.stage === 'start') return '启动模块…'
-    return '下载中 ' + (prog.total ? percent + '%' : Math.round(prog.received / 1024) + ' KB')
-  }
-  const progText = (word) => (prog ? stageText() : word + '中…')
-  const STAGE_BAR = { index: 10, install: 90, start: 95 }
-  const progBar = prog ? (
-    <div className="ab-card" style={{ marginBottom: 12 }}>
-      <div className="ab-flex" style={{ justifyContent: 'space-between' }}>
-        <b>{'正在安装「' + (prog.name || prog.id) + '」'}</b>
-        <span className="ab-muted ab-small">{stageText()}</span>
-      </div>
-      <div
-        style={{
-          height: 6,
-          borderRadius: 3,
-          background: 'var(--ab-foam-2)',
-          marginTop: 8,
-          overflow: 'hidden',
-        }}
-      >
-        <div
-          style={{
-            height: '100%',
-            width: (STAGE_BAR[prog.stage] || Math.max(12, 10 + percent * 0.8)) + '%',
-            background: 'var(--ab-sea)',
-            transition: 'width 150ms',
-          }}
-        />
-      </div>
-    </div>
-  ) : null
+  const [sort, setSort] = useState('updated')
   const openSettings = (m, state = st) => {
     const module = state.modules?.find((item) => item.id === m.id)
     return go(pluginSettingsTab(m.id, module?.kind || m.kind, state))
@@ -570,7 +490,7 @@ function PluginMarket({ st, toast, reload, go }) {
     update: list.filter((m) => m.update).length,
   }
   const canHot = !stats.failed && source.some((m) => Number(m.downloads) > 0)
-  const effectiveSort = sort === 'hot' && !canHot ? 'default' : sort
+  const effectiveSort = sort === 'hot' && !canHot ? 'updated' : sort
   const timeMode = effectiveSort === 'latest' || effectiveSort === 'updated' ? effectiveSort : ''
   const filtered = list.filter(
     (m) =>
@@ -582,66 +502,42 @@ function PluginMarket({ st, toast, reload, go }) {
   )
   const updatedAtLabel = formatMarketUpdatedAt(data?.generatedAt)
   const missingTimes = timeMode ? shown.filter((m) => !marketTimeOf(m, timeMode)).length : 0
-  const dateTextOf = (m) => {
-    const t = marketTimeOf(m, timeMode || 'latest')
-    return t ? new Date(t).toISOString().slice(0, 10) : ''
+  const repoUrl = m => {
+    const source = String(m.source || '')
+      .replace(/^https:\/\/raw\.githubusercontent\.com\/([\w.-]+\/[\w.-]+)\//i, 'https://github.com/$1/blob/')
+      .replace(/^(https:\/\/github\.com\/[\w.-]+\/[\w.-]+)\/raw\//i, '$1/blob/')
+    return /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/blob\/[^?#\s]+\/package\.json$/i.test(source) ? source : ''
   }
-  const repoUrl = (m) => (/^https?:\/\//i.test(String(m.source || '')) ? m.source : '')
   const num = (n) =>
     Number(n) >= 10000
       ? (Number(n) / 10000).toFixed(1).replace(/\.0$/, '') + ' 万'
       : String(Number(n) || 0)
   const card = (m) => {
     const settings = m.installed ? () => openSettings(m) : null
-    const note = [m.foreign ? '有同名的自己写的文件夹，不会覆盖' : '', m.blocked]
+    const showDependency = m.requirements?.some(row => row.missing) && m.blocked?.startsWith('要先装：')
+    const note = [m.foreign ? '有同名的本地插件，不会覆盖' : '', showDependency ? '' : m.blocked]
       .filter(Boolean)
       .join(' · ')
     const url = repoUrl(m)
     const displayName = m.name || m.id
     const login = marketAuthor(m)
     const category = CATEGORY_LABEL[marketCategories(m)[0]]
-    const title = url ? (
-      <a
-        href={url}
-        target="_blank"
-        rel="noreferrer"
-        title="查看插件的 package.json"
-        style={{ color: 'inherit', textDecoration: 'none' }}
-      >
-        {displayName}
-      </a>
-    ) : (
-      displayName
-    )
     return (
       <div key={m.id} className="ab-card">
         <div className="ab-market-byline">
-          <h3>{title}</h3>
+          <h3>{displayName}</h3>
           {m.update && (
             <span className="ab-badge" title={'已安装 v' + m.installed}>可更新</span>
           )}
           {login && (
-            <button type="button" className="ab-market-author" title={'@' + login}
+            <Button variant="plain" type="button" className="ab-market-author" title={'@' + login}
               aria-label={'筛选作者 ' + login} onClick={() => selectAuthor(login)}>
               @{login}
-            </button>
+            </Button>
           )}
         </div>
         {m.description ? <MarketDescription source={m.description} /> : null}
-        {!!m.provides?.length && (
-          <div className="ab-flex" style={{ flexWrap: 'wrap', gap: 4 }}>
-            {m.provides.map(name => (
-              <button key={name} type="button" className="ab-chip" title={'查找提供 ' + name + ' 的插件'}
-                onClick={() => {
-                  setQ('service:' + name)
-                  setAuthor('')
-                  setCat('')
-                  setShow('all')
-                  search.current?.focus()
-                }}>service:{name}</button>
-            ))}
-          </div>
-        )}
+        <PluginRequirements rows={m.requirements} search={searchMarket} />
         {capText(m).length ? (
           <div className="ab-small ab-muted">
             {'会用到：' + capText(m).join('、')}
@@ -652,42 +548,38 @@ function PluginMarket({ st, toast, reload, go }) {
             {note}
           </div>
         ) : null}
-        <div className="ab-flex ab-market-footer">
-          {!m.installed && !m.foreign ? (
-            <Btn
-              small
-              kind="primary"
-              disabled={Boolean(busy || (!m.installed && m.blocked))}
-              onClick={() => install(m)}
-            >
-              {busy === m.id ? progText('安装') : '安装'}
-            </Btn>
-          ) : null}
-          {m.installed && !m.foreign && !m.modified ? (
-            <Btn small kind="primary" disabled={Boolean(busy)} onClick={() => install(m)}>
-              {busy === m.id ? progText('更新') : m.update ? '更新' : '版本'}
-            </Btn>
-          ) : null}
-          {m.installed ? (
-            <Btn small kind="ghost" disabled={Boolean(busy)} onClick={() => remove(m)}>
-              卸载
-            </Btn>
-          ) : null}
-          {settings ? (
-            <Btn small onClick={settings}>
-              配置
-            </Btn>
-          ) : null}
-          <span className="ab-market-meta">
-            {[m.version && 'v' + m.version, category].filter(Boolean).join(' · ')}
-          </span>
+        <div className="ab-market-details">
+          {!!m.provides?.length && (
+            <Select compact width="auto" value={null} ariaLabel={displayName + ' 提供的服务'}
+              placeholder={'服务 ' + m.provides.length}
+              options={m.provides.map(name => ({ value: name, label: name }))}
+              onChange={name => searchMarket('service:' + name)} />
+          )}
           {canHot && <span className="ab-market-meta" title="含更新">{'下载 ' + num(m.downloads) + ' 次'}</span>}
-          {timeMode && dateTextOf(m) ? (
-            <span className="ab-market-meta">
-              {(timeMode === 'updated' ? '最近更新 ' : '发布于 ') + dateTextOf(m)}
-            </span>
-          ) : null}
-          {url && <a href={url} target="_blank" rel="noreferrer" className="ab-market-source">查看清单</a>}
+          {effectiveSort === 'latest' && marketTimeOf(m, 'latest')
+            ? <span className="ab-market-meta">发布于 {new Date(marketTimeOf(m, 'latest')).toISOString().slice(0, 10)}</span>
+            : <MarketDate value={m.updatedAt} />}
+        </div>
+        <div className="ab-market-footer">
+          <span className="ab-market-meta">
+            {m.version && (url ? <a href={url} target="_blank" rel="noreferrer" className="ab-market-source"
+              title="在 GitHub 查看 package.json">{'v' + m.version}</a> : 'v' + m.version)}
+            {category && (m.version ? ' · ' : '') + category}
+          </span>
+          <div className="ab-market-actions">
+            {!m.installed && !m.foreign && (
+              <Btn small kind="primary" disabled={Boolean(busy || m.blocked)} onClick={() => install(m)}>
+                {busy === m.id ? '安装中' : '安装'}
+              </Btn>
+            )}
+            {m.installed && !m.foreign && !m.modified && (
+              <Btn small kind="primary" disabled={Boolean(busy)} onClick={() => install(m)}>版本</Btn>
+            )}
+            {settings && <Btn small onClick={settings}>配置</Btn>}
+            {m.installed && (
+              <Btn small kind="ghost" disabled={Boolean(busy)} onClick={() => remove(m)}>卸载</Btn>
+            )}
+          </div>
         </div>
       </div>
     )
@@ -700,11 +592,12 @@ function PluginMarket({ st, toast, reload, go }) {
           current={choosing.installed}
           plugin={choosing}
           capabilities={capText(choosing).join('、')}
+          onDependency={searchMarket}
           onClose={() => choose(null)}
           onConfirm={(version) => install(choosing, version)}
         />
       )}
-      {progBar}
+      {prog && <MarketProgress progress={prog} stale={stale} />}
       {updateList && (
         <MarketUpdates
           items={updateList.items}
@@ -717,14 +610,12 @@ function PluginMarket({ st, toast, reload, go }) {
         />
       )}
       <MarketToolbar
-        title="社区插件"
-        count={source.length}
         loading={loading}
         refresh={() => load(true)}
         search={
           <>
             {author && (
-              <button
+              <Button variant="plain"
                 type="button"
                 className="ab-market-author-filter"
                 aria-label={'移除作者筛选 ' + author}
@@ -732,10 +623,10 @@ function PluginMarket({ st, toast, reload, go }) {
               >
                 <span>author:{author}</span>
                 <span aria-hidden>×</span>
-              </button>
+              </Button>
             )}
-            <input
-              ref={search}
+            <FieldControl
+              elementRef={search}
               type="search"
               aria-label="搜索插件"
               title="可输入 author:用户名 或 service:服务名"
@@ -803,15 +694,7 @@ function PluginMarket({ st, toast, reload, go }) {
           {'「' + r.id + '」' + r.version + ' 已撤回：' + r.reason + '。建议关闭或卸载。'}
         </div>
       ))}
-      {!data ? <Empty icon="⏳" text="加载中…" /> : null}
-      {data?.ok === false ? (
-        <div className="ab-note warn">
-          {'市场打不开：' + data.message}{' '}
-          <Btn small disabled={loading} onClick={() => load(true)}>
-            重试
-          </Btn>
-        </div>
-      ) : null}
+      <MarketStatus name="插件" result={data} loading={loading} retry={() => load(true)} />
       {data && data.ok !== false && !shown.length ? (
         <Empty icon="🐟" text={source.length ? '没有符合条件的模块' : '市场里还没有模块'} />
       ) : null}
@@ -834,16 +717,23 @@ function PluginMarket({ st, toast, reload, go }) {
 
 function Modules({ st, draft, toast, reload, go, changePlugin }) {
   const [data, setData] = useState(null)
-  const load = () => get('/modules').then(setData)
+  const request = useRef(0)
+  const load = async () => {
+    const id = ++request.current
+    const result = await panelGet('/modules', { timeout: 10000 })
+    if (id === request.current) setData(result)
+  }
   useEffect(() => {
     load()
+    return () => { request.current++ }
   }, [])
   useEffect(() => {
     if (data && st.modules) setData((d) => ({ ...d, list: st.modules }))
   }, [JSON.stringify(st.modules)])
   const setModules = (list) => list && setData((d) => ({ ...d, list }))
-  if (!data) return <Empty icon="⏳" text="加载中…" />
-  const list = (data.list || []).filter((m) => !internalFeatures.has(m.id) && m.configured !== false)
+  if (!data) return <Pending label="正在读取插件依赖" />
+  if (data.ok === false) return <RetryNotice message={data.reason || data.message || '无法读取插件依赖'} retry={load} />
+  const list = dependencyRows(data.list || []).filter((m) => !internalFeatures.has(m.id) && m.configured !== false)
   const builtin = list.filter((m) => m.builtin)
   const mine = list.filter((m) => !m.builtin && !m.community)
   const fromCommunity = list.filter((m) => m.community)
@@ -880,7 +770,7 @@ function Modules({ st, draft, toast, reload, go, changePlugin }) {
     <div className="ab-grid">
       <Card
         className="ab-wide-options"
-        title="已安装"
+        title="依赖管理"
         right={
           <Btn small onClick={() => go('market')}>
             逛模块市场
@@ -910,23 +800,6 @@ function Modules({ st, draft, toast, reload, go, changePlugin }) {
             重新检查
           </Btn>
         </div>
-        <Row
-          label="安全模式"
-          hint="打开后你写的模块一个都不加载，内置的全部恢复。出了问题先开它，看是不是你的模块引起的。"
-        >
-          <Switch
-            on={st.config.safeMode}
-            onChange={async (v) => {
-              const r = await post('/save', { safeMode: v })
-              toast(v ? '安全模式开了：只跑内置模块' : '安全模式关了', 'ok')
-              setModules(r.modules)
-              reload()
-            }}
-          />
-        </Row>
-        {st.config.safeMode ? (
-          <div className="ab-note warn">安全模式开着：你写的模块现在都没加载。</div>
-        ) : null}
       </Card>
       {fromCommunity.length ? (
         <Card title={'从市场装的（' + fromCommunity.length + '）'}>
@@ -957,17 +830,6 @@ function Modules({ st, draft, toast, reload, go, changePlugin }) {
   )
 }
 
-function usePanelStyle(css: string) {
-  const ref = React.useRef(null)
-  React.useLayoutEffect(() => {
-    if (!ref.current || !css) return
-    const style = document.createElement('style')
-    style.textContent = '@scope { ' + css + ' }'
-    ref.current.append(style)
-    return () => style.remove()
-  }, [css])
-  return ref
-}
 function ExtPanel({
   m,
   instance = '',
@@ -980,12 +842,21 @@ function ExtPanel({
   accounts = [],
   savePayload,
 }) {
-  const [Comp, setComp] = useState(null)
+  const [panel, setPanel] = useState(null)
+  const running = Boolean(m.running)
   const [err, setErr] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const revision = JSON.stringify([m.id, instance, m.startedAt, running, m.routesAtRoot, m.panelRevision, m.version, attempt])
+  const current = useRef(revision)
+  React.useLayoutEffect(() => {
+    current.current = revision
+    return () => { current.current = '' }
+  }, [revision])
   useEffect(() => {
     let alive = true
     const request = new AbortController()
-    setComp(null)
+    const timeout = setTimeout(() => request.abort(), 15000)
+    setPanel(null)
     setErr('')
     fetch(API + '/modules/panel?id=' + encodeURIComponent(m.id) + '&t=' + Date.now(), {
       signal: request.signal,
@@ -996,7 +867,7 @@ function ExtPanel({
         if (!alive) return
         const base = instance ? '/ext/' + m.id + '/i/' + instance : m.routesAtRoot ? '' : '/ext/' + m.id
         const call = async (p, body) => {
-          if (!alive || !m.running)
+          if (!alive || !running || current.current !== revision)
             return {
               ok: false,
               code: 'plugin-disabled',
@@ -1007,6 +878,18 @@ function ExtPanel({
         const ui = {
           ...(m.id === 'ffmpeg' && { FfmpegPanel: createFfmpegView(call) }),
           usePanelStyle,
+          Affect,
+          useAffect,
+          ThemeArtwork,
+          PieBreakdown,
+          StepProgress,
+          ValueSwap,
+          Pending,
+          RetryNotice,
+          Disclosure,
+          Deck,
+          motionAllowed,
+          playMotion,
           Card,
           Btn,
           Switch,
@@ -1021,38 +904,40 @@ function ExtPanel({
           schemaToSettings,
           SchemaField,
         }
-        const C = new Function('React', 'h', 'ui', 'call', src)(React, h, ui, call)
-        if (typeof C !== 'function') throw new Error('panel.js 最后要 return 一个组件（函数）')
-        if (alive) setComp(() => C)
+        const entry = new Function('React', 'h', 'ui', 'call', src)(React, h, ui, call)
+        const view = typeof entry === 'function' ? entry : entry?.default
+        const setup = entry?.Setup ?? view?.Setup
+        const Component = !running && setup ? setup : view
+        if (typeof Component !== 'function') throw new Error('panel.js 未返回有效的面板组件')
+        if (alive) setPanel({ Component, setup, call, revision })
       })
-      .catch((e) => alive && setErr(e.message))
+      .catch(e => {
+        if (alive) setErr(request.signal.aborted ? '读取插件面板超时' : (e?.message || '无法加载插件面板'))
+      })
+      .finally(() => clearTimeout(timeout))
     return () => {
       alive = false
+      clearTimeout(timeout)
       request.abort()
     }
-  }, [m.id, instance, m.startedAt, m.running, m.routesAtRoot, m.panelRevision])
-  if (err) return <div className="ab-note err">{'面板加载失败：' + err}</div>
-  if (!Comp) return <Empty icon="⏳" text="加载中…" />
+  }, [revision])
+  const active = panel?.revision === revision ? panel : null
+  const Comp = active?.Component
+  const legacyMail = m.id === 'accomplish07zrh-eng/mail' && m.version === '1.1.0' && !active?.setup
   const save = async (patch) => {
     const r = await post('/save', savePayload(patch))
     if (r.ok === false) throw Error(r.message || '保存失败')
     await reload()
     return r
   }
-  return (
-    <PanelBoundary>
-      <div className="ab-plugin-panel">
-        <Comp
-          running={Boolean(m.running)}
-          accounts={accounts.map(({ platform, id, selfId, nickname, nativeActions, protocol, stage }) => ({
-            stage,
-            platform,
-            id,
-            selfId,
-            nickname,
-            nativeActions,
-            protocol,
-          }))}
+  const visibleAccounts = accounts.map(({ platform, id, selfId, nickname, nativeActions, protocol, stage }) =>
+    ({ stage, platform, id, selfId, nickname, nativeActions, protocol }))
+  const content = err ? <RetryNotice message={'面板加载失败：' + err} retry={() => setAttempt(n => n + 1)} />
+    : !Comp ? <Pending label="正在读取插件面板" />
+    : <Comp
+          running={running}
+          phase={running ? 'active' : 'setup'}
+          accounts={visibleAccounts}
           settings={settings}
           draftSettings={draftSettings}
           setSettings={setSettings}
@@ -1061,6 +946,12 @@ function ExtPanel({
           reload={reload}
           go={go}
         />
+  return (
+    <PanelBoundary>
+      <div className="ab-plugin-panel">
+        {legacyMail && !err
+          ? <MailSetup accounts={visibleAccounts} running={running} call={active?.call} toast={toast}>{content}</MailSetup>
+          : content}
       </div>
     </PanelBoundary>
   )
@@ -1093,6 +984,7 @@ function ExtPage({
   mod,
   embedded = false,
   instance = undefined,
+  runtimeHint = '',
   go = undefined,
   setVoiceView = undefined,
 }: {
@@ -1105,6 +997,7 @@ function ExtPage({
   mod: any
   embedded?: boolean
   instance?: string
+  runtimeHint?: string
   go?: any
   setVoiceView?: any
 }) {
@@ -1138,6 +1031,18 @@ function ExtPage({
         [m.id]: { ...(previous.ext || {})[m.id], instances: next },
       },
     }))
+  if (m.builtin && (m.id === 'persona' || m.id === 'llm')) {
+    const item = instance && instances.find(row => row.id === instance)
+    if (instance && !item) return <Empty text="该实例已移除" />
+    const values = item ? pluginInstanceValues(m, draft.ext?.[m.id], instance) : draftSettings
+    const change = (patch) => item
+      ? setInstances(instances.map(row => row === item ? { ...row, config: { ...row.config, ...patch } } : row))
+      : setSettings(patch)
+    if (m.id === 'llm') return <ScopedModel values={values} change={change} />
+    return <Card title="分组人格" desc={<>在 <Button variant="plain" type="button" className="ab-btn sm" onClick={() => go('character')}>人格管理</Button> 中编辑人格卡和全局默认人格。</>}>
+      <PersonaChoice cards={st.personas} value={values.personaId} onChange={personaId => change({ personaId })} />
+    </Card>
+  }
   if (instance) {
     const item = instances.find((row) => row.id === instance)
     if (!item) return <Empty text="该实例已移除" />
@@ -1145,8 +1050,8 @@ function ExtPage({
       ? st.config.ext[m.id].instances
       : []
     const savedItem = savedInstances.find((row) => row.id === instance)
-    const savedValues = { ...(savedItem?.detached ? m.defaults : settings), ...(savedItem?.config || {}) }
-    const values = { ...(item.detached ? m.defaults : draftSettings), ...item.config }
+    const savedValues = pluginInstanceValues(m, st.config.ext?.[m.id], instance)
+    const values = pluginInstanceValues(m, draft.ext?.[m.id], instance)
     const patch = (changes) =>
       setInstances(instances.map((row) => (row.id === instance ? { ...row, ...changes } : row)))
     const runtime = m.instances?.find((row) => row.id === instance)
@@ -1154,7 +1059,7 @@ function ExtPage({
       <Card title="实例配置" className="ab-schema-form">
         <ConflictNotice mod={runtime} go={go} />
         {m.id === 'voice' && m.builtin && <VoiceInstance key={instance} instance={instance} config={item.config}
-          onChange={config => patch({ config })} running={!!runtime?.running} toast={toast} />}
+          onChange={config => patch({ config })} running={!!runtime?.running} runtimeHint={runtimeHint} toast={toast} />}
         <SchemaRows
           requiredLabel="启动时必填"
           sections={m.configSections}
@@ -1216,10 +1121,10 @@ function ExtPage({
       {embedded && m.usage && <PluginUsage usage={m.usage} />}
       {m.running &&
         (boot?.pages || [])
-          .filter((page) => page.moduleId === m.id)
+          .filter((page) => page.moduleId === m.id && !isLocalSandboxPage(page))
           .map((page) => (
             <div className="ab-page-launch" key={page.path}>
-              <Btn kind="primary" onClick={() => go(page.moduleId === 'adapter-sandbox' ? 'messages' : 'page:' + page.path)}>
+              <Btn kind="primary" onClick={() => go('page:' + page.path)}>
                 {'打开 ' + page.name}
               </Btn>
             </div>
@@ -1250,13 +1155,9 @@ function ExtPage({
             <div className="ab-flex" style={{ justifyContent: 'flex-end' }}>
               <Btn
                 small
-                title="打开当前默认人格的图库目录"
-                onClick={async () => {
-                  const result = await post('/personas/gallery/open')
-                  toast(result.message, result.ok ? 'ok' : 'err')
-                }}
+                onClick={() => go('connect')}
               >
-                打开图库文件夹
+                前往工作区
               </Btn>
             </div>
           )}
@@ -1270,7 +1171,6 @@ function ExtPage({
           ) : null}
         </Card>
       ) : null}
-      {m.id === 'gallery' && m.running && <GalleryPanel toast={toast} />}
       {m.id === 'subscriptions' && m.running && (
         <SubscriptionBoard
           go={go}
@@ -1280,7 +1180,7 @@ function ExtPage({
       )}
       {m.id === 'ffmpeg' && <Card title="可执行文件">
         <Row label="FFmpeg 路径" hint="留空时自动查找可执行文件">
-          <input className="ab-input" id="ab-ffmpeg-path" value={draft.local.ffmpegPath || ''}
+          <FieldControl className="ab-input" id="ab-ffmpeg-path" value={draft.local.ffmpegPath || ''}
             onChange={event => setDraft(setPath(draft, 'local.ffmpegPath', event.target.value))} />
         </Row>
       </Card>}
@@ -1288,7 +1188,7 @@ function ExtPage({
       {m.panel ? (
         <ExtPanel
           accounts={st.connections}
-          key={m.id + m.startedAt}
+          key={m.id}
           m={m}
           savePayload={(patch) => ({ ext: { [m.id]: patch } })}
           settings={settings}
@@ -1308,6 +1208,7 @@ export {
   ModuleRow,
   CAP_LABEL,
   CATEGORY_LABEL,
+  marketCategories,
   capText,
   marketTimeOf,
   sortMarketModules,

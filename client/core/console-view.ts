@@ -1,0 +1,42 @@
+import { sandboxAdapterId } from '../../src/core/bot/sandbox.ts'
+import type { GroupCatalog } from './canvas.ts'
+
+// The local conversation transport is part of the homepage. The catalogue,
+// permissions and config written by the host must remain intact.
+export const isHomeAccount = (row: any) =>
+  row?.platform === 'sandbox' || row?.instanceId === sandboxAdapterId || row?.instance === sandboxAdapterId
+
+export function homeConversation(state: any) {
+  const mod = state?.modules?.find(row => row.id === sandboxAdapterId)
+  return {
+    running: !!mod?.running && state?.config?.ext?.[sandboxAdapterId]?.autoConnect !== false,
+    failed: !!mod?.startupFailed,
+  }
+}
+
+export function consoleState(snapshot: any) {
+  if (!snapshot) return snapshot
+  return {
+    ...snapshot,
+    homeChat: homeConversation(snapshot),
+    modules: snapshot.modules?.filter(row => row.id !== sandboxAdapterId),
+    connections: snapshot.connections?.filter(row => !isHomeAccount(row)),
+    moodBots: snapshot.moodBots?.filter(row => !isHomeAccount(row)),
+  }
+}
+
+export function visibleTree<T extends GroupCatalog>(tree: T): T {
+  if (!tree?.instances?.some(row => row.moduleId === sandboxAdapterId)) return tree
+  return { ...tree, instances: tree.instances.filter(row => row.moduleId !== sandboxAdapterId) }
+}
+
+export function conversationPatch() {
+  return {
+    modules: { [sandboxAdapterId]: { enabled: true, baseDisabled: false, baseEnabled: true, configured: true } },
+    ext: { [sandboxAdapterId]: { autoConnect: true } },
+  }
+}
+
+export function visibleRoute(id: string) {
+  return id === 'page:/sandbox' || id === 'ext:' + sandboxAdapterId ? 'overview' : id
+}

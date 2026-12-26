@@ -1,6 +1,8 @@
 import styles from './panel.css'
 import { confirmAction } from '../../../../client/core/ui/dialog.ts'
 import React, { useState, useEffect, Fragment } from '../../../../client/core/ui/react.ts'
+import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../../../client/openaffectui/ui/Button.tsx'
 import { API, get, post } from '../../../../client/core/api/api.ts'
 import { fmtBytes, fmtDur, setPath, timeAgo } from '../../../../client/core/ui/format.ts'
 import { Btn, Card, Empty, Row, Select, cx, useField } from '../../../../client/core/ui/ui.ts'
@@ -52,16 +54,16 @@ function RootPicker({ draft, setDraft, s }) {
   return (
     <div className="song-path">
       <div className="ab-drives">
-        <button
+        <Button variant="plain"
           type="button"
           className={cx('ab-drive', !val && 'on')}
           onClick={() => pick(s.defaultRoot)}
         >
           <b>默认位置</b>
           <small>{s.defaultRoot}</small>
-        </button>
+        </Button>
         {drives.map((d) => (
-          <button
+          <Button variant="plain"
             key={d.drive}
             type="button"
             className={cx(
@@ -80,10 +82,10 @@ function RootPicker({ draft, setDraft, s }) {
                 }}
               />
             </span>
-          </button>
+          </Button>
         ))}
       </div>
-      <input
+      <FieldControl
         className="ab-input wide song-options"
         value={val}
         data-empty={val == null || val === '' || undefined}
@@ -182,7 +184,7 @@ function InstallProgress({ inst }) {
 }
 
 const SONG_PARTS = [
-  ['python', '宿主 Python', '由 Python 服务检测'],
+  ['python', '宿主 Python', '自动检测本机的 Python 3'],
   ['venv', '翻唱虚拟环境', 'Python 3.12 · 运行翻唱工具'],
   ['applio', 'Applio', 'RVC 音色转换引擎'],
   ['separator', '人声分离', '拆分人声和伴奏'],
@@ -563,7 +565,7 @@ function Song({ st, draft: rootDraft, setDraft: saveDraft, toast, go }) {
           />
         </Row>
         <div className="ab-flex">
-          <input
+          <FieldControl
             className="ab-input song-account-input"
             placeholder="歌名，可以带歌手：小幸运 田馥甄"
             value={q}
@@ -575,7 +577,7 @@ function Song({ st, draft: rootDraft, setDraft: saveDraft, toast, go }) {
             搜索
           </Btn>
           <span className="ab-muted ab-small">变调</span>
-          <input
+          <FieldControl
             className="ab-input sm"
             type="number"
             min={-24}
@@ -590,7 +592,7 @@ function Song({ st, draft: rootDraft, setDraft: saveDraft, toast, go }) {
           label="这次唱哪一段"
           hint={`都留空沿用上方设置；只填时长就从头唱。本次最长 ${saved.maxVoiceSec} 秒，改上限要先保存。`}
         >
-          <input
+          <FieldControl
             className="ab-input sm"
             type="number"
             min={0}
@@ -603,7 +605,7 @@ function Song({ st, draft: rootDraft, setDraft: saveDraft, toast, go }) {
             onChange={(e) => setStartSec(e.target.value)}
           />
           <span className="ab-muted">秒起，唱</span>
-          <input
+          <FieldControl
             className="ab-input sm"
             type="number"
             min={1}

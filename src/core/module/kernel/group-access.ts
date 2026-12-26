@@ -86,7 +86,7 @@ export function createGroupAccess(source: Source) {
         if (state.blocked.has(key)) continue
         const row = key === 'filter' ? undefined : rows.get(key.slice('filter@'.length))
         if (key === 'filter' ? master.baseDisabled || master.baseEnabled === false : row?.enabled === false) continue
-        const group = location.ancestors.at(-1) ?? ''
+        const group = location.folders.at(-1) ?? ''
         let list = rules.get(group)
         if (!list) rules.set(group, list = [])
         try {
@@ -107,8 +107,8 @@ export function createGroupAccess(source: Source) {
     if (!rules.size && !state.blocked.size) return true
     const { subject, key, target } = subjectOf(input, source)
     if (key && state.blocked.has(key)) return false
-    const path = new Set(['', ...(key ? state.placement.get(key)?.ancestors ?? [] : []),
-      ...(owner ? state.placement.get(owner)?.ancestors ?? [] : [])])
+    const path = new Set(['', ...(key ? state.placement.get(key)?.folders ?? [] : []),
+      ...(owner ? state.placement.get(owner)?.folders ?? [] : [])])
     if (![...path].some(group => rules.has(group))) return true
     const actors = typeof input?.actors === 'function' ? input.actors() : undefined
     // 合并发言时每位发起者都要通过，不能把最低权限值套到其他人身上。

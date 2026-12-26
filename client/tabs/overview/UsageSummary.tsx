@@ -1,10 +1,11 @@
 import React from '../../core/ui/react.ts'
-import { useEffect, useRef, useState } from '../../core/ui/react.ts'
+import { useEffect, useState } from '../../core/ui/react.ts'
 import { DateRange } from './date-range.ts'
-import { API, CACHE_TTL } from '../../core/api/api.ts'
-import { Btn, Card, Seg } from '../../core/ui/ui.ts'
+import { panelGet, CACHE_TTL } from '../../core/api/api.ts'
+import { Btn, Card, Pending, RetryNotice, Seg, ValueSwap } from '../../core/ui/ui.ts'
 import { DailyColumns, UsageBreakdown, dayKeys } from './UsageCharts.tsx'
 import { pluginSettingsTab, internalFeatures, pluginTab } from '../../core/nav.ts'
+import { fmtTokens } from '../../core/ui/format.ts'
 import styles from './usage.css'
 
 const choices = [
@@ -13,9 +14,8 @@ const choices = [
   ['7', '近 7 天'],
   ['custom', '自定义'],
 ]
-const today = () =>
-  new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
-const hit = (row) => (row.cacheHitRate == null ? '—' : (row.cacheHitRate * 100).toFixed(1) + '%')
+const reportDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' })
+const today = () => reportDate.format(new Date())
 
 function ChatContextUsage({ sample }) {
   const number = (n: number) => n.toLocaleString('zh-CN')
@@ -123,12 +123,20 @@ export function UsageSummary({ st, go }) {
   const [range, setRange] = useState('today'),
     [from, setFrom] = useState(today),
     [to, setTo] = useState(today)
-  const [result, setResult] = useState(null),
+  const [custom, setCustom] = useState(null),
     [failure, setFailure] = useState(null),
     [revision, refresh] = useState(0)
 
   const query = range === 'custom' ? new URLSearchParams({ range, from, to }).toString() : 'range=7'
-  const lastReport = useRef(null)
+  const [snapshot, setSnapshot] = useState(null)
+  useEffect(() => {
+    if (range === 'custom') return
+    const tick = () => {
+      if (document.visibilityState === 'visible') refresh(n => n + 1)
+    }
+    const timer = setInterval(tick, CACHE_TTL)
+    return () => clearInterval(timer)
+  }, [range])
   const day = today()
   const earliestDate = new Date(day + 'T00:00:00Z')
   earliestDate.setUTCDate(earliestDate.getUTCDate() - 89)
@@ -137,96 +145,103 @@ export function UsageSummary({ st, go }) {
   useEffect(() => {
     if (invalid) return
     setFailure(null)
-    const last = lastReport.current
+    if (query === 'range=7' && snapshot?.day === day && snapshot.revision === revision &&
+        Date.now() - snapshot.at < CACHE_TTL) return
+    let live = true
+    const registry = new Set<AbortController>()
+    panelGet('/usage?' + query, { timeout: 12000, registry }).then(value => {
+      if (!live) return
+      if (!value?.ok || !value.current || !value.ranges) {
+        setFailure({ query, day, message: value?.reason || value?.message || '读取用量失败' })
+        return
+      }
+      const record = { day, query, revision, at: Date.now(), value }
+      if (query === 'range=7') setSnapshot(record)
+      else setCustom(record)
+    })
+    return () => {
+      live = false
+      registry.forEach(controller => controller.abort())
+    }
+  }, [query, day, revision, invalid])
 
-    if (
-      range !== 'custom' &&
-      last?.day === day &&
-      last.query === query &&
-      last.revision === revision &&
-      Date.now() - last.at < CACHE_TTL
-    )
-      return
-    const controller = new AbortController()
-    fetch(API + '/usage?' + query, { signal: controller.signal, cache: 'no-store' })
-      .then(async (r) => {
-        const value = await r.json()
-        if (!r.ok || !value.ok) throw Error(value.message || '读取用量失败')
-        if (controller.signal.aborted) return
-        lastReport.current = { day, query, revision, at: Date.now() }
-        setResult({ query, day, value })
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) setFailure({ query, day, message: error.message })
-      })
-    return () => controller.abort()
-  }, [query, range, day, revision, invalid])
-  const value = result?.day === day ? result.value : undefined
-  const current =
-    range === 'custom'
-      ? result?.query === query && value?.current
-      : value?.ranges[range === '7' ? 'last7' : range]
-  const details = range === '7' ? value?.current : current
+  // Today's and yesterday's breakdowns are embedded in the same seven-day
+  // response. Never combine its totals with a previous custom report.
+  const report = snapshot?.day === day ? snapshot.value : null
+  const value = range === 'custom' ? (custom?.day === day && custom.query === query ? custom.value : null) : report
+  const current = range === 'custom' || range === '7' ? value?.current : value?.ranges?.[range]
   const error = failure?.day === day && failure.query === query && failure.message
 
-  const yesterday = dayKeys(earliest, day).at(-2) || day
+  const week = React.useMemo(() => dayKeys(earliest, day).slice(-7), [day])
+  const yesterday = week.at(-2) || day
   const keys =
     range === 'custom'
       ? invalid
         ? []
         : dayKeys(from, to)
-      : dayKeys(dayKeys(earliest, day).at(-7) || day, day)
-  const selected = new Set(range === 'today' ? [day] : range === 'yesterday' ? [yesterday] : keys)
-  const byDay = result?.query === query && value?.current?.byDay
+      : week
+  const selected = new Set<string>(range === 'today' ? [day] : range === 'yesterday' ? [yesterday] : keys)
+  const byDay = value?.current?.byDay
+  const hasUsage = report?.current?.totalTokens > 0
+  if (report && !hasUsage && !report.ranges.all?.totalTokens && !error && !value?.writeFailed && range !== 'custom') return null
   return (
-    <Card
-      title="Token 用量"
-      className="ab-usage"
-      right={
-        <Btn small onClick={() => refresh((n) => n + 1)}>
-          刷新
-        </Btn>
-      }
-    >
+    <>
       <style>{styles}</style>
-      <Seg
-        value={range}
-        onChange={setRange}
-        options={choices.map(([value, label]) => ({ value, label }))}
-      />
-      {range === 'custom' && (
-        <DateRange
-          from={from}
-          to={to}
-          min={earliest}
-          max={day}
-          onChange={(a, b) => {
-            setFrom(a)
-            setTo(b)
-          }}
-        />
-      )}
-      {invalid ? (
-        <p role="alert">请填写有效的起止日期。</p>
-      ) : current ? (
-        <div className="ab-usage-body">
-          <UsageBreakdown
-            totals={current}
-            rows={usageSources(details?.byModule || [], st, go)}
-            chatParts={details?.chatParts}
-            hitRate={hit(current)}
-          />
-          {byDay ? (
-            <DailyColumns keys={keys} byDay={byDay} selected={selected} today={day} />
-          ) : null}
-          {value.writeFailed && <p role="alert">部分用量未能写入本地数据库。</p>}
-          <small className="ab-muted">按北京时间统计最近 90 天。输入包含缓存读写。</small>
-        </div>
-      ) : (
-        !error && <p role="status">正在读取用量…</p>
-      )}
-      {!invalid && error && <p role="alert">{error}</p>}
-      {value && <ChatContextUsage sample={value.latestContext} />}
-    </Card>
+      <section className="usage-details">
+        <Card
+          title="用量明细与历史趋势"
+          className="ab-usage"
+          right={
+            <Btn small onClick={() => refresh((n) => n + 1)}>
+              刷新
+            </Btn>
+          }
+        >
+          <div className="ab-usage-summary-row">
+            <div>
+              <Seg sliding value={range} onChange={setRange}
+                options={choices.map(([value, label]) => ({ value, label }))} />
+              {current && !invalid && <p>合计 <ValueSwap title={current.totalTokens?.toLocaleString()}
+                value={fmtTokens(current.totalTokens ?? 0)} /> Token</p>}
+            </div>
+          </div>
+          {range === 'custom' && (
+            <DateRange
+              from={from}
+              to={to}
+              min={earliest}
+              max={day}
+              onChange={(a, b) => {
+                setFrom(a)
+                setTo(b)
+              }}
+            />
+          )}
+          {invalid ? (
+            <p role="alert">请填写有效的起止日期。</p>
+          ) : current ? (
+            <div className="ab-usage-body">
+              {current.totalTokens > 0 ? (
+                <UsageBreakdown
+                  totals={current}
+                  rows={usageSources(current.byModule || [], st, go)}
+                  chatParts={current.chatParts}
+                  hitRate={current.cacheHitRate == null ? '—' : (current.cacheHitRate * 100).toFixed(1) + '%'}
+                />
+              ) : <p className="ab-muted">所选时段还没有用量记录。</p>}
+              {byDay?.some(row => row.totalTokens > 0) ? (
+                <DailyColumns keys={keys} byDay={byDay} selected={selected} today={day} />
+              ) : null}
+              {value.writeFailed && <p role="alert">部分用量未能写入本地数据库。</p>}
+              <small className="ab-muted">按北京时间统计最近 90 天。输入包含缓存读写。</small>
+            </div>
+          ) : (
+            !error && <Pending label="正在读取用量" />
+          )}
+          {!invalid && error && <RetryNotice message={error} retry={() => refresh(n => n + 1)} />}
+          {value && <ChatContextUsage sample={value.latestContext} />}
+        </Card>
+      </section>
+    </>
   )
 }

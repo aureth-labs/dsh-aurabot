@@ -1,0 +1,89 @@
+@layer ab-affect {
+  :where(.ab-root) [data-oa-field]:is(input,textarea):where(:not([type=checkbox],[type=radio],[type=range],[type=file])) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    box-sizing: border-box;
+    font: inherit;
+    caret-color: var(--acc);
+    transition: border-color .18s var(--ab-ease), background-color .2s var(--ab-ease), box-shadow .22s var(--ab-ease);
+  }
+  :where(.ab-root) [data-oa-field][aria-invalid=true] {border-color: var(--err)}
+  :where(.ab-root) [data-oa-field]::selection {background-color: color-mix(in srgb,var(--acc) 32%,transparent)}
+  :where(.ab-root) [data-oa-action] {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    transition: color .18s var(--ab-ease), border-color .18s var(--ab-ease),
+      background-color .18s var(--ab-ease), scale .22s var(--ab-spring);
+  }
+  :where(.ab-root) [data-oa-action]:focus-visible {
+    outline: 2px solid var(--acc);
+    outline-offset: 3px;
+  }
+  :where(.ab-root) [data-oa-action]:disabled {cursor: not-allowed}
+    :where(.ab-root) [data-oa-action]:where(:enabled:active):not([aria-haspopup="listbox"],[role="tab"],[draggable=true]) {
+    scale: .978;
+  }
+}
+/* Measured switches use the actual thumb, replacing the legacy pseudo-element. */
+.ab-root[data-scheme] .ab-switch.sw {
+  display: inline-block;
+  padding: 0;
+  min-width: 0;
+  border: none;
+  flex: none;
+  touch-action: pan-y;
+  user-select: none;
+  transition: background-color .24s var(--ab-ease), opacity .17s;
+}
+.ab-root[data-scheme] .ab-switch.sw::after {content: none}
+.ab-root[data-scheme] .ab-switch.sw .sw-track {
+  display: block;
+  position: absolute;
+  inset: 3px;
+  width: auto;
+  height: auto;
+  background: none;
+  container-type: size;
+}
+.ab-root[data-scheme] .ab-switch.sw .sw-knob {
+  display: block;
+  position: absolute;
+  inset: 0 auto 0 0;
+  height: 100%;
+  width: auto;
+  aspect-ratio: 1;
+  background: white;
+  border-radius: 100%;
+  box-shadow: 0 1px 3px rgb(0 0 0 / .18);
+  transform: translateX(0);
+  translate: none;
+  transition: transform .34s cubic-bezier(.22,1.17,.36,1), scale .2s var(--ab-spring);
+}
+.ab-root[data-scheme] .ab-switch.sw.on .sw-knob {transform: translateX(calc(100cqw - 100%))}
+.ab-root[data-scheme] .ab-switch.sw:active:not(:disabled) .sw-knob {scale: 1.16 .94}
+.ab-root[data-scheme] .ab-switch.sw[data-held] .sw-knob {
+  transition: scale .1s;
+  transform: translateX(var(--ab-grip-x));
+  scale: var(--ab-grip-scale);
+}
+.ab-root[data-scheme] .ab-switch.sw:disabled {cursor: not-allowed; opacity: .55}
+.ab-root .ab-btn.btn {
+  height: auto;
+  text-wrap: nowrap;
+  font-family: inherit;
+  transition: background-color .19s var(--ab-ease), border-color .19s, box-shadow .25s,
+    color .19s, transform .22s var(--ab-spring);
+}
+.ab-root .ab-btn.btn[data-loading]::before {content: none}
+.ab-root .ab-empty.empty {display: grid; justify-items: center; gap: 8px}
+.ab-root .ab-empty.empty .empty-ic {
+  display: grid;
+  place-items: center;
+  color: var(--acc);
+  background: var(--acc-wash);
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+}
+.ab-root .ab-empty.empty .empty-title {color: var(--sub); font-weight: 500}
+.ab-root .ab-pending .ui-shm-text {--ui-shm-text: var(--sub); --ui-shm-text-glow: var(--ink)}

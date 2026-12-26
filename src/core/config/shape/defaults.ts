@@ -68,7 +68,7 @@ const {
 export const DEFAULTS = {
   ...GLOBAL_CONFIG_DEFAULTS,
   github: proxyOptions(),
-  modelAlerts: { enabled: false, minutes: 60 },
+  modelAlerts: { enabled: true, minutes: 60 },
   consoleNetwork: { ...consoleNetworkDefaults },
   enabled: true,
   debug: false,
@@ -89,13 +89,14 @@ export const DEFAULTS = {
   ) as Record<string, string[]>,
   commands: {} as Record<string, CommandOverrideConfig>,
   adapterRanges: {} as Record<string, import('../../bot/adapter-range.ts').AdapterRange>,
+  adapterChat: {} as Record<string, import('../adapter-chat.ts').AdapterChat>,
   delegatedTaskMinutes: 180,
 
   timeZone: '',
   workspaceDir: '',
 
   media: { ...defaultMediaLimits },
-  files: { enabled: true, maxMB: 50, imageByPath: true, dirs: [] as string[] },
+  files: { enabled: true, maxMB: 50, imageByPath: true, dirs: [] as string[], folderEnabled: true },
 
   security: { dangerConfirm: true, ssrfMode: 'loose', lanFileDirectory: '' },
 
@@ -192,7 +193,6 @@ export const DEFAULTS = {
     ...GROUP_CONFIG_DEFAULTS,
     overrides: {} as Record<string, unknown>,
     ownerTools: 'owner',
-    ownerToolsGroups: [] as string[],
     ownerBrief: { enabled: true, lines: 24, groups: [] as string[] },
   },
   inboundAccess: defaultInboundAccess,
@@ -303,7 +303,7 @@ export const DEFAULTS = {
     collectWho: 'trusted',
     fromGroups: true,
     fromPrivate: true,
-    maxPerHour: 20,
+    maxPerHour: 5,
     maxLibrary: 300,
     maxSide: 1024,
     caption: true,
@@ -355,7 +355,6 @@ export const DEFAULTS = {
     seedHistoryCount: 20,
     everyStep: 'auto' as const,
     dupSimilarity: 0.45,
-    retryEmptyReply: true,
     turnTimeoutMinutes: 30,
     maxInputWaitSec: 50,
     inputWait: { ...defaultInputWait },
@@ -375,7 +374,6 @@ export const DEFAULTS = {
     sharedGroups: [] as string[],
     sharedLines: 24,
     adaptStyle: true,
-    passiveGroups: [] as string[],
     enabled: true,
     recallCount: 6,
     recallMinRelevance: 0,
@@ -535,8 +533,6 @@ type Replace<T, U> = Omit<T, keyof U> & U
 type GroupConfig = Replace<
   typeof DEFAULTS.group,
   {
-    disabledGroups?: string[]
-    moduleOnlyGroups?: string[]
     crossRead?: 'off' | 'group' | 'private'
 
     guestQuietHours?: unknown

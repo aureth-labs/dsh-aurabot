@@ -8,14 +8,15 @@ const about = readClientFile('tabs/about/Panel.tsx')
 test('面板源码契约：「关于」在独立侧栏底部，全局设置固定，组件表与搜索索引都接上了', () => {
   assert.ok(src.includes("{ id: 'about', label: '关于' }"), '缺「关于」页签')
   assert.ok(src.includes("const footer = ['appearance', 'about']"), '底部入口固定为外观、关于')
-  assert.ok(src.includes("const PINNED = ['global', 'archive', ...footer]"), '固定入口不能重复进入分组')
-  assert.match(src, /className="v2-foot-actions">\s*\{item\('appearance'\)\}\s*\{item\('about'\)\}/)
+  assert.ok(src.includes("const PINNED = ['global', ...footer]"), '固定入口不能重复进入分组')
+  assert.match(src, /className="v2-foot-actions"[^>]*>\s*(?:<i [^>]+>\s*)*\{item\('appearance'\)\}\s*\{item\('about'\)\}/)
   assert.ok(
-    src.includes("const primaryWorkbench = ['overview', 'global', 'archive']"),
+    src.includes("const primaryWorkbench = ['overview', 'global']"),
   )
   assert.ok(src.includes("const moreWorkbench = ['messages', 'database', ...pages]"))
   assert.match(src, /<\/MoreApps>\s*\)\}\s*\{item\('logs'\)\}/)
-  assert.match(about, /<BrandMark\s+size=\{160\}\s+interactive\s*\/>/)
+  assert.ok(about.includes('about-first-screen') && about.includes('about-resources'))
+  assert.doesNotMatch(about, /<details|QQ 交流群|项目链接/)
 
   assert.ok(src.includes('about: About'), '组件表缺 about → About 的接线')
   assert.ok(src.includes("about: '关于 关于我们 版本 许可 鸣谢 开源'"), '搜索索引缺「关于」关键词')
@@ -52,7 +53,7 @@ test('面板源码契约：仓库地址走 aureth-labs 组织，且带模块仓�
     src.includes("const mods = 'https://github.com/shangxueink/dsh-aurabot-qq-market-dev-plugins'"),
     '模块仓库应指向社区插件源码',
   )
-  assert.ok(/href=\{mods\}/.test(src), '「关于」页要有模块仓库入口按钮或链接')
+  assert.ok(src.includes("href={mods + '/compare'}"), '「关于」页要有模块提交入口')
 })
 
 test('面板源码契约：「关于」页是只读的，不走任何写接口', () => {

@@ -4,7 +4,8 @@ import { bindInstanceData, verifyInstanceOwner } from '../../store/instance-data
 import { acquireStoreLock } from '../../store/sqlite-lock.ts'
 import { regularFile, parse, atomic, child } from './disk.ts'
 import type { AddInstance } from '../canvas/types.ts'
-import { bindInstances, indexTree, packageName, UUID, checkBindings, checkReuse, type CanvasTree, type ReusablePolicy } from '../canvas/tree.ts'
+import { appendOrder, siblingOrder } from '../canvas/placement.ts'
+import { bindInstances, indexTree, packageName, UUID, checkBindings, checkReuse, upgradeRootPlacement, type CanvasTree, type ReusablePolicy } from '../canvas/tree.ts'
 import { joinRecord, splitRecord } from '../canvas/record.ts'
 import { editTree, type TreeEdit } from '../canvas/edit.ts'
 import { loadTree, persistTree, planTree } from '../canvas/storage.ts'
@@ -22,7 +23,7 @@ import { sandboxAdapterId } from '../../bot/sandbox.ts'
 import { migrateSandbox } from './sandbox.ts'
 import { legacyOneBot, oneBotModule } from './onebot.ts'
 import { migrateOneBot } from './migrate-onebot.ts'
-import { sectionsByPlugin } from '../plugin-sections.ts'
+import { frameworkDefaults, instanceSections, sectionsByPlugin } from '../plugin-sections.ts'
 import { layoutPath, organized, storageRoot } from '../../store/layout.ts'
 
 type Parts = Record<string, any>
@@ -43,11 +44,12 @@ function migrateLocalPath(_key: string, value: unknown) {
   return join(storageRoot(), layoutPath(rel.join('/')))
 }
 // 副本独立落盘。读回和并发写入基线必须从相同的记录重建，不能依赖已删除的主配置。
-function copiesPart(id: string, instances: Parts[]) {
+function copiesPart(id: string, instances: Parts[], managed: string[] = []) {
+  const botIds = instances.map(row => id + '@' + (row.id ?? row.name)).filter(key => managed.includes(key))
   return {
     id,
     state: { enabled: instances.some(row => row.enabled !== false), baseDisabled: true,
-      baseEnabled: false, copiesOnly: true },
+      baseEnabled: false, copiesOnly: true, ...(botIds.length && { instanceBotIds: botIds }) },
     settings: { instances },
     sections: {},
   }
@@ -63,18 +65,18 @@ function split(cfg: Parts): Parts {
     ...Object.keys(modules),
     ...Object.keys(sectionsByPlugin),
   ])) {
+    // 没有主配置时，工作区、默认模型、人格参考图等全局选项仍需随档案持久化。
+    if (cfg.canvasInitialized && !Object.hasOwn(modules, id) && !Object.hasOwn(ext, id)) continue
+    if (modules[id]?.copiesOnly && modules[id]?.baseDisabled && ext[id]?.instances?.length) {
+      parts['plugin-' + encodeURIComponent(id)] = copiesPart(id, ext[id].instances, modules[id].instanceBotIds)
+      continue
+    }
     const sections: Parts = {}
-    for (const key of sectionsByPlugin[id] || [])
+    for (const key of instanceSections(id, cfg.canvasInitialized))
       if (Object.hasOwn(global, key)) {
         sections[key] = global[key]
         delete global[key]
       }
-    if (modules[id]?.copiesOnly && modules[id]?.baseDisabled && ext[id]?.instances?.length) {
-      parts['plugin-' + encodeURIComponent(id)] = copiesPart(id, ext[id].instances)
-      continue
-    }
-    // 规范化产生的默认字段不能把未添加或已删除的插件重新注册为实例。
-    if (cfg.canvasInitialized && !Object.hasOwn(modules, id) && !Object.hasOwn(ext, id)) continue
     if (
       Object.keys(sections).length ||
       Object.hasOwn(ext, id) ||
@@ -187,7 +189,10 @@ function transaction<T>(
         renameSync(journal, join(dir, '.rejected-' + randomUUID() + '.json'))
         return
       }
-      if (job.tree) persistTree(dir, job.tree, [...entries.values()])
+      if (job.tree) {
+        if (recovering) upgradeRootPlacement(job.tree)
+        persistTree(dir, job.tree, [...entries.values()])
+      }
       for (const [key, value] of Object.entries(job.put)) write(file(entries.get(key)!), value)
       if ('global' in job) write(legacyFile('global'), job.global)
       atomic(index, [...entries.values()])
@@ -245,7 +250,8 @@ function transaction<T>(
       atomic(index, recovered)
     }
     let entries = checked(existsSync(index) ? parse(index) : [])
-    let treeState = loadTree(dir, [...entries.values()])
+    let movedToRoot = false
+    let treeState = loadTree(dir, [...entries.values()], () => { movedToRoot = true })
     let descriptors = new Map(treeState?.instances.map(row => [row.id, row]))
     const convert = entries.size && (!treeState || treeState.instances.some(row => !row.moduleId))
     if (convert) for (const entry of entries.values()) relocate(entry)
@@ -311,6 +317,10 @@ function transaction<T>(
             const name = item?.id ?? item?.name
             if (typeof name !== 'string' || !name || seen.has(name)) return { inline: item }
             seen.add(name)
+            // No main record remains to hold the adapter's managed-account list.
+            // Keep that bit on the copy, outside the plugin's public settings.
+            if (main.state?.copiesOnly && main.state.instanceBotIds?.includes(id + '@' + name))
+              item.managedBot = true
             return { uuid: keep(id, name, item) }
           })
           delete main.settings.instances
@@ -405,12 +415,17 @@ function transaction<T>(
         const name = 'plugin-' + encodeURIComponent(id)
         const part = parts[name] ??= copiesPart(id, [])
         const item = readRecord(entries.get(keyOf(id, instance))!)
+        if (item.managedBot === true) {
+          ;(part.state.instanceBotIds ??= []).push(id + '@' + instance)
+          delete item.managedBot
+        }
         part.settings.instances.push(item)
         if (item.enabled !== false) part.state.enabled = true
       }
       return parts
     }
     if (convert) apply(read())
+    else if (movedToRoot && treeState) apply({}, [], [], treeState)
     const result = operation(dir, apply, read, () => [...entries.values()])
     if (organized(root)) bindInstanceData(root, [...entries.values()])
     return result
@@ -453,14 +468,15 @@ export function addCanvasInstance(request: AddInstance, reusable: ReusablePolicy
     if (!children) throw Error('找不到目标分组')
     const id = request.moduleId
     const key = 'plugin-' + encodeURIComponent(id)
-    const existing = read()[key]
+    const stored = read()
+    const existing = stored[key]
     const uuid = randomUUID()
     const instance = existing ? uuid : ''
     const entry = { id, uuid, instance }
     const tree = bindInstances(current, [...entries, entry])
     const row = tree.instances.find(item => item.id === uuid)!
     row.groupId = request.groupId
-    row.order = (children.at(-1)?.order ?? -1) + 1
+    row.order = appendOrder(children)
     row.enabled = false
     const part = existing ?? { id, state: { enabled: false }, settings: {}, sections: {} }
     if (existing) {
@@ -474,7 +490,17 @@ export function addCanvasInstance(request: AddInstance, reusable: ReusablePolicy
       if (!existing) state.baseEnabled = false
       state.instanceBotIds = [...new Set([...(state.instanceBotIds ?? []), instance ? id + '@' + instance : id])]
     }
-    apply({ [key]: part }, [entry], [], tree)
+    // 首次添加配置时同步转移其所属字段，避免下次保存误报并发写入。
+    const changes: Parts = { [key]: part }
+    if (!existing && stored.global) {
+      for (const field of instanceSections(id, stored.global.canvasInitialized)) {
+        if (!Object.hasOwn(stored.global, field)) continue
+        changes.global ??= { ...stored.global }
+        part.sections[field] = changes.global[field]
+        delete changes.global[field]
+      }
+    }
+    apply(changes, [entry], [], tree)
     return { uuid, raw: combine(read()) }
   }, reusable)
 }
@@ -511,10 +537,11 @@ export function cloneCanvasGroup(request: CloneRequest, catalog: ReadonlyMap<str
         const botId = id + '@' + copy.id
         state.instanceBotIds = [...(state.instanceBotIds ?? []), botId]
         const oldKey = source.instance ? id + '@' + source.instance : id
-        const range = stored.global?.adapterRanges?.[oldKey]
-        if (range) {
+        for (const field of ['adapterRanges', 'adapterChat']) {
+          const value = stored.global?.[field]?.[oldKey]
+          if (!value) continue
           const global = changes.global ??= structuredClone(stored.global)
-          global.adapterRanges[botId] = structuredClone(range)
+          global[field][botId] = structuredClone(value)
         }
       }
       preferred.push({ id, instance: copy.id, uuid: copy.id })
@@ -533,10 +560,10 @@ export function canvasCatalog() {
   return {
     rootId: tree.rootId,
     revision: tree.revision,
-    groups: tree.groups.map(({ id, parentId, label, enabled, order }) =>
-      ({ id, parentId, label, enabled, order })),
+    groups: tree.groups.map(({ id, parentId, label, enabled, order, sharedRoot }) =>
+      ({ id, parentId, label, enabled, order, ...(sharedRoot && { sharedRoot }) })),
     packages: tree.packages.map(({ id, name }) => ({ id, name })),
-    instances: tree.instances.map(({ id, groupId, packageId, order, enabled, label }) => {
+    instances: [...tree.instances].sort(siblingOrder).map(({ id, groupId, packageId, order, enabled, label }) => {
       const row = binding.get(id)!
       return { id, groupId, packageId, order, enabled, label, moduleId: row.id, instance: row.instance }
     }),
@@ -548,7 +575,7 @@ export function validateCanvasBackup(saved: Parts, reusable?: ReusablePolicy) {
   const { $canvas, $pluginInstances, ...config } = saved
   const entries = checked($pluginInstances)
   const members = [...entries.values()]
-  const { nodes, active } = checkBindings($canvas, members)
+  const { nodes, active } = checkBindings($canvas, members, true)
   if (reusable) checkReuse(members, id => reusable(id) ?? true)
   const known = new Set(members.map(entry => entry.uuid))
   const verify = (id: string, instance: string, value: Parts) => {
@@ -608,9 +635,26 @@ export function readSettings(
         JSON.stringify(parse(legacy)),
         migrateLocalPath,
       )
+      // 还原已有分组树时，以备份中的布局为准，避免再次整理根目录。
       const next = split(config)
       if ($canvas) {
-        validateCanvasBackup({ ...config, $pluginInstances, $canvas }, reusable)
+        const members = validateCanvasBackup({ ...config, $pluginInstances, $canvas }, reusable)
+        if (upgradeRootPlacement($canvas)) {
+          const bindings = new Map(members.map(row => [row.uuid, row]))
+          for (const row of $canvas.instances) {
+            if (row.enabled !== false) continue
+            const binding = bindings.get(row.id)!
+            const part = next['plugin-' + encodeURIComponent(binding.id)]
+            if (binding.instance) {
+              const copy = part.settings.instances.find(item => (item.id ?? item.name) === binding.instance)
+              copy.enabled = false
+            } else {
+              const state = part.state ??= {}
+              if (typeof state.baseEnabled === 'boolean') state.baseEnabled = false
+              else state.enabled = false
+            }
+          }
+        }
         // 即使配置内容相同，恢复也应取回备份里的 UUID 和分组位置。
         apply({ ...delta(parts, next), ...next }, $pluginInstances, [], $canvas)
       } else apply(delta(parts, next), $pluginInstances)
@@ -623,7 +667,9 @@ export function readSettings(
     const rename = new Map<string, string>()
     if (hasOneBot && migrateOneBot(config)) rename.set(legacyOneBot, oneBotModule)
     if (migrateSandbox(config)) rename.set('sandbox', sandboxAdapterId)
-    if (rename.size) {
+    const migrateSections = config.canvasInitialized && ['llm', 'persona', 'chat'].some(id =>
+      Object.keys(parts['plugin-' + id]?.sections ?? {}).some(key => !instanceSections(id, true).includes(key)))
+    if (rename.size || migrateSections) {
       const renamed = mapping()
         .filter((entry) => rename.has(entry.id) &&
           (entry.id !== legacyOneBot || config.modules[oneBotModule]?.legacyOneBotInstances))
@@ -637,10 +683,11 @@ export function readSettings(
     if (defaults && !config.canvasInitialized) {
       config.canvasInitialized = true
       const initial = defaults(config)
+      // 旧档案的聊天、表情包等全局字段会被 split 拆成 sections，不能因此停用框架能力。
       // 导入时已有独立配置（包括旧版密钥）的可选插件仍应保留，缺省不开启。
       for (const id of Object.keys(sectionsByPlugin)) {
         if (!config.modules[id] && parts['plugin-' + encodeURIComponent(id)] &&
-            !initial.has(id)) config.modules[id] = { enabled: false }
+            !initial.has(id) && !frameworkDefaults.has(id)) config.modules[id] = { enabled: false }
       }
       for (const [id, enabled] of initial) {
         const state = config.modules[id]

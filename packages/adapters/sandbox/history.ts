@@ -1,6 +1,6 @@
 import type { Database } from 'minato'
 import { randomUUID } from 'node:crypto'
-import type { SandboxMessage } from './protocol.ts'
+import { HISTORY_LIMIT, type SandboxMessage } from './protocol.ts'
 import { importLegacyTables } from '../../../src/core/store/migrations/sqlite.ts'
 
 export const PAGE_SIZE = 100
@@ -84,7 +84,31 @@ export async function openHistory(db: Database, scope: string, file?: string) {
       message_assets: (r, tx) =>
         tx.create('sandbox_attachment', { scope, message: r.message, asset: r.asset }),
     })
+  async function releaseUnused(tx: Database, links: { asset: string }[]) {
+    for (const asset of new Set(links.map(link => link.asset))) {
+      if ((await tx.get('sandbox_attachment', { scope, asset }, { limit: 1 })).length) continue
+      await tx.remove('sandbox_asset_chunk', { scope, asset })
+      await tx.remove('sandbox_asset', { scope, id: asset })
+    }
+  }
+  async function trim(tx: Database) {
+    for (;;) {
+      const overflow = await tx.get('sandbox_message', { scope }, {
+        sort: { seq: 'desc' }, offset: HISTORY_LIMIT, limit: PAGE_SIZE, fields: ['id', 'channel'],
+      })
+      if (!overflow.length) return
+      const ids = overflow.map(row => row.id)
+      const links = await tx.get('sandbox_attachment', { scope, message: ids })
+      await tx.remove('sandbox_attachment', { scope, message: ids })
+      await tx.remove('sandbox_message', { scope, id: ids })
+      await releaseUnused(tx, links)
+      if (overflow.length < PAGE_SIZE) return overflow[0].channel
+    }
+  }
+  const overflow = await db.get('sandbox_message', { scope }, { offset: HISTORY_LIMIT, limit: 1, fields: ['id'] })
+  if (overflow.length) await db.withTransaction(async tx => { await trim(tx) })
   async function write(id: string, message?: SandboxMessage) {
+    let expired: string | undefined
     await db.withTransaction(async (tx) => {
       const previous = await tx.get('sandbox_attachment', { scope, message: id })
       await tx.remove('sandbox_attachment', { scope, message: id })
@@ -113,12 +137,10 @@ export async function openHistory(db: Database, scope: string, file?: string) {
             await tx.create('sandbox_attachment', { scope, message: id, asset })
         }
       } else await tx.remove('sandbox_message', { scope, id })
-      for (const { asset } of previous) {
-        if ((await tx.get('sandbox_attachment', { scope, asset }, { limit: 1 })).length) continue
-        await tx.remove('sandbox_asset_chunk', { scope, asset })
-        await tx.remove('sandbox_asset', { scope, id: asset })
-      }
+      await releaseUnused(tx, previous)
+      if (message) expired = await trim(tx)
     })
+    return expired
   }
   async function slice(limit: number, cursor: string, channel: string, after: boolean) {
     const room = { scope, ...(channel && { channel }) }

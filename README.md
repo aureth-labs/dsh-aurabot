@@ -40,6 +40,7 @@ Canvas 首版将 Silk 编码放入 QQ 适配器。内置和外接 OneBot 自动�
 
 - `pnpm run doctor` 只读检查分组结构和配置 JSON，列出包、分组路径、开关、实例 UUID 与文件位置。结果反映磁盘上的配置，不代表插件运行状态。
 - 先关闭 AuraBot 并备份档案，再用 `pnpm run disable <实例UUID>` 停用出错的实例。也可以在停机后将对应 `config/instances/<实例UUID>/instance.json` 中的 `enabled` 改为 `false`。不要修改 UUID 或索引。
+- `pnpm demo save` 以安全模式启动本地控制台。本次运行跳过社区插件和本地插件，保留配置和开关，下次运行 `pnpm dev` 时恢复。开发模式也可以使用 `pnpm dev --safe`。
 - `pnpm run safe` 打开离线维护终端。使用 `check` 复查，`disable <实例UUID>` 停用，`exit` 退出。此模式不运行 DSH、插件、沙盒或定时任务。损坏的 JSON 仍需手工修复或从备份恢复，停用只改变开关。
 
 安装包内可用 Node 24 运行 `node scripts/maintenance.mjs doctor`、`node scripts/maintenance.mjs disable <实例UUID>` 和 `node scripts/maintenance.mjs safe`。

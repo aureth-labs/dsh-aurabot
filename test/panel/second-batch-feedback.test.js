@@ -11,6 +11,8 @@ import * as loggerMod from '../../packages/modules/logger/index.ts'
 import * as llmMod from '../../packages/modules/llm/index.ts'
 import { registerPersonaRoutes } from '../../packages/app/panel/agent/personas.ts'
 import { personaDir } from '../../src/persona/personas.ts'
+import { askDialog } from '../../client/core/ui/dialog.ts'
+import { dialogDocument } from '../helpers/dialog-document.js'
 
 const read = (rel) => readFileSync(new URL('../../' + rel, import.meta.url), 'utf8')
 
@@ -32,18 +34,24 @@ test('配置入口只显示当前实例，旧账号覆盖和运行方案入口�
   assert.doesNotMatch(read('src/core/module/kernel/catalog.ts'), /botScoped/)
 })
 
-test('5. 未保存离开弹窗：右下角默认主按钮为「留在此页」而非「保存并离开」', () => {
-  const dialogSrc = read('client/core/ui/dialog.ts')
-  assert.match(
-    dialogSrc,
-    /\[\s*\['discard', options\.discard\],\s*\['accept', options\.accept \|\| '确定'\],\s*\['cancel', '留在此页'\],?\s*\]/,
-    '三按钮顺序应把「留在此页」放在右下角最后一位',
-  )
-  assert.match(
-    dialogSrc,
-    /const primaryAction = options\.discard \? 'cancel' : 'accept'/,
-    '存在 discard 按钮时应默认高亮并聚焦「留在此页」',
-  )
+test('5. 离开未保存的页面默认聚焦留在此页，删除默认聚焦取消', async (t) => {
+  const previous = globalThis.document
+  const doc = globalThis.document = dialogDocument()
+  t.after(() => {
+    if (previous === undefined) delete globalThis.document
+    else globalThis.document = previous
+  })
+  const leave = askDialog({ title: '未保存', message: '有改动', discard: '撤销并离开', accept: '保存并离开' })
+  const actions = doc.body.children[0].querySelector('div').children
+  assert.deepEqual(actions.map(button => button.textContent), ['撤销并离开', '保存并离开', '留在此页'])
+  assert.equal(doc.activeElement, actions[2])
+  assert.match(doc.activeElement.className, /primary/)
+  doc.activeElement.onclick()
+  assert.equal((await leave).action, 'cancel')
+  const remove = askDialog({ title: '删除配置', message: '确定要删除？', destructive: true, accept: '删除' })
+  assert.equal(doc.activeElement.textContent, '取消')
+  doc.activeElement.onclick()
+  assert.equal((await remove).action, 'cancel')
 })
 
 test('6. Koishi 风格常驻「⋯」字段菜单（编辑 JSON / 撤销更改 / 恢复默认值）与 browser.useDshSidebar 绑定', () => {
@@ -68,12 +76,12 @@ test('6. Koishi 风格常驻「⋯」字段菜单（编辑 JSON / 撤销更改 /
   assert.match(panelSrc, /<FieldSaved\.Provider\b/)
 })
 
-test('7 & 8. 人格插件提供「打开人格卡文件夹目录」按钮与 /personas/open 路由，且全局唤醒词彻底移除', async () => {
+test('7 & 8. 人格插件提供「打开人格文件夹」按钮与 /personas/open 路由，且全局唤醒词彻底移除', async () => {
   assert.equal('wakeWords' in GLOBAL_CONFIG_DEFAULTS, false)
   assert.equal('wakeWords' in normalize({ wakeWords: ['旧词'] }), false)
 
   const personaPanelSrc = read('packages/modules/persona/web/Panel.tsx')
-  assert.ok(personaPanelSrc.includes('打开人格卡文件夹目录'))
+  assert.ok(personaPanelSrc.includes('打开人格文件夹'))
   assert.ok(personaPanelSrc.includes('/personas/open'))
 
   const routes = new Map()
@@ -106,14 +114,14 @@ test('7 & 8. 人格插件提供「打开人格卡文件夹目录」按钮与 /pe
   assert.equal(openedDir, personaDir())
 })
 
-test('10. 保存提示统一顶部居中单条 toast，不再渲染底部重复打勾浮层', () => {
-  const tideCss = read('client/core/ui/tide.css')
+test('10. 操作反馈统一顶部居中，不再渲染底部重复打勾浮层', () => {
+  const feedbackCss = read('client/core/ui/visuals.css')
   const panelSrc = read('client/shell/Panel.tsx')
   assert.ok(!panelSrc.includes('v2-saved'), 'Panel 不再渲染底部 .v2-saved 浮层')
-  assert.match(tideCss, /\.ab-toast\s*\{[\s\S]*?top:\s*max\(16px,\s*env\(safe-area-inset-top\)\)/)
+  assert.match(feedbackCss, /\.ab-feedback\s*\{[\s\S]*?top:\s*max\(16px,\s*env\(safe-area-inset-top\)\)/)
 })
 
-test('11. 前端性能优化：移除顶层 :has(...)、星图去掉 ctx.filter blur、保留鼠标跟随眼睛、支持精简动效开关', () => {
+test('11. 前端性能优化：移除顶层 :has(...)、静态标识和系统减少动态效果', () => {
   for (const cssFile of [
     'client/core/ui/brand-mark.css',
     'client/core/ui/console-controls.css',
@@ -125,25 +133,29 @@ test('11. 前端性能优化：移除顶层 :has(...)、星图去掉 ctx.filter 
   const panelSrc = read('client/shell/Panel.tsx')
   assert.match(panelSrc, /data-saved=/)
   assert.doesNotMatch(panelSrc, /data-sandbox=/, '独立的沙盒页面不应切换整个面板的布局')
-  assert.match(panelSrc, /data-reduced-motion=/)
+  assert.doesNotMatch(panelSrc, /data-(reduced|full)-motion=|aurabot\.animations/)
 
   const brandMarkSrc = read('client/core/ui/BrandMark.tsx')
-  assert.match(brandMarkSrc, /pointermove/, '应保留鼠标跟随小眼睛')
-  assert.match(
-    brandMarkSrc,
-    /hasRect\s*=\s*false[\s\S]*measure\s*=\s*\(\)/,
-    '小眼睛应缓存边界矩形避免频繁重排',
-  )
+  assert.doesNotMatch(brandMarkSrc, /pointermove|requestAnimationFrame|setInterval/)
 
   const appearanceSrc = read('client/tabs/appearance/Panel.tsx')
-  assert.ok(appearanceSrc.includes('精简动效'), '外观设置应提供「精简动效」开关')
+  assert.doesNotMatch(appearanceSrc, /精简动效|减少动态效果|界面动效|背景光影/)
+  for (const sheet of [
+    'client/tabs/overview/companion.css', 'client/core/ui/canvas-theme.css', 'client/core/ui/panel-motion.css',
+    'client/affectui/cover-flow.css', 'client/affectui/components.css', 'client/affectui/canvas.css',
+  ]) {
+    assert.doesNotMatch(read(sheet), /prefers-reduced-motion|data-(reduced|full)-motion|\$\{/, sheet)
+  }
 
   const map = new Map([
     ['aurabot.theme', 'mono'],
     ['aurabot.reducedMotion', '1'],
+    ['aurabot.animations', '0'],
+    ['aurabot.fullMotion', '1'],
   ])
   const storage = { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, v) }
-  assert.equal(readAppearance(storage).reducedMotion, true)
+  const appearance = readAppearance(storage)
+  for (const key of ['reducedMotion', 'animations', 'fullMotion']) assert.equal(key in appearance, false)
 })
 
 test('12. 左侧绿色状态竖线仅在未保存改动(data-dirty)时亮起，保存后清除，且自定义面板全部接入', () => {

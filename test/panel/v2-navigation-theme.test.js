@@ -1,50 +1,18 @@
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  autoArchived,
-  environmentReady,
   emptyOrder,
   mergedOrder,
   moveEntry,
   ordered,
   resetOrder,
-  collapsedFor,
 } from '../../client/core/nav-order.ts'
 import { sidebarBounds, sidebarWidth } from '../../client/core/nav-resize.ts'
-import { readAppearance, resolvedKey } from '../../client/tabs/system/theme-state.ts'
+import { activeAccent, readAppearance, resolvedKey, writeAppearance } from '../../client/tabs/system/theme-state.ts'
 import { themes, tokens } from '../../src/core/config/themes.ts'
-import { schemeIds } from '../../src/core/config/appearance-css.ts'
-
-test('未开启的内置 Satori 服务端默认收纳', () => {
-  const mod = { builtin: true, id: 'server-satori', enabled: false }
-  assert.equal(autoArchived(mod), true)
-  assert.equal(autoArchived({ ...mod, enabled: true }), false)
-  assert.equal(autoArchived({ ...mod, builtin: false }), false)
-})
-
-test('只自动收纳已正常运行且检测通过的内置环境服务', () => {
-  const base = {
-    builtin: true,
-    enabled: true,
-    running: 'builtin',
-    serviceState: 'configured',
-    id: 'browser',
-  }
-  for (const id of ['browser', 'ffmpeg', 'python']) {
-    assert.equal(environmentReady({ ...base, id }), true)
-    assert.equal(environmentReady({ ...base, id, serviceState: 'ready' }), true)
-  }
-  for (const patch of [
-    { id: 'voice' },
-    { builtin: false },
-    { running: null },
-    { enabled: false },
-    { serviceState: 'testing' },
-    { serviceState: 'untested' },
-    { serviceState: 'failed' },
-  ])
-    assert.equal(environmentReady({ ...base, ...patch }), false)
-})
+import { validTheme } from '../../src/core/config/plugin-themes.ts'
+import { paletteCss, schemeIds } from '../../src/core/config/appearance-css.ts'
 
 test('恢复顺序，保留手动排序，合并后来安装与已卸载的插件', () => {
   assert.deepEqual(mergedOrder(['b', 'a', 'c'], ['a', 'gone', 'b']), ['a', 'b', 'c'])
@@ -57,23 +25,28 @@ test('恢复顺序，保留手动排序，合并后来安装与已卸载的插�
   assert.deepEqual(resetOrder({ ...next, groups: ['平台'] }), base)
 })
 
-test('窄屏抽屉始终展开，桌面只在用户手动收起时折叠且切页不自动收起', () => {
-  for (const wide of [false, true])
-    for (const manual of [null, false, true]) {
-      assert.equal(collapsedFor(wide, true, manual), false)
-      assert.equal(collapsedFor(wide, false, manual), manual === true)
-    }
+test('插件部件只作用于对应的主题，样式和 SVG 支持原有的校验限制', () => {
+  const styles = Object.fromEntries(['button', 'dialog', 'distribution', 'segments', 'deck', 'feedback', 'pointerLight', 'disclosure', 'pending', 'retry', 'value', 'steps']
+    .map(name => [name, { 'border-radius': '16px' }]))
+  const candidate = { ...themes['mono-dark'], styles }
+  assert.ok(validTheme('ext-check', candidate))
+  const css = paletteCss(['ext-check', candidate])
+  assert.match(css, /\.ab-root\[data-scheme="ext-check"\] dialog:is\(\.ab-dialog,\.ab-add-bot,\.ab-path-dialog,\.ab-welcome-appearance,\.v2-palette\)\{border-radius:16px\}/)
+  for (const name of ['button', 'breakdown', 'segments', 'deck', 'toast', 'pointer-light', 'disclosure', 'pending', 'retry', 'value', 'steps'])
+    assert.ok(css.includes('.ab-root[data-scheme="ext-check"] [data-ui="' + name + '"]{border-radius:16px}'))
+  for (const styles of [{ unknown: {} }, { feedback: { position: 'fixed' } }, { button: { background: 'url(a)' } }])
+    assert.equal(validTheme('ext-check', { ...candidate, styles }), false)
 })
 
-test('桌面侧栏默认 280px，拖动范围从 140px 到可用宽度的一半', () => {
+test('桌面侧栏默认 266px，拖动范围从 140px 到可用宽度的一半', () => {
   assert.deepEqual(sidebarBounds(1345), { min: 140, max: 672 })
-  assert.equal(sidebarWidth(1345, null), 280)
+  assert.equal(sidebarWidth(1345, null), 266)
   assert.equal(sidebarWidth(1345, -10), 140)
   assert.equal(sidebarWidth(1345, 900), 672)
   assert.equal(sidebarWidth(1345, 213), 213)
 })
 
-test('窄屏抽屉不超过半屏，窗口变宽后可恢复原先的宽度', () => {
+test('窄桌面侧栏不超过半屏，窗口变宽后可恢复原先的宽度', () => {
   assert.equal(sidebarWidth(355, null), 177)
   assert.equal(sidebarWidth(355, 154), 154)
   assert.deepEqual(sidebarBounds(260), { min: 130, max: 130 })
@@ -82,14 +55,31 @@ test('窄屏抽屉不超过半屏，窗口变宽后可恢复原先的宽度', ()
   assert.equal(sidebarWidth(960, preferred), 320)
 })
 
-test('首次打开使用墨青默认主题', () => {
+test('手机抽屉为四字菜单和操作按钮留足空间，旧的半屏偏好按新范围限制', () => {
+  assert.deepEqual(sidebarBounds(320, true), { min: 244, max: 272 })
+  assert.equal(sidebarWidth(320, null, true), 272)
+  assert.equal(sidebarWidth(390, 160, true), 244)
+  assert.equal(sidebarWidth(390, null, true), 280)
+  assert.equal(sidebarWidth(640, 320, true), 320)
+  assert.equal(sidebarWidth(260, null, true), 212)
+})
+
+test('首次打开使用哦鲸鲸深色，界面字体按浏览器保存', () => {
   const values = new Map()
   const storage = {
     getItem: (key) => values.get(key) ?? null,
     setItem: (key, value) => values.set(key, value),
   }
   assert.equal(readAppearance(storage).scheme, 'default')
-  assert.equal(readAppearance(storage).accent, 'ink')
+  const initial = readAppearance(storage)
+  assert.equal(initial.accent, 'ocean')
+  assert.equal(initial.mode, 'dark')
+  for (const font of ['maple', 'deng', 'sans']) {
+    writeAppearance(storage, { ...initial, font })
+    assert.equal(readAppearance(storage).font, font)
+  }
+  values.set('aurabot.font', 'unknown')
+  assert.equal(readAppearance(storage).font, undefined)
 })
 
 test('首次打开迁移旧外观，保留旧值，后续只读取新方案', () => {
@@ -99,11 +89,60 @@ test('首次打开迁移旧外观，保留旧值，后续只读取新方案', ()
     scheme: 'default',
     mode: 'dark',
     accent: 'rose',
-    reducedMotion: false,
   })
   map.set('aurabot.theme', 'nord')
   assert.equal(readAppearance(storage).scheme, 'nord')
   assert.ok(map.has('aurabot.appearance'))
+})
+
+test('四套内置主题分别支持手动浅色和深色', () => {
+  const values = new Map()
+  const storage = { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) }
+  const css = readFileSync(new URL('../../src/core/config/appearance.css', import.meta.url), 'utf8')
+  for (const accent of ['ocean', 'mono', 'ink', 'coffee']) {
+    for (const mode of ['light', 'dark']) {
+      writeAppearance(storage, { scheme: 'default', mode, accent })
+      const saved = readAppearance(storage)
+      assert.equal(saved.mode, mode)
+      const key = resolvedKey(saved)
+      assert.equal(key, 'default-' + mode)
+      assert.equal(activeAccent(saved.accent, key), accent)
+      const rule = css.split(`[data-scheme="${key}"][data-accent=${accent}]`)[1]?.split('}')[0]
+      assert.ok(rule, key + '/' + accent)
+      const c = Object.fromEntries([...rule.matchAll(/--([a-z-]+): (#[0-9a-f]{6});/gi)].map(([, k, v]) => [k, v]))
+      for (const field of ['ink', 'sub', 'acc']) assert.ok(contrast(c[field], c.surface) >= 4.5, key + '/' + accent + '/' + field)
+      assert.ok(contrast(c['acc-ink'], c['acc-fill']) >= 4.5)
+    }
+  }
+})
+
+test('旧跟随系统选项回退到深色，保留已选主题和字体', () => {
+  const values = new Map([
+    ['aurabot.theme', 'default'], ['aurabot.accent', 'coffee'],
+    ['aurabot.mode', 'system'], ['aurabot.font', 'sans'],
+  ])
+  const storage = { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) }
+  const saved = readAppearance(storage)
+  assert.deepEqual(saved, { scheme: 'default', mode: 'dark', accent: 'coffee', font: 'sans' })
+  assert.equal(resolvedKey(saved), 'default-dark')
+  writeAppearance(storage, saved)
+  assert.equal(values.get('aurabot.mode'), 'dark')
+  assert.equal(resolvedKey({ ...saved, scheme: 'ext-rain' }, { 'ext-rain': {} }), 'ext-rain')
+})
+
+test('小克刷新后保持浅色，正文、按钮和状态文字对比度至少 4.5', () => {
+  const map = new Map()
+  const storage = { getItem: (key) => map.get(key) ?? null, setItem: (key, value) => map.set(key, value) }
+  writeAppearance(storage, { scheme: 'default', mode: 'light', accent: 'coffee' })
+  const saved = readAppearance(storage)
+  assert.equal(saved.accent, 'coffee')
+  assert.equal(resolvedKey(saved), 'default-light')
+  const css = readFileSync(new URL('../../src/core/config/appearance.css', import.meta.url), 'utf8')
+  const rules = css.split('[data-scheme="default-light"][data-accent=coffee]')[1].split('}')[0]
+  const colors = Object.fromEntries([...rules.matchAll(/--([a-z-]+): (#[0-9a-f]{6});/gi)].map(([, key, value]) => [key, value]))
+  for (const key of ['ink', 'sub', 'acc']) assert.ok(contrast(colors[key], colors.canvas) >= 4.5)
+  for (const key of ['ok', 'warn', 'err', 'off']) assert.ok(contrast(colors[key], colors[key + '-bg']) >= 4.5)
+  assert.ok(contrast(colors['acc-ink'], colors['acc-fill']) >= 4.5)
 })
 
 function luminance(hex) {
@@ -121,8 +160,8 @@ function contrast(a, b) {
 }
 test('12 套主题与默认明暗的色值完整，正文和状态文字对比度至少 4.5', () => {
   assert.equal(schemeIds.length, 12)
-  assert.equal(resolvedKey({ scheme: 'mono', mode: 'system' }, true), 'mono-dark')
-  assert.equal(resolvedKey({ scheme: 'mono', mode: 'light' }, true), 'mono-light')
+  assert.equal(resolvedKey({ scheme: 'mono', mode: 'dark' }), 'mono-dark')
+  assert.equal(resolvedKey({ scheme: 'mono', mode: 'light' }), 'mono-light')
   for (const [id, theme] of Object.entries(themes)) {
     const colors = theme.colors.split(' '),
       keys = tokens.split(' ')
@@ -144,4 +183,14 @@ test('12 套主题与默认明暗的色值完整，正文和状态文字对比�
       )
     }
   }
+})
+
+test('主题接受旧色板和受限 SVG 路径，拒绝外链填充及超大图层', () => {
+  const valid = artwork => validTheme('ext-check', { ...themes['mono-dark'], artwork })
+  const path = { d: 'M0 0 L1600 0 L0 900 Z', fill: '#f0d7b6' }
+  assert.ok(valid(undefined))
+  assert.ok(valid([path]))
+  assert.equal(valid([{ ...path, fill: 'url(#external)' }]), false)
+  assert.equal(valid([{ ...path, d: '<svg />' }]), false)
+  assert.equal(valid(Array(17).fill(path)), false)
 })

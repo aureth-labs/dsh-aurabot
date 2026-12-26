@@ -1,5 +1,6 @@
 import { alternativeConfigured } from '../../../src/core/config/shape/required.ts'
 import React, { useState } from '../../core/ui/react.ts'
+import { FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
 import { Row } from '../../core/ui/ui.ts'
 import { isFieldValueEmpty } from './SchemaField.tsx'
 
@@ -52,7 +53,7 @@ export function SchemaRows({
         required={Boolean(field.required)}
         emptyRequired={emptyRequired}
         label={command ? <code className="ab-command-name">{command[1]}</code> : label}
-        hint={field.hint && field.hint !== label ? field.hint : command?.[2]}
+        hint={field.hint && field.hint !== title && field.hint !== label ? field.hint : command?.[2]}
       >
         {render(field)}
       </Row>
@@ -80,7 +81,7 @@ export function SchemaRows({
     <React.Fragment>
       {searchable && (
         <div className="ab-schema-find">
-          <input
+          <FieldControl
             className="ab-input"
             type="search"
             placeholder="查找配置项"

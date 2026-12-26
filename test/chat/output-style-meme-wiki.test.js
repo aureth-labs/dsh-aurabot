@@ -118,11 +118,21 @@ test('独立梗知识库提供分页面板路由与按需低 token 工具 aura-t
   assert.equal(listed.total, 1)
   assert.equal(listed.items[0].title, '测试梗')
   assert.equal(promptFn, undefined, '不应给普通聊天额外注入查梗指令')
-  const [tool] = builder(where)
+  const [tool, record] = builder(where)
   assert.equal(tool.name, 'aura-tool-lookup_meme')
   const res = await tool.execute({ query: '测试梗' })
   assert.equal(res.ok, true)
   assert.match(res.message, /测试梗/)
+  assert.equal(record.name, 'aura-tool-record_meme')
+  const saved = await record.execute({ title: '新的梗', summary: '录入测试', aliases: '另一个叫法' })
+  assert.equal(saved.ok, true)
+  for (const title of ['新的梗', '另一个叫法', '测试梗', '  ']) {
+    const duplicate = await record.execute({ title, summary: '不应覆盖' })
+    assert.equal(duplicate.ok, false, title)
+  }
+  const page = panel.get(prefix + '/list')({ source: 'model' })
+  assert.equal(page.total, 1)
+  assert.equal(page.items[0].summary, '录入测试')
 })
 
 test('cnmeme.wiki 同步参数严守 limit<=30（避免 HTTP 422），并支持逐页落盘与提前终止', async (t) => {

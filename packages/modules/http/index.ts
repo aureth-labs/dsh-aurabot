@@ -31,7 +31,7 @@ export const Config = Schema.object({
     .default(true)
     .title('GitHub 镜像加速')
     .description(
-      '下载 GitHub 公开文件时，同时请求官方地址和全局设置中选中的镜像，采用最先通过校验的结果。',
+      '下载 GitHub 公开文件时，并行使用镜像，采用最先通过校验的结果。',
     ),
 })
 
@@ -96,7 +96,7 @@ export function apply(ctx: PluginContext) {
         mirrors:
           ctx.config.githubProxy === false
             ? { proxyEnabled: false }
-            : ctx.root?.config.github || {},
+            : { ...ctx.root?.config.github, proxyEnabled: true },
         fetcher(url, init) {
           return ctx.scope.run((signal) => {
             return fetch(url, prepareRequest(init, signal))

@@ -76,8 +76,26 @@ export function createChatLog(deps: ChatLogDeps) {
   } = deps
   let revision = 0
   const deliveries = new Map<string, Record<string, any>>()
+  const reviews = new Map<string, { at: number; text: string }>()
   const deliveryKey = (room: string, identity = deps.logIdentity?.()) =>
     JSON.stringify([room, identity?.selfId || '', identity?.personaId || ''])
+  function recordReview(room: string, text: string) {
+    const key = deliveryKey(room)
+    reviews.delete(key)
+    reviews.set(key, { at: Date.now(), text })
+    if (reviews.size > 2048) reviews.delete(reviews.keys().next().value)
+  }
+  function pendingReview(room: string) {
+    const key = deliveryKey(room)
+    const review = reviews.get(key)
+    if (!review || Date.now() - review.at > 30 * 60_000) return
+    return {
+      text: review.text,
+      acknowledge() {
+        if (reviews.get(key) === review) reviews.delete(key)
+      },
+    }
+  }
   function deliveryCorrection(room: string) {
     const key = deliveryKey(room)
     const row = deliveries.get(key)
@@ -225,6 +243,7 @@ export function createChatLog(deps: ChatLogDeps) {
   async function deleteChatLog(day: string, account?: LogAccount) {
     await (await openLog()).remove(day, matchesAccount(account))
     deliveries.clear()
+    reviews.clear()
     revision++
   }
 
@@ -289,6 +308,8 @@ export function createChatLog(deps: ChatLogDeps) {
   return {
     logChat,
     deliveryCorrection,
+    recordReview,
+    pendingReview,
     deliveryKey,
     clearProactive(room: string) {
       for (const key of saidElsewhere.keys()) {
@@ -305,6 +326,7 @@ export function createChatLog(deps: ChatLogDeps) {
     proactiveFromChatLog,
     bumpRevision: () => {
       deliveries.clear()
+      reviews.clear()
       revision++
     },
     revision: () => revision,

@@ -12,7 +12,7 @@ test('新建 TS 插件可使用指令，修改相对导入的子文件触发热�
   const dir = tempV2Dir(join(tmpdir(), 'aurabot-ts-plugin-'))
   const previous = process.env.AURABOT_DATA_DIR
   process.env.AURABOT_DATA_DIR = dir
-  const env = { AURABOT_DEV: '1', AURABOT_DEV_PLUGINS: join(dir, 'plugins'), AURABOT_DEV_REPOSITORY: '' }
+  const env = { AURABOT_DEV: '1', AURABOT_HMR_LOG: '1', AURABOT_DEV_PLUGINS: join(dir, 'plugins'), AURABOT_DEV_REPOSITORY: '' }
   for (const [key, value] of Object.entries(env)) {
     const old = process.env[key]
     process.env[key] = value

@@ -132,6 +132,7 @@ before(async () => {
         ...Object.fromEntries(
           [
             'echo',
+            'mood',
             'flagged',
             'switchy',
             'plain',

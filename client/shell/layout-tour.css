@@ -2,16 +2,22 @@
   position: fixed; inset: 0; z-index: 90; pointer-events: none; width: 100%; height: 100%; max-width: none; max-height: none;
   margin: 0; padding: 0; border: 0; overflow: hidden; background: transparent; color: var(--ab-ink); font: inherit;
 }
+.ab-layout-tour:not([data-step="connect"]) { pointer-events: auto; touch-action: none; }
+.ab-layout-tour:not([data-step="connect"]) .ab-tour-card { touch-action: pan-y; }
+.ab-tour-curtain {
+  position:absolute;inset:0;pointer-events:none;opacity:0;
+  background:color-mix(in srgb,var(--surface) 90%,#101729);
+}
 .ab-tour-mask {
   position: absolute; inset: 0; pointer-events: auto;
   background: rgb(32 34 38 / 65%); touch-action: none;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .ab-tour-mask { transition: clip-path 130ms ease-in-out; }
-  .ab-tour-highlight { transition: left 130ms ease-in-out, top 130ms ease-in-out, width 130ms ease-in-out, height 130ms ease-in-out; }
-}
+.ab-tour-mask { transition: clip-path 360ms var(--ab-soft-ease); }
+.ab-tour-highlight { transition: left 360ms var(--ab-soft-ease), top 360ms var(--ab-soft-ease), width 360ms var(--ab-soft-ease), height 360ms var(--ab-soft-ease); }
+.ab-tour-card {transition: left 460ms var(--ab-soft-ease),top 460ms var(--ab-soft-ease)}
 .ab-tour-highlight {
-  position: absolute; border-radius: 4px; outline: 2px solid white; pointer-events: none;
+  position: absolute; border-radius: 10px; outline: 2px solid var(--acc); pointer-events: none;
+  box-shadow:0 0 0 5px color-mix(in srgb,var(--acc) 22%,transparent);
 }
 .ab-tour-card {
   pointer-events: auto;

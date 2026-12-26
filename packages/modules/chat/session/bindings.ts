@@ -515,6 +515,8 @@ export function createSessionBindings({
             '一级用户要求画图或改图时请直接回复「' + creationNotice('画图') +
             '」生成视频、翻唱同样需要二级。多人同时发言时核对请求者，勿借用他人权限。',
           )
+        if (rank >= 4 && !turnState.get(key)?.turnToken?.review && fullHost(getConfig(), rank) && (level === 'full' || level === 'group-full'))
+          parts.push('主人或管理员明确要求开发脚本且方案和步骤具体时，先读 data/modules/LLM.txt 和同目录的 API.md，再按授权范围写入本地 JS 插件。默认单实例，按需声明 reusable。新插件会被自动发现，由用户在目标分组添加配置。')
         if (rank >= 4 && rec?.canGrant)
           parts.push('仅在本轮发言人明确要求授权时，用 aura-tool-grant_user_authority 设置目标用户等级。1 聊天，2 增加画图、视频和翻唱，3 增加表情编辑和删除，4 管理员，5 唯一主人。只能管理下级，以回执为准。')
         if (rank === 4)

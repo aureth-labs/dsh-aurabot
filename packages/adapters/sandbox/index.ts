@@ -1,3 +1,4 @@
+import { companionRoles, type CompanionRoom } from './protocol.ts'
 import LocalWebSocket from 'ws'
 import { registeredThemes } from '../../../src/core/config/plugin-themes.ts'
 import type { PluginContext } from '../../../src/types/plugin/ctx.ts'
@@ -14,7 +15,7 @@ export const inject = ['database']
 export const reusable = false
 export const name = 'adapter-sandbox'
 export const kind = 'adapter'
-export const usage = '在 **收纳箱** 打开 **聊天沙盒** 后发送一条消息，即可在本机测试指令、插件和 AI 回复。'
+export const usage = '在概览中可直接聊天、切换发言角色。打开独立沙盒可添加模拟用户，在群聊或私聊中测试指令和插件。'
 export const version = '1.0.0'
 export const description = '通过本地 Satori 连接测试指令、插件与 AI 对话'
 export const reloadOnConfig = true
@@ -119,6 +120,53 @@ export function apply(
       return server.url + '/satori/v1'
     },
     mount: server.mountSatori,
+  })
+  const offline = { ok: false, message: '首页对话尚未就绪，请稍后重试。' }
+  function roomOf({ kind = 'private', role = 'admin' }): CompanionRoom | undefined {
+    if (kind !== 'private' && kind !== 'group') return
+    const actor = companionRoles.find(id => id === role)
+    if (actor) return { kind, role: actor }
+  }
+  const invalid = { ok: false, message: '请选择有效的对话类型和发言角色' }
+  ctx.server.post?.('/companion/say', async req => {
+    if (req.headers?.['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
+      return { ok: false, message: '请使用 JSON 发送消息' }
+    try {
+      const body = await ctx.server.body(req)
+      const { text, files } = body
+      const room = roomOf(body)
+      if (!room) return invalid
+      await ready
+      if (disposed || !server.running || adapter?.bot.status !== 'online') return offline
+      if (typeof text !== 'string' || text.length > 8000)
+        return { ok: false, message: '消息长度不能超过 8000 字' }
+      const message = await server.sendCompanion(room, text, files)
+      // Opening a conversation on send must render history and the receipt in one commit.
+      // A failed history read must not turn an acknowledged send into a retry.
+      const history = body.withHistory === true
+        ? await server.companionSnapshot(room).catch(() => undefined)
+        : undefined
+      return { ok: true, message, ...history }
+    } catch (cause) {
+      return { ok: false, message: cause.message || '消息发送失败' }
+    }
+  })
+  ctx.server.get('/companion/history', async (req, res) => {
+    await ready
+    if (disposed || !server.running) return offline
+    const query = ctx.server.query(req)
+    const room = roomOf(query)
+    return room ? server.companionPage(room, query.after || '', query.before || '', res) : invalid
+  })
+  ctx.server.get('/companion/media', async (req, res) => {
+    const query = ctx.server.query(req)
+    const room = roomOf(query)
+    if (!server.running || !room) return ctx.server.send(res, 404, '')
+    const asset = await server.companionAsset(room, query.message, query.id)
+    if (!asset) return ctx.server.send(res, 404, '')
+    res.setHeader?.('X-Content-Type-Options', 'nosniff')
+    res.setHeader?.('Content-Security-Policy', "default-src 'none'; sandbox")
+    return ctx.server.send(res, 200, asset.bytes, asset.mime)
   })
   ctx.server.get('/sandbox/status', () => ({
     ok: !error,

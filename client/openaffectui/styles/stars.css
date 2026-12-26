@@ -1,0 +1,9 @@
+/* Star rating input (StarInput). Same colours as the stars in ReviewCard (people.css). */
+:where(.ab-root) .stin { display: inline-flex; gap: var(--oa-s1); }
+:where(.ab-root) .stin-star { display: inline-grid; place-items: center; inline-size: 40px; block-size: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--oa-soft-2); cursor: pointer; transition: background-color 0.2s var(--oa-ease, ease), transform 0.2s var(--oa-ease, ease); }
+:where(.ab-root) .stin-star svg { fill: currentColor; }
+:where(.ab-root) .stin-star[data-on] { color: #e0a93d; }
+:where(.ab-root) .stin-star:hover:not(:disabled) { background: var(--oa-soft); transform: scale(1.08); }
+:where(.ab-root) .stin-star:disabled { opacity: 0.5; cursor: default; }
+:where(.ab-root) .stin-star:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 1px; }
+:where(.ab-root) .stin[data-invalid] .stin-star:not([data-on]) { color: color-mix(in srgb, var(--oa-bad) 35%, var(--oa-soft-2)); }

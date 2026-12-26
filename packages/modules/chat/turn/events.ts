@@ -7,11 +7,9 @@ import { acceptSupplement } from './options.ts'
 import { stripImageNotes } from '../media/image-notes.ts'
 import { recordSessionUsage } from '../../../../src/core/llm/usage/usage.ts'
 import { withChatSettings } from '../context/settings.ts'
-import { isSharedRoom } from '../../../../src/core/bot/room.ts'
 import { sessionKey, assistantReplyText, SOURCE_KIND } from '../context/context.ts'
 import { personaScope } from '../../../../src/persona/personas.ts'
 import {
-  reasoningOf,
   everyStepMode as everyStepOn,
   adoptInterim,
   mergeStepText,
@@ -20,9 +18,7 @@ import {
 } from './steps.ts'
 import {
   markerApplies,
-  extractMarkedReply,
 } from '../../../../src/chat/reply/context/reply-marker.ts'
-import { randomUUID } from 'node:crypto'
 import { redact } from '../../../../src/core/support/log/redact.ts'
 
 // 宿主把上下文和审批结果也作为 user/message 发送，它们不代表新的发言人。
@@ -99,7 +95,7 @@ export function createTurnEvents({
   hooks,
 }: any) {
   const { pnow, sessionPersona } = store
-  const { clearRunning, markRunning } = turnGuard
+  const { clearRunning } = turnGuard
 
   function textOf(message) {
     if (!message || !Array.isArray(message.content)) return ''
@@ -173,8 +169,7 @@ export function createTurnEvents({
           token.steerId = undefined
           acceptSupplement(token, token.steerVersion)
           st.text = st.mergedText = st.interimText = st.rawReplyText = st.toolText = ''
-          st.thinking = st.toolPreface = null
-          st.missingReplyMarker = false
+          st.toolPreface = null
           log.debug?.(chatId + '：模型已接收补充，丢弃上一版草稿')
         }
         refreshQueuedTools?.(key)
@@ -224,8 +219,6 @@ export function createTurnEvents({
       const internal = st.system || st.suppressDelivery || chatId.startsWith('system:')
       const requireMarker = !internal && markerApplies(getConfig(), chatId)
       const fullBody = textOf(d.message)
-      st.thinking =
-        !internal && !hasToolCall && !fullBody && reasoningOf(d.message) ? { turn: d.turn } : null
       if (st.imageReview && !internal && !hasToolCall) st.imageNoteRaw = fullBody
       const body = internal ? fullBody : stripImageNotes(fullBody)
       const raw = internal
@@ -234,8 +227,6 @@ export function createTurnEvents({
           : body
         : stripImageNotes(assistantReplyText(d.message, requireMarker))
       if (!internal && !hasToolCall && body) st.rawReplyText = body
-      if (requireMarker && body && !hasToolCall)
-        st.missingReplyMarker = body.trim() !== '/' && !extractMarkedReply(body).found
       st.toolText = !internal && hasToolCall ? raw : ''
 
       if (hasToolCall) {
@@ -332,7 +323,6 @@ export function createTurnEvents({
       return
     }
     if (event.type === 'turn/end') {
-      const usedTools = st.sawToolCall || st.turnToken?.usedTool
       st.sawToolCall = false
       st.turnNotes = []
       hooks?.clearTurnReminders?.(chatId)
@@ -349,8 +339,6 @@ export function createTurnEvents({
       }
       if (turnToken?.blocked || turnToken?.superseded) {
         st.text = st.rawReplyText = ''
-        st.thinking = null
-        st.missingReplyMarker = false
       }
       clearRunning(chatId, key)
       stopTyping(key)
@@ -378,84 +366,11 @@ export function createTurnEvents({
       if (stopped) {
         text = '<message>' + stopped + '</message>'
         st.rawReplyText = ''
-        st.missingReplyMarker = false
       }
       st.mergedText = ''
       const preface = st.toolPreface?.turn === d.turn ? st.toolPreface : null
       st.toolPreface = null
-      const emptyReply =
-        st.thinking &&
-        st.thinking.turn === d.turn &&
-        !usedTools &&
-        !preface &&
-        !turnToken?.sent &&
-        !turnToken?.blocked &&
-        !st.system &&
-        !st.suppressDelivery &&
-        getConfig().chat?.retryEmptyReply !== false
-      const marked = markerApplies(getConfig(), chatId)
-      if (
-        !turnToken?.superseded &&
-        !text &&
-        completed &&
-        (emptyReply || (st.missingReplyMarker && marked))
-      ) {
-        st.thinking = null
-        st.missingReplyMarker = false
-        if (!st.markerRetried) {
-          st.markerRetried = true
-          st.accepted = new Set()
-          st.directOwner = false
-          const rec = mounted.get(key)
-          const agent = rec && rec.agent
-          if (agent && typeof agent.followup === 'function') {
-            log.info(`${chatId}：没有可发送的正文，要求重写一次`)
-            try {
-              markRunning(chatId)
-              const msg = {
-                id: randomUUID(),
-                role: 'user',
-                content: [
-                  {
-                    type: 'text',
-                    text:
-                      '（系统提醒，不是对方说的话）上一条没有可发送的正文。不要重复执行操作或调用工具，不要展示思考。若无需回复只输出 /，否则只输出' +
-                      (marked
-                        ? '⟦REPLY⟧<message>正文</message>⟦/REPLY⟧'
-                        : '<message>正文</message>') +
-                      '。',
-                  },
-                ],
-                source: {
-                  kind: SOURCE_KIND,
-                  speaker: {
-                    role: 'system',
-                    chat: isSharedRoom(chatId) ? 'group' : 'private',
-                  },
-                },
-              }
-
-              agent.followup(msg).catch((error) => {
-                st.markerRetried = false
-                log.warn('重写请求失败：', error.message)
-                finish()
-              })
-            } catch (error) {
-              st.markerRetried = false
-              log.warn('重写请求发不出去：', error.message)
-              finish()
-            }
-          } else {
-            st.markerRetried = false
-            finish()
-          }
-          return
-        } else {
-          log.info(`${chatId}：重写后仍然没有正文，这轮不发`)
-          text = ''
-        }
-      }
-      st.thinking = null
+      // 缺少正文标记时保持静默，不发起额外请求，也不让模型重复执行工具。
       st.toolText = ''
 
       const recordFinal = recordReceipt('turn:' + d.turn)
@@ -492,8 +407,6 @@ export function createTurnEvents({
       st.onTurnEnd = st.pendingOnTurnEnd || null
       st.pendingOnTurnEnd = null
       st.text = ''
-      st.markerRetried = false
-      st.missingReplyMarker = false
 
       st.accepted = undefined
       st.senders = st.pendingSenders || new Set()

@@ -2,7 +2,7 @@ import { existsSync, readdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { atomic, child, directory, parse, regularFile } from '../state/disk.ts'
-import { bindInstances, checkBindings, emptyTree, UUID, type CanvasTree } from './tree.ts'
+import { bindInstances, checkBindings, emptyTree, upgradeRootPlacement, UUID, type CanvasTree } from './tree.ts'
 
 type Mapping = { id: string; uuid: string; instance?: string }
 const sections = ['groups', 'packages', 'instances'] as const
@@ -40,7 +40,7 @@ function records(dir: string, section: Section) {
 }
 
 // 调用方持有本档案的配置事务锁。索引由独立文件重建，禁止因缺失记录而把实例提升到根。
-export function loadTree(dir: string, entries?: Mapping[]): CanvasTree | undefined {
+export function loadTree(dir: string, entries?: Mapping[], onUpgrade?: () => void): CanvasTree | undefined {
   const path = join(dir, 'root.json')
   regularFile(path)
   if (!existsSync(path)) {
@@ -56,6 +56,7 @@ export function loadTree(dir: string, entries?: Mapping[]): CanvasTree | undefin
   })
   const tree = { format, rootId, revision,
     groups: read('groups'), packages: read('packages'), instances: read('instances') }
+  if (upgradeRootPlacement(tree)) onUpgrade?.()
   if (entries) checkBindings(tree, entries)
   return tree
 }

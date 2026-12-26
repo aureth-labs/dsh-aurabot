@@ -1,5 +1,9 @@
 import type { Element } from '../../../src/types/core/element.ts'
 
+export const companionRoles = ['admin', 'user', 'guest', 'other'] as const
+export type CompanionRoom = { kind: 'private' | 'group'; role: typeof companionRoles[number] }
+export const HISTORY_LIMIT = 500
+
 export interface SandboxMessage {
   elements?: Element[]
   id: string

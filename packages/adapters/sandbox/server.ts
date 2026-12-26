@@ -1,3 +1,4 @@
+import type { CompanionRoom } from './protocol.ts'
 import type { PluginTheme } from '../../../src/core/config/plugin-themes.ts'
 import http from 'node:http'
 import { once } from 'node:events'
@@ -267,8 +268,24 @@ export function createSandboxServer(options: SandboxServerOptions = {}) {
     return { ...page, messages: await Promise.all(page.messages.map(browserMessage)) }
   }
 
+  const thinking = new Set<string>()
+  const watchers = new Map<string, { revision: string; subscribers: Set<() => void> }>()
+  function changed(channel: string) {
+    const watch = watchers.get(channel)
+    if (!watch) return
+    watch.revision = crypto.randomUUID()
+    for (const wake of watch.subscribers) wake()
+  }
+  async function companionChannel({ role, kind }: CompanionRoom) {
+    if (kind === 'group') return 'sandbox-1'
+    const id = role === 'admin' ? defaultUserId : role
+    return directByUser.get(id) ?? (await directChannel(await userOf(id, role === 'admin' ? defaultUserName : role))).id
+  }
+
   const remember = async (message: SandboxMessage) => {
-    await history.save(message)
+    const expired = await history.save(message)
+    if (expired && expired !== message.channelId) changed(expired)
+    changed(message.channelId)
     if (streams.size)
       broadcast(
         message.channelId,
@@ -405,6 +422,7 @@ export function createSandboxServer(options: SandboxServerOptions = {}) {
           guild: channel?.type === 1 ? undefined : guild,
           user: result.user,
         })
+        changed(message.channelId)
         const change = JSON.stringify({ message: await browserMessage(message), deleted })
         broadcast(message.channelId, `event: change\ndata: ${change}\n\n`)
         return deleted ? {} : result
@@ -455,6 +473,108 @@ export function createSandboxServer(options: SandboxServerOptions = {}) {
       default:
         return ''
     }
+  }
+
+  async function submit(body: Record<string, any>) {
+    const text = String(body.text ?? '').trim()
+    const image = String(body.image ?? '')
+    if (image && !/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/]+={0,2}$/i.test(image))
+      throw new RequestError(400, '图片需要内联 PNG、JPEG、GIF 或 WebP')
+    const files = body.files ?? []
+    if (
+      !Array.isArray(files) ||
+      files.length > 5 ||
+      files.some((f) => !f || typeof f.name !== 'string' || typeof f.data !== 'string')
+    )
+      throw new RequestError(400, '每次最多 5 个附件')
+    const uploads = image ? [{ name: 'image', data: image }, ...files] : files
+    if (
+      uploads.length > 5 ||
+      uploads.reduce(
+        (size, f) => size + Buffer.byteLength(f.data.slice(f.data.indexOf(',') + 1), 'base64'),
+        0,
+      ) >
+        5 * 1024 * 1024
+    ) {
+      throw new RequestError(400, '每次最多 5 个附件，合计不超过 5 MB')
+    }
+    const media: Awaited<ReturnType<typeof storeFile>>[] = []
+    try {
+      for (const [index, f] of uploads.entries())
+        media.push(await storeFile(f, Boolean(image && index === 0 && body.sticker)))
+    } catch {
+      throw new RequestError(400, '无效的附件')
+    }
+    if (!text && !media.length) throw new RequestError(400, '消息不能为空')
+    const kind = body.kind === 'private' ? 'private' : 'group'
+    const id = String(body.userId || defaultUserId)
+    const user = await userOf(
+      id,
+      id === defaultUserId ? defaultUserName : body.userName || users.get(id)?.name,
+    )
+    const mentions = new Map([...roster(), botUser].map((u) => [u.name, u.id]))
+    let mention = false
+    const spellings = [...mentions.keys()]
+      .sort((a, b) => b.length - a.length)
+      .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    const pattern = new RegExp('(@(?:' + spellings.join('|') + '))(?![a-zA-Z0-9_-])', 'gu')
+    const content = text
+      .split(pattern)
+      .map((part) => {
+        const target = part.startsWith('@') && mentions.get(part.slice(1))
+        if (!target) return part ? '<text>' + escapeXml(part) + '</text>' : ''
+        mention = true
+        return '<at id="' + escapeXml(target).replaceAll('"', '&quot;') + '"/>'
+      })
+      .join('')
+    const channelId =
+      kind === 'private' ? (await directChannel(user)).id : String(body.channelId || 'sandbox-1')
+    if (kind === 'group' && channels.get(channelId)?.type === 1)
+      throw new RequestError(400, '此标识用于沙盒私聊，请另选群标识')
+    if (!channels.has(channelId)) {
+      const channel = { id: channelId, name: channelId, type: 0 }
+      channels.set(channelId, channel)
+      await history.saveChannel(channel)
+    }
+    const quoted = body.quoteId && (await history.get(channelId, String(body.quoteId)))
+    if (body.quoteId && !quoted)
+      throw new RequestError(400, '引用消息不在当前会话中')
+    const message: SandboxMessage = {
+      id: `in-${crypto.randomUUID()}`,
+      at: Date.now(),
+      channelId,
+      channelName: channels.get(channelId)!.name,
+      kind,
+      userId: user.id,
+      userName: user.name,
+      rich: Boolean(media.length || mention || quoted),
+      content:
+        media.length || mention || quoted
+          ? (quoted ? '<quote id="' + quoted.id + '"/>' : '') +
+            content +
+            media.map((part) => part.preview).join('')
+          : text,
+      direction: 'in',
+    }
+    await remember(message)
+    if (kind === 'group' && !members.has(user.id)) {
+      members.add(user.id)
+      push({ type: 'guild-member-added', guild, user, member: { user } })
+    }
+    push({
+      type: 'message-created',
+      message: {
+        id: message.id,
+        content:
+          (quoted ? '<quote id="' + quoted.id + '"/>' : '') +
+          content +
+          media.map((part) => part.inbound).join(''),
+      },
+      channel: { id: channelId, type: kind === 'private' ? 1 : 0, name: message.channelName },
+      guild: kind === 'private' ? undefined : guild,
+      user: { id: user.id, name: user.name },
+    })
+    return message
   }
 
   const handler = async (req: http.IncomingMessage, res: http.ServerResponse) => {
@@ -583,104 +703,7 @@ export function createSandboxServer(options: SandboxServerOptions = {}) {
     }
     if (req.method === 'POST' && path === '/_sandbox/send') {
       const body = await readBody(req, 8 * 1024 * 1024)
-      const text = String(body.text ?? '').trim()
-      const image = String(body.image ?? '')
-      if (image && !/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/]+={0,2}$/i.test(image))
-        return json(res, 400, { ok: false, message: '图片需要内联 PNG、JPEG、GIF 或 WebP' })
-      const files = body.files ?? []
-      if (
-        !Array.isArray(files) ||
-        files.length > 5 ||
-        files.some((f) => !f || typeof f.name !== 'string' || typeof f.data !== 'string')
-      )
-        return json(res, 400, { ok: false, message: '每次最多 5 个附件' })
-      const uploads = image ? [{ name: 'image', data: image }, ...files] : files
-      if (
-        uploads.length > 5 ||
-        uploads.reduce(
-          (size, f) => size + Buffer.byteLength(f.data.slice(f.data.indexOf(',') + 1), 'base64'),
-          0,
-        ) >
-          5 * 1024 * 1024
-      ) {
-        return json(res, 400, { ok: false, message: '每次最多 5 个附件，合计不超过 5 MB' })
-      }
-      const media: Awaited<ReturnType<typeof storeFile>>[] = []
-      try {
-        for (const [index, f] of uploads.entries())
-          media.push(await storeFile(f, Boolean(image && index === 0 && body.sticker)))
-      } catch {
-        return json(res, 400, { ok: false, message: '无效的附件' })
-      }
-      if (!text && !media.length) return json(res, 400, { ok: false, message: '消息不能为空' })
-      const kind = body.kind === 'private' ? 'private' : 'group'
-      const id = String(body.userId || defaultUserId)
-      const user = await userOf(
-        id,
-        id === defaultUserId ? defaultUserName : body.userName || users.get(id)?.name,
-      )
-      const mentions = new Map([...roster(), botUser].map((u) => [u.name, u.id]))
-      let mention = false
-      const spellings = [...mentions.keys()]
-        .sort((a, b) => b.length - a.length)
-        .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-      const pattern = new RegExp('(@(?:' + spellings.join('|') + '))(?![a-zA-Z0-9_-])', 'gu')
-      const content = text
-        .split(pattern)
-        .map((part) => {
-          const target = part.startsWith('@') && mentions.get(part.slice(1))
-          if (!target) return part ? '<text>' + escapeXml(part) + '</text>' : ''
-          mention = true
-          return '<at id="' + escapeXml(target).replaceAll('"', '&quot;') + '"/>'
-        })
-        .join('')
-      const channelId =
-        kind === 'private' ? (await directChannel(user)).id : String(body.channelId || 'sandbox-1')
-      if (kind === 'group' && channels.get(channelId)?.type === 1)
-        return json(res, 400, { ok: false, message: '此标识用于沙盒私聊，请另选群标识' })
-      if (!channels.has(channelId)) {
-        const channel = { id: channelId, name: channelId, type: 0 }
-        channels.set(channelId, channel)
-        await history.saveChannel(channel)
-      }
-      const quoted = body.quoteId && (await history.get(channelId, String(body.quoteId)))
-      if (body.quoteId && !quoted)
-        return json(res, 400, { ok: false, message: '引用消息不在当前会话中' })
-      const message: SandboxMessage = {
-        id: `in-${crypto.randomUUID()}`,
-        at: Date.now(),
-        channelId,
-        channelName: channels.get(channelId)!.name,
-        kind,
-        userId: user.id,
-        userName: user.name,
-        rich: Boolean(media.length || mention || quoted),
-        content:
-          media.length || mention || quoted
-            ? (quoted ? '<quote id="' + quoted.id + '"/>' : '') +
-              content +
-              media.map((part) => part.preview).join('')
-            : text,
-        direction: 'in',
-      }
-      await remember(message)
-      if (kind === 'group' && !members.has(user.id)) {
-        members.add(user.id)
-        push({ type: 'guild-member-added', guild, user, member: { user } })
-      }
-      push({
-        type: 'message-created',
-        message: {
-          id: message.id,
-          content:
-            (quoted ? '<quote id="' + quoted.id + '"/>' : '') +
-            content +
-            media.map((part) => part.inbound).join(''),
-        },
-        channel: { id: channelId, type: kind === 'private' ? 1 : 0, name: message.channelName },
-        guild: kind === 'private' ? undefined : guild,
-        user: { id: user.id, name: user.name },
-      })
+      const message = await submit(body)
       return json(res, 200, { ok: true, id: message.id })
     }
     if (req.method === 'POST' && path.startsWith('/v1/')) {
@@ -831,6 +854,8 @@ export function createSandboxServer(options: SandboxServerOptions = {}) {
       } catch {}
     }
     sockets.clear()
+    for (const watch of watchers.values()) for (const wake of watch.subscribers) wake()
+    watchers.clear()
     for (const stream of streams.keys()) {
       try {
         stream.end()
@@ -849,6 +874,59 @@ export function createSandboxServer(options: SandboxServerOptions = {}) {
   }
 
   return {
+    async companionAsset(room: CompanionRoom, messageId: string, id: string) {
+      const channel = await companionChannel(room)
+      if (!channel || !messageId || !id || !/^[a-zA-Z0-9_-]+$/.test(id)) return
+      const message = await history.get(channel, messageId)
+      const path = '/_sandbox/assets/' + id
+      function references(nodes: ReturnType<typeof fromSatori>): boolean {
+        return nodes.some(node => node.attrs.url === path || (node.children && references(node.children)))
+      }
+      if (!message || !(message.rich || message.direction === 'out') || !references(fromSatori(message.content))) return
+      const asset = await history.asset(path)
+      if (!asset) return
+      return { mime: asset.mime, bytes: await history.bytes(path, 0, asset.size) }
+    },
+    async sendCompanion({ kind, role }: CompanionRoom, text: string, files: unknown) {
+      const userId = role === 'admin' ? defaultUserId : role
+      const message = await submit({ kind, userId, userName: role, text, files })
+      return browserMessage(message)
+    },
+    setThinking(kind: string, id: string, active: boolean) {
+      const channel = kind === 'private' ? directByUser.get(id) : id
+      if (!channel || closing || thinking.has(channel) === active) return
+      if (active) thinking.add(channel)
+      else thinking.delete(channel)
+      changed(channel)
+    },
+    async companionSnapshot(room: CompanionRoom) {
+      return browserPage('', await companionChannel(room))
+    },
+    async companionPage(room: CompanionRoom, after: string, before: string, response: http.ServerResponse) {
+      const channel = await companionChannel(room)
+      const watch = watchers.get(channel) ?? { revision: crypto.randomUUID(), subscribers: new Set<() => void>() }
+      watchers.set(channel, watch)
+      const { subscribers } = watch
+      if (!before && after === watch.revision && !closing && !response.destroyed) {
+        await new Promise<void>(resolve => {
+          function wake() {
+            subscribers.delete(wake)
+            response.off?.('close', wake)
+            clearTimeout(timer)
+            resolve()
+          }
+          const timer = setTimeout(wake, 20000)
+          subscribers.add(wake)
+          response.once?.('close', wake)
+        })
+        // 收起会话或切页会主动中断长轮询，属于正常结束。
+        if (closing || response.destroyed) return { ok: false, message: '会话连接已关闭' }
+        if (after === watch.revision) return { ok: true, revision: watch.revision, thinking: thinking.has(channel) }
+      }
+      const cursor = watch.revision
+      const actorId = room.role === 'admin' ? defaultUserId : room.role
+      return { ok: true, revision: cursor, actorId, thinking: thinking.has(channel), ...await browserPage(before, channel) }
+    },
     prepareMedia: (content: string) =>
       archiveMedia(content, history.putAsset, addressOf(), true, options.warn),
     async readAsset(url: string, limit: number) {

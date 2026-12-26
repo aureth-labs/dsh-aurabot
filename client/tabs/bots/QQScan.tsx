@@ -1,16 +1,8 @@
 import React, { useEffect, useRef, useState } from '../../core/ui/react.ts'
+import { Button } from '../../openaffectui/ui/Button.tsx'
 import { get, post } from '../../core/api/api.ts'
 import { Btn } from '../../core/ui/ui.ts'
-
-interface ScanState {
-  phase: 'starting' | 'waiting' | 'scanned' | 'authorized' | 'failed' | 'expired'
-  instance?: string
-  ticket?: string
-  image?: string
-  appId?: string
-  nickname?: string
-  message?: string
-}
+import { watchScan, type ScanState } from './scan-session.ts'
 
 const initial: ScanState = { phase: 'starting' }
 
@@ -18,99 +10,19 @@ export function useQQScan(
   enabled: boolean,
   requestId: string,
   path = '/panel/qq-official/scan',
-  opts?: { keepAlive?: boolean; reserved?: { id: string; groupId: string } },
+  opts?: { reserved?: { id: string; groupId: string } },
 ) {
-  const keepAlive = Boolean(opts?.keepAlive)
   const [state, setState] = useState(initial)
   const [revision, refresh] = useState(0)
-  const ticketRef = useRef('')
-  const forceRef = useRef(false)
-
+  const { id, groupId } = opts?.reserved ?? {}
   useEffect(() => {
-    if (!keepAlive && ticketRef.current) {
-      const stale = ticketRef.current
-      ticketRef.current = ''
-      setState(initial)
-      void post(path, { action: 'cancel', ticket: stale })
-    }
-    return () => {
-      if (ticketRef.current) {
-        const stale = ticketRef.current
-        ticketRef.current = ''
-        void post(path, { action: 'cancel', ticket: stale })
-      }
-    }
-  }, [keepAlive, requestId, path])
-
-  useEffect(() => {
-    if (!enabled) {
-      if (!keepAlive) setState(initial)
-      return
-    }
-    let closed = false
-    let timer: ReturnType<typeof setTimeout>
-    const cancel = (ticket: string) => post(path, { action: 'cancel', ticket })
-    async function poll(ticket: string) {
-      const result = await post(path, { action: 'status', ticket })
-      if (closed) return
-      if (!result.ok) return setState({ phase: 'failed', message: result.message })
-      setState({ ...result, ticket })
-      if (result.phase === 'expired' || result.phase === 'failed') {
-        if (ticketRef.current === ticket) ticketRef.current = ''
-        return
-      }
-      if (!result.instance) {
-        timer = setTimeout(() => void poll(ticket), 1200)
-      }
-    }
-    async function start() {
-      const force = forceRef.current
-      forceRef.current = false
-      if (keepAlive && !force && ticketRef.current) {
-        await poll(ticketRef.current)
-        return
-      }
-      setState(initial)
-      const result = await post(path, {
-        action: 'start',
-        requestId, reserved: opts?.reserved,
-        ...(force ? { force: true } : {}),
-      })
-      if (!result.ok) {
-        if (!closed) setState({ phase: 'failed', message: result.message })
-        return
-      }
-      const ticket = String(result.ticket || '')
-      ticketRef.current = ticket
-      if (closed) {
-        if (!keepAlive && ticket) {
-          ticketRef.current = ''
-          await cancel(ticket)
-        }
-      } else {
-        await poll(ticket)
-      }
-    }
-    void start()
-    return () => {
-      closed = true
-      clearTimeout(timer)
-      if (!keepAlive && ticketRef.current) {
-        const stale = ticketRef.current
-        ticketRef.current = ''
-        void cancel(stale)
-      }
-    }
-  }, [enabled, keepAlive, requestId, revision, path])
-  return {
-    state,
-    retry() {
-      forceRef.current = true
-      ticketRef.current = ''
-      setState(initial)
-      refresh((n) => n + 1)
-    },
-  }
+    setState(initial)
+    if (!enabled) return
+    return watchScan(body => post(path, body.action === 'start'
+      ? { ...body, requestId, reserved: id && groupId ? { id, groupId } : undefined }
+      : body), setState)
+  }, [enabled, requestId, revision, path, id, groupId])
+  return { state, retry() { refresh(n => n + 1) } }
 }
 
 export function QQScan({
@@ -445,7 +357,7 @@ export function NotRainMeowSetup({
                     : '')
                 const initialChar = String(Array.from(proc.nickname || proc.uin || 'Q')[0] || 'Q')
                 return (
-                  <button
+                  <Button variant="plain"
                     key={proc.pid}
                     type="button"
                     className="ab-nrm-proc"
@@ -480,7 +392,7 @@ export function NotRainMeowSetup({
                     <span className="ab-nrm-badge">
                       {busy ? '正在注入…' : proc.injected ? '接入此账号' : '注入并接入'}
                     </span>
-                  </button>
+                  </Button>
                 )
               })}
             </div>

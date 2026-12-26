@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from '../core/ui/react.ts'
+import { DialogSurface } from '../openaffectui/ui/Modal.tsx'
+import { Button } from '../openaffectui/ui/Button.tsx'
 import { Btn, Select } from '../core/ui/ui.ts'
 import { get, post } from '../core/api/api.ts'
 import { RollbackProgress, useRollbackProgress } from './V1Rollback.tsx'
@@ -81,8 +83,16 @@ export function WelcomeMigration({ visible, next, refresh, manual = false }) {
   useRollbackProgress(watching, follow)
   useEffect(() => {
     let alive = true
-    get('/panel/v1/preview').then((data) => {
+    async function detect() {
+      if (!manual) {
+        const status = await get('/panel/v1/detected')
+        if (!alive || !status.detected) return { ok: true, detected: false }
+      }
+      return get('/panel/v1/preview')
+    }
+    detect().then((data) => {
       if (!alive) return
+      if (!manual && !data.detected) return setPreview({ detected: false })
       if (!data.ok) return setError(data.message || '旧数据检测失败')
       if (manual && !data.detected) return setError('未检测到 V1 数据。请确认原文件在当前 AuraBot 数据目录的 v2 文件夹旁。')
       setPersona((data.memories.find((m) => m.id === data.current) || data.memories[0])?.id || '')
@@ -96,7 +106,7 @@ export function WelcomeMigration({ visible, next, refresh, manual = false }) {
     return () => {
       alive = false
     }
-  }, [attempt])
+  }, [attempt, manual])
   React.useLayoutEffect(() => {
     if (!visible) return
     if (preview && !preview.detected) {
@@ -166,8 +176,8 @@ export function WelcomeMigration({ visible, next, refresh, manual = false }) {
           ? '回退到 V1 最新正式版'
           : manual ? '导入 V1 数据' : '发现 V1 数据'
   return (
-    <dialog
-      ref={dialog}
+    <DialogSurface
+      elementRef={dialog}
       className="ab-welcome-appearance ab-v1"
       aria-labelledby="ab-migrate-title"
       onCancel={(e) => {
@@ -256,7 +266,7 @@ export function WelcomeMigration({ visible, next, refresh, manual = false }) {
             {choices
               .filter(([key]) => (!manual || key !== 'rollback') && (!preview.unreadable || key !== 'import'))
               .map(([key, label, hint]) => (
-                <button
+                <Button variant="plain"
                   type="button"
                   className="ab-v1-choice"
                   key={key}
@@ -268,7 +278,7 @@ export function WelcomeMigration({ visible, next, refresh, manual = false }) {
                       ? '保存独立文件夹和压缩包，不向 V2 导入。'
                       : hint}
                   </small>
-                </button>
+                </Button>
               ))}
           </>
         ) : rolling ? (
@@ -320,11 +330,9 @@ export function WelcomeMigration({ visible, next, refresh, manual = false }) {
                   <Select
                     ariaLabel="目标 QQ 机器人"
                     value={botId}
-                    disabled={busy || !needBot}
-                    options={[
-                      { value: '', label: '请选择机器人' },
-                      ...preview.bots.map((b) => ({ value: b.id, label: b.label })),
-                    ]}
+                    disabled={busy || !needBot || !preview.bots.length}
+                    placeholder={preview.bots.length ? '请选择机器人' : '暂无可选机器人'}
+                    options={preview.bots.map((b) => ({ value: b.id, label: b.label }))}
                     onChange={setBotId}
                   />
                 </label>
@@ -441,6 +449,6 @@ export function WelcomeMigration({ visible, next, refresh, manual = false }) {
           </>
         )}
       </footer>
-    </dialog>
+    </DialogSurface>
   )
 }

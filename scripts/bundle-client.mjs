@@ -1,18 +1,42 @@
 import { build, buildSync, context } from 'esbuild'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { watchChanges } from '../src/core/support/changes.ts'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { statSync } from 'node:fs'
 import { changedInputs, reloadLines } from '../src/core/support/log/dev-reload.ts'
-import { ROOT, baseOptions, wrap } from './client-options.mjs'
+import { ROOT, AFFECT_ENTRY, AFFECT_FILE, baseOptions, wrap, wrapAffect } from './client-options.mjs'
+
+function panelOptions(outFile) {
+  return {
+    ...baseOptions,
+    entryPoints: [...baseOptions.entryPoints, AFFECT_ENTRY],
+    outdir: dirname(outFile),
+  }
+}
+
+async function writeClient(outFile, { outputFiles }) {
+  const files = new Map(outputFiles.map((file) => [basename(file.path), file.text]))
+  if (!files.has('index.js') || !files.has('catalog.js')) throw Error('前端构建产物不完整')
+  const dir = dirname(outFile)
+  await mkdir(dir, { recursive: true })
+  // Publish the optional module before the host sees the new client.
+  for (const [file, source] of [
+    [join(dir, AFFECT_FILE), wrapAffect(files.get('catalog.js'))],
+    [outFile, wrap(files.get('index.js'))],
+  ]) {
+    const temporary = `${file}.${process.pid}.tmp`
+    try {
+      await writeFile(temporary, source, 'utf8')
+      await rename(temporary, file)
+    } finally {
+      await rm(temporary, { force: true })
+    }
+  }
+  return files.get('index.js').length
+}
 
 export async function bundleClient(outFile) {
-  const result = await build({ ...baseOptions, outfile: outFile })
-  const text = result.outputFiles[0].text
-  const { writeFile, mkdir } = await import('node:fs/promises')
-  await mkdir(dirname(outFile), { recursive: true })
-  await writeFile(outFile, wrap(text), 'utf8')
-  return text.length
+  return writeClient(outFile, await build(panelOptions(outFile)))
 }
 
 export function bundleClientSync() {
@@ -22,10 +46,9 @@ export function bundleClientSync() {
 
 export async function watchClient(outFile, onBuild) {
   const ctx = await context({
-    ...baseOptions,
+    ...panelOptions(outFile),
     absWorkingDir: ROOT,
     metafile: true,
-    outfile: outFile,
   })
   const stamp = (file) => {
     const stat = statSync(file, { bigint: true, throwIfNoEntry: false })
@@ -35,7 +58,6 @@ export async function watchClient(outFile, onBuild) {
   let failed = false
   let closed = false
   let queue = Promise.resolve()
-  const temporary = `${outFile}.${process.pid}.tmp`
   async function rebuild(files) {
     if (closed) return
     const began = Date.now()
@@ -47,9 +69,7 @@ export async function watchClient(outFile, onBuild) {
         const file = resolve(ROOT, name)
         inputs.set(file, stamp(file))
       }
-      await mkdir(dirname(outFile), { recursive: true })
-      await writeFile(temporary, wrap(result.outputFiles[0].text), 'utf8')
-      await rename(temporary, outFile)
+      await writeClient(outFile, result)
       const changed = previous && changedInputs(previous, inputs)
       onBuild?.(
         previous ? (changed.length ? changed : files).map((file) => relative(ROOT, file)) : null,
@@ -84,7 +104,6 @@ export async function watchClient(outFile, onBuild) {
       watcher.close()
       await queue
       await ctx.dispose()
-      await rm(temporary, { force: true })
     },
   }
 }

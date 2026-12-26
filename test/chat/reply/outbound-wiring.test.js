@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { createHub } from '../../helpers/hub.js'
 import { createOutboundPolicy } from '../../../src/chat/policy/outbound/index.ts'
 import { scopeCoreForModule } from '../../../src/core/module/index.ts'
+import { createSendEvents } from '../../../src/core/bot/send-events.ts'
 
 process.env.AURABOT_DATA_DIR = mkdtempSync(join(tmpdir(), 'aurabot-outbound-wiring-'))
 
@@ -60,6 +61,41 @@ function makeHub(t, overrides = {}) {
   })
   return { hub, sent, cfg }
 }
+
+test('审查拦截后只尝试一次安全提示，提示也被拦截时不会递归', async (t) => {
+  const sent = []
+  const activity = []
+  let attempts = 0
+  let denyAll = false
+  const send = createSendEvents(async (_, event) => {
+    attempts++
+    if (!denyAll && JSON.stringify(event.elements).includes('输出审查拦截')) return false
+    event.review = 'path'
+    return true
+  }, () => {})
+  const bot = {
+    id: 'adapter-onebot', platform: 'qq', selfId: '20000002', status: 'online',
+    sendPrivateMessage: (id, message) => send(bot, 'private', id, message, async elements => {
+      sent.push(elements)
+      return { message_id: 'm1' }
+    }),
+    supports: () => false,
+  }
+  const { hub } = makeHub(t, { hub: { bot: () => bot, onActivity: item => activity.push(item) } })
+  t.after(() => hub.dispose())
+  const reply = () => hub.deliver('private:10001#qq/adapter-onebot', '<message>仅供测试的原文</message>',
+    { modelReply: true, own: true })
+  const result = await reply()
+  assert.equal(attempts, 2)
+  assert.equal(sent.length, 1)
+  assert.match(result.sent, /本地文件路径被输出审查拦截/)
+  assert.doesNotMatch(JSON.stringify({ sent, result, activity }), /仅供测试的原文/)
+  denyAll = true
+  const blocked = await reply()
+  assert.equal(attempts, 4)
+  assert.equal(sent.length, 1)
+  assert.ok(blocked.failed)
+})
 
 test('没有注入门闸时：模块来源标记也不影响发送（完全惰性）', async (t) => {
   const { hub, sent } = makeHub(t)

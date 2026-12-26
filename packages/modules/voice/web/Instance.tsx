@@ -1,16 +1,18 @@
 import React, { useState } from '../../../../client/core/ui/react.ts'
+import { AreaControl, FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
 import { Btn, Row, Select } from '../../../../client/core/ui/ui.ts'
 import { getPath, setPath } from '../../../../client/core/ui/format.ts'
 import { post } from '../../../../client/core/api/api.ts'
 import { voiceEngines } from '../../../../src/core/config/shape/voice-instance.ts'
 
-export function VoiceInstance({ instance, config, onChange, running, toast }) {
+export function VoiceInstance({ instance, config, onChange, running, runtimeHint = '', toast }) {
   const [text, setText] = useState('你好，这是我的声音。')
   const [src, setSrc] = useState('')
   const [busy, setBusy] = useState(false)
   const engine = voiceEngines.find(row => row.value === config.engine) || voiceEngines[0]
+  const previewBlocked = runtimeHint || (!running ? '当前实例尚未运行。' : '')
   async function preview() {
-    if (!running || busy || !text.trim()) return
+    if (previewBlocked || busy || !text.trim()) return
     setBusy(true)
     setSrc('')
     try {
@@ -40,9 +42,9 @@ export function VoiceInstance({ instance, config, onChange, running, toast }) {
       const value = getPath(config, path)
       const change = value => onChange(setPath(config, path, value))
       return <Row key={path} label={label}>
-        {kind === 'text' ? <textarea className="ab-input wide" aria-label={label} rows={3}
+        {kind === 'text' ? <AreaControl className="ab-input wide" aria-label={label} rows={3}
           value={value ?? ''} onChange={event => change(event.target.value)} /> :
-          <input className="ab-input wide" aria-label={label} value={value ?? ''}
+          <FieldControl className="ab-input wide" aria-label={label} value={value ?? ''}
             type={kind === 'secret' ? 'password' : kind === 'number' ? 'number' : 'text'}
             autoComplete={kind === 'secret' ? 'new-password' : 'off'}
             placeholder={kind === 'secret' && getPath(config, path + 'Set') ? '已保存，留空保留' : ''}
@@ -51,9 +53,9 @@ export function VoiceInstance({ instance, config, onChange, running, toast }) {
           <Btn small onClick={() => change(value === null ? '' : null)}>{value === null ? '撤销移除' : '移除'}</Btn>}
       </Row>
     })}
-    <Row label="试听" hint={running ? '试听当前设置，不会发到聊天中。' : '请先开启当前实例。'}>
-      <input className="ab-input wide" aria-label="试听文字" value={text} onChange={event => setText(event.target.value)} />
-      <Btn small disabled={!running || busy || !text.trim()} onClick={preview}>{busy ? '合成中…' : '试听'}</Btn>
+    <Row label="试听" hint={previewBlocked || '试听当前设置，不会发到聊天中。'}>
+      <FieldControl className="ab-input wide" aria-label="试听文字" value={text} onChange={event => setText(event.target.value)} />
+      <Btn small disabled={!!previewBlocked || busy || !text.trim()} onClick={preview}>{busy ? '正在生成…' : '播放试听'}</Btn>
     </Row>
     {src && <audio src={src} controls />}
   </>

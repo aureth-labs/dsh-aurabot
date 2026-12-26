@@ -29,3 +29,16 @@ export function colorReloadLine(line: string) {
     '\x1b[90m$1\x1b[0m $2 \x1b[91mhmr\x1b[0m $3  \x1b[91m$4\x1b[0m',
   )
 }
+
+/** Development HMR status lines stay out of the terminal unless requested. */
+export function shouldLogReload() {
+  return process.env.AURABOT_HMR_LOG === '1'
+}
+
+export function isReloadLogLine(line: string) {
+  return /\s\[[IE]\]\s+hmr\s/.test(line)
+}
+
+export function shouldDisplayReloadLine(line: string) {
+  return shouldLogReload() || !isReloadLogLine(line) || /\[E\]\s+hmr\s/.test(line)
+}

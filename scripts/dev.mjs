@@ -1,7 +1,5 @@
 import {
   existsSync,
-  closeSync,
-  openSync,
   readFileSync,
   writeFileSync,
   mkdirSync,
@@ -11,7 +9,8 @@ import {
 import { spawn } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { storageRoot } from '../src/core/store/version-root.ts'
-import { reloadLines } from '../src/core/support/log/dev-reload.ts'
+import { reloadLines, shouldLogReload } from '../src/core/support/log/dev-reload.ts'
+import { acquireBuildLock } from './dev-build-lock.mjs'
 import { importPreviousV2 } from '../src/core/store/import-version.ts'
 import { fileURLToPath } from 'node:url'
 
@@ -19,11 +18,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 const dataRoot = storageRoot()
 importPreviousV2(dataRoot)
-const DATA_DIR = existsSync(join(dataRoot, 'config/.layout-v2'))
-  ? join(dataRoot, 'data/framework')
-  : dataRoot
-const PID_FILE = join(DATA_DIR, 'dev-build.pid')
-const LOCK_FILE = join(DATA_DIR, 'dev-build.lock')
+const PID_FILE = join(ROOT, '.dev-build.pid')
+const LOCK_FILE = join(ROOT, '.dev-build.lock')
 const OUT_FILE = join(ROOT, 'dist', 'client.js')
 
 function alive(pid) {
@@ -43,15 +39,6 @@ function runningPids() {
   }
 }
 
-function lockHeldByOther() {
-  try {
-    const pid = Number(readFileSync(LOCK_FILE, 'utf8').trim())
-    return pid > 0 && pid !== process.pid && alive(pid)
-  } catch {
-    return false
-  }
-}
-
 function writePidFile(pids) {
   try {
     if (pids.length) writeFileSync(PID_FILE, pids.join(' '), 'utf8')
@@ -59,7 +46,7 @@ function writePidFile(pids) {
   } catch {}
 }
 
-mkdirSync(DATA_DIR, { recursive: true })
+mkdirSync(ROOT, { recursive: true })
 
 const existing = runningPids()
 if (existing.length && existing.every(alive)) {
@@ -67,28 +54,14 @@ if (existing.length && existing.every(alive)) {
   process.exit(0)
 }
 
-if (lockHeldByOther()) {
-  console.log('[dev] 另一个实例正在启动后台编译，交给它')
-  process.exit(0)
-}
-
-let lockFd
-try {
-  rmSync(LOCK_FILE, { force: true })
-  lockFd = openSync(LOCK_FILE, 'wx')
-  writeFileSync(lockFd, String(process.pid))
-} catch {
-  console.log('[dev] 抢锁失败，另一个实例已经在起了')
+const releaseBuildLock = await acquireBuildLock(LOCK_FILE)
+if (!releaseBuildLock) {
+  console.log('[dev] 后台编译已在运行，交给现有编译器')
   process.exit(0)
 }
 
 function releaseLock() {
-  try {
-    closeSync(lockFd)
-  } catch {}
-  try {
-    rmSync(LOCK_FILE, { force: true })
-  } catch {}
+  releaseBuildLock()
 }
 
 rmSync(PID_FILE, { force: true })
@@ -106,7 +79,8 @@ let context
 try {
   context = await watchClient(OUT_FILE, (files, duration) => {
     if (!files) return console.log('[dev] 前端首次构建完成')
-    console.log(reloadLines(`前端重新打包 (${duration} ms)`, files.length ? files : ['dist/client.js']))
+    if (shouldLogReload())
+      console.log(reloadLines(`前端重新打包 (${duration} ms)`, files.length ? files : ['dist/client.js']))
   })
 } catch (error) {
   releaseLock()
@@ -129,7 +103,7 @@ function schedule() {
   clearTimeout(rebuildTimer)
   rebuildTimer = setTimeout(() => {
 
-    console.log(reloadLines('后端源码变更', [...pending]))
+    if (shouldLogReload()) console.log(reloadLines('后端源码变更', [...pending]))
     for (const file of pending) queued.add(file)
     pending.clear()
     rebuild()
@@ -151,7 +125,8 @@ function rebuild() {
   proc.once('close', (code) => {
     building = false
     if (code !== 0) console.error(reloadLines('后端编译失败', paths, { failed: true }))
-    else console.log(reloadLines(`后端编译完成 (${Date.now() - began} ms)`, paths))
+    else if (shouldLogReload())
+      console.log(reloadLines(`后端编译完成 (${Date.now() - began} ms)`, paths))
     rebuild()
   })
 }

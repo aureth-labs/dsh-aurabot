@@ -1,4 +1,7 @@
-import { indexChatPolicies } from './chat-policy.ts'
+import { safeMode } from '../../runtime/safe-mode.ts'
+import { indexChatPolicies, rootPolicies } from './chat-policy.ts'
+import { adapterChatPolicy } from '../../config/adapter-chat.ts'
+import { normalizeSelection } from '../../config/chat-model.ts'
 import { createGroupAccess } from './group-access.ts'
 import { executingPlugin, runPlugin, runService } from '../context/execution.ts'
 import { createRenderers } from '../context/renderer.ts'
@@ -11,7 +14,8 @@ import { createImageProviders } from '../../service/image-providers.ts'
 import { watchChanges } from '../../support/changes.ts'
 import { moduleChanges } from './changes.ts'
 import { sandboxAdapterId } from '../../bot/sandbox.ts'
-import { changedInputs, reloadLines } from '../../support/log/dev-reload.ts'
+import { rootSingleton } from '../../config/canvas/placement.ts'
+import { changedInputs, reloadLines, shouldLogReload } from '../../support/log/dev-reload.ts'
 import { dependencyEntries } from '../dependency-declaration.ts'
 import { serviceScopes } from './service-scopes.ts'
 import { bindApplication } from '../context/application.ts'
@@ -54,7 +58,7 @@ type StopOptions = { quiet?: boolean; resetSource?: boolean }
 type RemoveModuleOptions = Partial<Record<'purge', any>>
 
 export * from '../loader.ts'
-import { defaultSwitch, pluginSources } from './sources.ts'
+import { defaultSwitch, frameworkDefault, pluginSources } from './sources.ts'
 import { panelEntry } from '../dev-repositories.ts'
 import { createImporter } from '../importer.ts'
 import { createPlugin } from '../scaffold.ts'
@@ -206,7 +210,7 @@ export function createModules({
     if (!devDir) return
     const lines = reloadLines(`${action} (${duration} ms)`, paths.length ? paths : [id], { failed })
     if (failed) console.error(lines)
-    else console.log(lines)
+    else if (shouldLogReload()) console.log(lines)
   }
   let disposed = false
   const scopes = serviceScopes(
@@ -225,7 +229,28 @@ export function createModules({
     return http?.networkPolicy?.()
   }
 
-  const coreModules = new Set(['chat-tools', 'image-recovery'])
+  const coreModules = new Set(['chat-tools', 'image-recovery', ...rootPolicies.keys()])
+  for (const [key, id] of rootPolicies) {
+    const def = builtinDefs.get(id)
+    if (def) builtinDefs.set(key, { ...def, id: key })
+  }
+  function needsRootPolicy(id: string) {
+    if (!getConfig().canvasInitialized || !getConfig().modules?.[id] || getConfig().modules[id].removed)
+      return false
+    let scoped = false
+    let rootCopy = false
+    for (const [key, row] of groups.placement) {
+      if (row.id !== id) continue
+      if (row.ancestors.length) scoped = true
+      else if (key === id) return false
+      else rootCopy = true
+    }
+    // 人格副本只登记选择。主实例不在根目录时，由框架提供唯一的工具和服务。
+    // 模型副本自己提供 llm，不能再登记一份同名服务。
+    if (rootCopy) return id === 'persona' && getConfig().modules[id].enabled !== false &&
+      instancesOf(id).some(copy => copy.enabled && groups.placement.get(instanceKey(id, copy.id))?.ancestors.length === 0)
+    return scoped
+  }
   const externalAdapter = (def?: { id?: string; kind?: string }) =>
     def?.kind === 'adapter' && def.id !== sandboxAdapterId
 
@@ -236,10 +261,15 @@ export function createModules({
   const modCfg = (id: string) => {
     const builtin = builtinDefs.get(id)
     const config = getConfig()
+    const configured = !config.canvasInitialized || Object.hasOwn(config.modules ?? {}, id)
+    const internal = !configured && frameworkDefault(id, builtin)
+    const policy = rootPolicies.get(id)
     return {
-      enabled: config.canvasInitialized ? false : defaultSwitch(id, builtin),
+      enabled: config.canvasInitialized ? internal : defaultSwitch(id, builtin),
       ...config.modules?.[id],
-      configured: !config.canvasInitialized || Object.hasOwn(config.modules ?? {}, id),
+      configured,
+      ...(internal && { useBuiltin: true }),
+      ...(policy && { enabled: !!builtin && needsRootPolicy(policy), useBuiltin: true, configured: false }),
       ...(builtin?.kind === 'adapter' && { removed: false }),
       ...(coreModules.has(id) && { removed: false }),
     }
@@ -249,7 +279,7 @@ export function createModules({
     !['shangxueink/subscription-router', 'shangxueink/commands', 'aureth-labs/hello'].includes(id) &&
     modCfg(id).enabled !== false &&
     !modCfg(id).removed
-  const isUserOn = () => !getConfig().safeMode
+  const isUserOn = () => !safeMode(getConfig())
   const installed = new Map<string, UserModule>()
   function missingService(name: string) {
     const providers = [...installed.values()]
@@ -407,7 +437,7 @@ export function createModules({
     instanceOf: (platform, id) => core.adapters?.instanceOf?.(platform, id),
     registeredToolNames,
     publishedName,
-    configured: id => id !== 'filter' || Boolean(getConfig().modules?.filter),
+    configured: id => !rootPolicies.has(id) && (id !== 'filter' || Boolean(getConfig().modules?.filter)),
     configError: access.error,
     installedDefinition,
     panelFile,
@@ -697,6 +727,7 @@ export function createModules({
         record: rec,
         renderers,
         hostContext: scope.context,
+        inRootGroup: !groups.placement.get(key)?.ancestors.length,
         dispatch: events.dispatch,
         bots: core.bots,
         bot: core.bot,
@@ -785,6 +816,12 @@ export function createModules({
       bumpNavigation()
       emit('module/start', id, key)
       probes.initialize(key)
+      // These two built-ins perform a local read, with no billable or remote
+      // request. A previous process's probe is not proof this database opened.
+      if (source === 'builtin' && (id === 'database' || id === 'database-sqlite')) {
+        testedOnEnable.add(rec)
+        await probes.test(key)
+      }
     } catch (error) {
       if (disposed || rec.stopped || live.get(key) !== rec) return null
       if (error instanceof RegistrationConflict) {
@@ -840,6 +877,7 @@ export function createModules({
   }
 
   function disableInstance(id: string, instance?: string) {
+    if (rootPolicies.has(id)) return
     const cfg = getConfig()
     if (instance) {
       const own = cfg.ext[id]
@@ -995,6 +1033,8 @@ export function createModules({
       }
       if (disposed || paused()) return
       const starting = []
+      for (const id of rootPolicies.keys())
+        if (wanted(id, users) === 'builtin') starting.push(start(builtinDefs.get(id), 'builtin'))
       for (const def of builtins) {
         if (def.id === 'hook' || def.id === 'http' || wanted(def.id, users) !== 'builtin') continue
         if (
@@ -1327,8 +1367,15 @@ export function createModules({
 
     const parallel: string[] = []
     for (const id of ['hook', 'http']) if (ids.has(id)) await reconcile(id)
+    // 先撤销让位给显式配置的默认服务。反向切换须等已删除的副本释放同名服务。
+    const restoreDefaults: string[] = []
+    for (const [key, id] of rootPolicies) {
+      if (!builtinDefs.has(key) || (!ids.has(key) && !ids.has(id))) continue
+      if (isEnabled(key)) restoreDefaults.push(key)
+      else await reconcile(key)
+    }
     for (const id of ids) {
-      if (id === 'hook' || id === 'http') continue
+      if (id === 'hook' || id === 'http' || rootPolicies.has(id)) continue
       const def = live.get(id)?.def
       if (
         selection &&
@@ -1341,6 +1388,7 @@ export function createModules({
       else await reconcile(id)
     }
     await Promise.all(parallel.map(reconcile))
+    for (const key of restoreDefaults) await reconcile(key)
     if (selection) return
     for (const id of [...userSeen.keys()])
       if (!users.some((u) => u.id === id)) {
@@ -1567,7 +1615,7 @@ export function createModules({
     if (id === tree.rootId) throw Error('禁止重载根分组')
     const state = groupState(tree)
     const batch = new Map([...state.placement].filter(([key, row]) =>
-      (row.uuid === id || row.ancestors.includes(id)) && live.has(key) && !state.blocked.has(key)))
+      (row.uuid === id || row.folders.includes(id)) && live.has(key) && !state.blocked.has(key)))
     if (!batch.size) throw Error('当前没有正在运行的实例')
     for (const row of batch.values())
       if (coreModules.has(row.id)) throw Error('不能重载此内核功能')
@@ -1580,21 +1628,27 @@ export function createModules({
   }
 
   function isReusable(id: string) {
+    if (rootSingleton(id)) return false
     const def = live.get(id)?.def ?? definitions.get(id) ?? installedDefinition(id, installed.get(id))
     return def.reusable === true
   }
 
-  function addGroupInstance(moduleId: string, groupId: string, revision: number) {
+  async function addGroupInstance(moduleId: string, groupId: string, revision: number) {
     if (disposed || !readGroups || !insertInstance) throw Error('分组管理不可用')
     if ((!builtinDefs.has(moduleId) && !installed.has(moduleId)) || modCfg(moduleId).removed ||
-        ['chat-tools', 'image-recovery'].includes(moduleId) ||
-        (moduleId === 'hook' && readGroups().rootId !== groupId))
+        coreModules.has(moduleId) || moduleId === 'gallery' ||
+        (rootSingleton(moduleId) && readGroups().rootId !== groupId))
       throw Error('此插件不可添加')
     const adapter = moduleId !== sandboxAdapterId && installedDefinition(moduleId, installed.get(moduleId)).kind === 'adapter'
+    const wasInternal = !modCfg(moduleId).configured && live.has(moduleId)
     const uuid = insertInstance({ moduleId, groupId, revision, adapter }, isReusable)
+    if (wasInternal) stop(moduleId, { quiet: true })
     groups = groupState(readGroups())
+    selectPolicy = undefined
     frozen = groups.blocked
     bumpNavigation()
+    if (wasInternal || moduleId === 'llm' || moduleId === 'persona')
+      await scheduleSync(new Set([moduleId]))
     return uuid
   }
 
@@ -1606,7 +1660,7 @@ export function createModules({
       if (catalog.has(id)) continue
       const def = live.get(id)?.def ?? definitions.get(id) ?? installedDefinition(id, installed.get(id))
       catalog.set(id, {
-        reusable: def.reusable === true,
+        reusable: !rootSingleton(id) && def.reusable === true,
         adapter: def.kind === 'adapter',
         fields: isSchema(def.config) ? schemaToSettings(def.config) :
           (def.settings ?? []).filter((item): item is SettingsField => !!item.key && !!item.type),
@@ -1970,15 +2024,26 @@ export function createModules({
     emit,
   }
 
+  function adapterChatFor(platform: string, botId: string) {
+    const config = getConfig().adapterChat
+    if (!config || !platform || !botId) return
+    const id = core.adapters?.instanceOf?.(platform, botId)
+    return id ? config[id] : undefined
+  }
   function resolvePolicy(key: string, input: any) {
     selectPolicy ??= indexChatPolicies(groups, isAdapter, live)
-    return selectPolicy(key, input, access, key => {
+    const patch = adapterChatFor(input?.bot?.platform, input?.bot?.id)
+    const roomModels = patch?.model ? new Set<string>() : undefined
+    const policy = selectPolicy(key, input, access, key => {
       if (!input?.target || !input.bot?.selfId) return
       const services = scopes.get(key).services
       if (services.provider('llm') !== key) return
       const provider = services.get('llm')
-      return provider?.config?.model?.get?.(input.target, input.bot.selfId)
+      const model = provider?.config?.model?.get?.(input.target, input.bot.selfId)
+      if (roomModels && normalizeSelection(model, true)) roomModels.add(key)
+      return model
     })
+    return adapterChatPolicy(policy, patch, roomModels?.has(policy.modelInstance ?? ''))
   }
   // 只在确实停用或移除聊天时启用基础问答。过滤、冻结和启动失败不得绕过。
   function basicPolicy(input: any) {
@@ -2003,7 +2068,13 @@ export function createModules({
     hasListeners: events.has,
     accepts: access.allows,
     validateFilter: access.validate,
-    nearestChat: (owner?: string) => nearestChat(groups, owner),
+    nearestChat: (owner?: string) => {
+      const key = nearestChat(groups, owner)
+      // 新档案的内置聊天没有配置节点。仅在它实际运行时回退，保留停用的局部边界。
+      if (key || groups.placement.has('chat')) return key
+      const chat = live.get('chat')
+      return chat?.source === 'builtin' && chat.exports && !chat.stopped ? 'chat' : undefined
+    },
     usesPersona: (id: string) => [...live.values()].some(rec =>
       !rec.stopped && rec.chatDefaults?.values.personaId === id),
     configuredChats: () => ['', ...instancesOf('chat').map(row => row.id)],
@@ -2015,6 +2086,7 @@ export function createModules({
           return {
             key: rec.key, instance: rec.instance, uuid,
             adapterUuid,
+            adapterChatFor,
             policy: (input: any) => {
               const policy = resolvePolicy(rec.key, input)
               const bot = input?.bot
@@ -2130,6 +2202,19 @@ export function createModules({
     capabilitiesOf,
 
     healthUpdates,
+    // Only settle explicit panel activations after the dependency queue has drained.
+    disableFailedStarts(attempts: { id: string; instance?: string }[]) {
+      let changed = false
+      for (const { id, instance } of attempts) {
+        const key = instance ? instanceKey(id, instance) : id
+        const error = errors.get(key)
+        if (!error?.startupFailed || error.disabledAfterFailure || error.conflictWith ||
+            live.has(key) || moving.has(key) || replacing.has(id) || frozen.has(key)) continue
+        disableAfterFailure(key, id, instance)
+        changed = true
+      }
+      return changed
+    },
     testEnabledServices,
     summarizeModules,
     navigationRevision: () => navigationRevisionCounter,

@@ -1,4 +1,3 @@
-import { sandboxAdapterId } from '../../../../src/core/bot/sandbox.ts'
 import * as React from 'react'
 import { useState } from '../../../../client/core/ui/react.ts'
 import { post } from '../../../../client/core/api/api.ts'
@@ -84,7 +83,7 @@ function ChatModels({ draft, setDraft, list }) {
   )
 }
 
-export function GlobalModel({ st, draft, setDraft, toast, save, onAddBot }) {
+export function GlobalModel({ draft, setDraft, toast }) {
   const savedRoot = React.useContext(FieldSaved) as Record<string, any>
   const savedModel = savedRoot?.model || {}
   const savedCur =
@@ -177,40 +176,49 @@ export function GlobalModel({ st, draft, setDraft, toast, save, onAddBot }) {
           {cur && ping[cur] ? <span className="ab-muted ab-small">{ping[cur]}</span> : null}
         </Row>
       </Card>
-      {!st?.config?.modelConfirmed &&
-      !(st?.connections || []).some(
-        (row) => row.instanceId !== sandboxAdapterId && row.stage === 'connected',
-      ) ? (
-        <div className="ab-flex">
-          <Btn
-            kind="primary"
-            onClick={async () => {
-              if (await save({ ...draft, modelConfirmed: true })) onAddBot()
-            }}
-          >
-            保存模型并接入机器人
-          </Btn>
-        </div>
-      ) : null}
+      <ChatModels draft={draft} setDraft={setDraft} list={list || []} />
     </div>
   )
 }
 
-function Model({ draft, setDraft }) {
+export function ScopedModelFields({ values, change, scope = '分组', inherit = '跟随上级或全局设置' }) {
   const { list, notice } = useModels()
-  return (
-    <div className="ab-grid">
-      {notice}
-      <Card title="宿主模型" desc="来自 DSH 的模型列表。停用此配置后仍可查看和修改选择。">
-        {list?.length ? list.map(m => (
-          <Row key={m.provider + '::' + m.model} label={m.name || m.model}>
-            {m.provider} · {m.model}
-          </Row>
-        )) : <p>暂无可用模型</p>}
-      </Card>
-      <ChatModels draft={draft} setDraft={setDraft} list={list || []} />
-    </div>
-  )
+  const key = model => JSON.stringify([model.provider, model.model])
+  const value = values.provider && values.model ? key(values) : ''
+  const selected = list?.find(model => key(model) === value)
+  return <>
+    {notice}
+    <Row label="聊天模型">
+      <Select ariaLabel={scope + '聊天模型'} value={value}
+        options={[
+          { value: '', label: inherit },
+          ...(value && !selected ? [{ value, label: values.model, desc: list ? '当前不可用' : '正在检查' }] : []),
+          ...(list || []).map(model => ({ value: key(model), label: model.name || model.model, group: model.provider, desc: model.provider })),
+        ]}
+        onChange={next => {
+          const match = list?.find(model => key(model) === next)
+          change({ provider: match?.provider || '', model: match?.model || '', reasoningEffort: '' })
+        }} />
+    </Row>
+    <Row label="思考强度" hint={selected?.reasoning === null ? '该模型不支持设置思考强度' : undefined}>
+      <Select ariaLabel={scope + '思考强度'} value={values.reasoningEffort || ''}
+        disabled={!value || selected?.reasoning === null}
+        options={[{ value: '', label: '跟随默认设置' }, { value: 'low', label: '低' },
+          { value: 'high', label: '高' }, { value: 'max', label: '最高' }]}
+        onChange={reasoningEffort => change({ reasoningEffort })} />
+    </Row>
+  </>
+}
+
+export function ScopedModel({ values, change }) {
+  return <Card title="分组模型" desc="选择当前分组的聊天模型。留空时沿用上级或全局设置。">
+    <ScopedModelFields values={values} change={change} />
+  </Card>
+}
+
+function Model({ draft, setDraft }) {
+  return <ScopedModel values={draft.ext?.llm || {}}
+    change={patch => setDraft(previous => setPath(previous, 'ext.llm', { ...previous.ext?.llm, ...patch }))} />
 }
 
 export { ChatModels, Model }

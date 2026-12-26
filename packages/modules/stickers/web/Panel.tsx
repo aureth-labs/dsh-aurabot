@@ -2,6 +2,9 @@ import styles from './panel.css'
 import { confirmAction } from '../../../../client/core/ui/dialog.ts'
 import { accountName } from '../../../../client/core/ui/bot-account.ts'
 import React, { useState, useEffect, useRef } from '../../../../client/core/ui/react.ts'
+import { AreaControl, FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
+import { DialogSurface } from '../../../../client/openaffectui/ui/Modal.tsx'
+import { Button } from '../../../../client/openaffectui/ui/Button.tsx'
 import { API, bustCache, get, getCached, post } from '../../../../client/core/api/api.ts'
 import { pct, setPath } from '../../../../client/core/ui/format.ts'
 import {
@@ -11,6 +14,7 @@ import {
   FaceMapCard,
   Range,
   Row,
+  Seg,
   Select,
   cx,
   useField,
@@ -31,7 +35,39 @@ const collectors = [
   { value: 'privateWhitelist', label: '私聊白名单的人' },
 ]
 
-function Stickers({ st, draft, setDraft, toast }) {
+function Stickers(props) {
+  const [tab, setTab] = useState('settings')
+  // 第一次打开才请求账号图库。切回设置时保留用户的选择和进行中的导入。
+  const [openedLibrary, setOpenedLibrary] = useState(false)
+  return (
+    <div className="ab-grid ab-stickers-panel">
+      <style>{styles}</style>
+      <div className="ab-page-tabs">
+        <Seg
+          sliding
+          tabs={{ label: '表情包', id: 'stickers' }}
+          value={tab}
+          onChange={next => {
+            if (next === 'library') setOpenedLibrary(true)
+            setTab(next)
+          }}
+          options={[
+            { value: 'settings', label: '表情设置' },
+            { value: 'library', label: '账号表情库' },
+          ]}
+        />
+      </div>
+      <div role="tabpanel" id="stickers-panel-settings" aria-labelledby="stickers-tab-settings" hidden={tab !== 'settings'}>
+        <StickerPreferences {...props} />
+      </div>
+      <div role="tabpanel" id="stickers-panel-library" aria-labelledby="stickers-tab-library" hidden={tab !== 'library'}>
+        {openedLibrary && <AccountLibrary st={props.st} toast={props.toast} />}
+      </div>
+    </div>
+  )
+}
+
+function StickerPreferences({ st, draft, setDraft }) {
   const f = useField(draft, setDraft)
 
   const [models, setModels] = useState(null)
@@ -54,8 +90,7 @@ function Stickers({ st, draft, setDraft, toast }) {
     )
   }
   return (
-    <div className="ab-grid ab-stickers-panel">
-      <style>{styles}</style>
+    <div className="ab-grid">
       <Card
         className="ab-sticker-preferences"
         title="表情包"
@@ -158,7 +193,6 @@ function Stickers({ st, draft, setDraft, toast }) {
           ) : null}
         </Row>
       </Card>
-      <AccountLibrary st={st} toast={toast} />
       <Card
         title="贴表情"
         right={f.sw('stickers.react')}
@@ -215,7 +249,7 @@ function Stickers({ st, draft, setDraft, toast }) {
 
 function AccountLibrary({ st, toast }) {
   const [selected, setSelected] = useState('')
-  const accounts = (st.connections || []).filter((row) => row.platform && row.id && row.selfId)
+  const accounts = (st.connections || []).filter((row) => row.platform && row.platform !== 'sandbox' && row.id && row.selfId)
   const options = accounts.map((row) => ({
     value: new URLSearchParams({
       platform: row.platform,
@@ -226,7 +260,7 @@ function AccountLibrary({ st, toast }) {
   }))
   const scope = options.some((o) => o.value === selected)
     ? selected
-    : (options[accounts.findIndex((row) => row.platform !== 'sandbox')] || options[0])?.value || ''
+    : options[0]?.value || ''
   return (
     <Card title="账号表情库">
       {options.length ? (
@@ -527,7 +561,7 @@ function Library({ scope, toast }) {
             e.target.value = ''
           }}
         />,
-        <input
+        <FieldControl
           key="name"
           className="ab-input sm sticker-upload-name"
           placeholder="名字（可不填）"
@@ -791,7 +825,7 @@ function StickerCell({
   }
   return (
     <>
-      <button
+      <Button variant="plain"
         type="button"
         className={cx('ab-sticker', picking && 'pick', selected && 'on')}
         disabled={busy}
@@ -828,10 +862,10 @@ function StickerCell({
         <strong className="nm" title={status}>
           {captioning ? status : it.name || status}
         </strong>
-      </button>
+      </Button>
       {open && (
-        <dialog
-          ref={modal}
+        <DialogSurface
+          elementRef={modal}
           className="ab-dialog sticker-details"
           aria-label="编辑表情标注"
           onCancel={(e) => {
@@ -850,14 +884,14 @@ function StickerCell({
               {captioning && <i className="ab-spin" />}
               {status}
             </span>
-            <button
+            <Button variant="plain"
               type="button"
               className="sticker-close"
               aria-label="关闭表情详情"
               onClick={close}
             >
               ×
-            </button>
+            </Button>
           </div>
           <div className="sticker-editor">
             <img src={API + scoped('/sticker/image?md5=' + it.md5)} alt={it.name || '表情'} />
@@ -873,7 +907,7 @@ function StickerCell({
                 {Object.entries(fields).map(([key, label]) => (
                   <label key={key}>
                     {label}
-                    <input
+                    <FieldControl
                       className="ab-input"
                       value={values[key]}
                       disabled={busy}
@@ -886,7 +920,7 @@ function StickerCell({
                 ))}
                 <label>
                   按已保存的标注纠正
-                  <textarea
+                  <AreaControl
                     className="ab-input"
                     rows={2}
                     maxLength={300}
@@ -902,7 +936,7 @@ function StickerCell({
                 <Btn small disabled={!hint.trim() || busy} onClick={() => save(true)}>
                   {busy ? '处理中…' : 'AI 纠正这张'}
                 </Btn>
-                <button
+                <Button variant="plain"
                   type="button"
                   className="ab-btn sm danger"
                   disabled={busy}
@@ -919,11 +953,11 @@ function StickerCell({
                   }}
                 >
                   删除表情
-                </button>
+                </Button>
               </>
             )}
           </div>
-        </dialog>
+        </DialogSurface>
       )}
     </>
   )

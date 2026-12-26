@@ -46,6 +46,10 @@ test('自测只发送到所选在线账号绑定的主人，发送前重新核�
     assert.equal((await post(target)).ok, false)
   }
   assert.equal((await post(work)).ok, true)
+  config.debug = true
+  assert.equal((await post(work)).ok, false)
+  config.debug = false
+  config.owners = [{ platform: 'matrix', botId: 'work', userId: '@alice' }]
   accounts[1].status = 'offline'
   assert.equal((await post(work)).ok, false)
   accounts[1].status = 'online'

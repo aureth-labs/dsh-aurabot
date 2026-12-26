@@ -1,3 +1,4 @@
+import { appendOrder } from './placement.ts'
 import { randomUUID } from 'node:crypto'
 import { indexTree, type CanvasTree } from './tree.ts'
 
@@ -19,7 +20,7 @@ export function editTree(current: CanvasTree, change: TreeEdit, dirty?: Readonly
       parentId: change.parentId,
       enabled: true,
       label: change.label.trim(),
-      order: (items.at(-1)?.order ?? -1) + 1,
+      order: appendOrder(items),
     })
   } else {
     if (change.id === current.rootId) throw Error('禁止修改根分组')
@@ -38,8 +39,10 @@ export function editTree(current: CanvasTree, change: TreeEdit, dirty?: Readonly
     } else if (change.type === 'move') {
       const destination = children.get(change.groupId)
       if (!destination) throw Error('找不到目标分组')
-      if ('parentId' in node) node.parentId = change.groupId
-      else node.groupId = change.groupId
+      if ('parentId' in node) {
+        node.parentId = change.groupId
+        if (change.groupId !== current.rootId) delete node.sharedRoot
+      } else node.groupId = change.groupId
       const items = destination.filter(item => item.id !== node.id)
       const slot = change.before === undefined ? items.length :
         items.findIndex(item => item.id === change.before)

@@ -1,0 +1,22 @@
+/* Accordion: tinted rows, no borders. The open row lifts to a panel colour. */
+:where(.ab-root) .acc { display: flex; flex-direction: column; gap: var(--oa-s2); }
+:where(.ab-root) .acc-item { background: var(--oa-soft); border-radius: var(--oa-radius-card); transition: background-color 0.3s var(--oa-ease), box-shadow 0.3s var(--oa-ease); }
+:where(.ab-root) .acc-item[data-open] { background: var(--oa-panel); box-shadow: 0 2px 14px color-mix(in srgb, var(--oa-text) 8%, transparent); }
+:where(.ab-root) .acc-h { margin: 0; font-size: inherit; font-weight: inherit; }
+:where(.ab-root) .acc-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--oa-s3); inline-size: 100%;
+  padding: var(--oa-s4); border: 0; background: none; border-radius: inherit; text-align: start;
+  font: inherit; font-size: var(--oa-fs-lg); font-weight: 600; line-height: 1.7; color: var(--oa-text); cursor: pointer;
+}
+:where(.ab-root) .acc-btn:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: -2px; }
+:where(.ab-root) .acc-chev { flex: none; color: var(--oa-muted); transition: transform 0.4s var(--oa-ease); }
+:where(.ab-root) .acc-item[data-open] .acc-chev { transform: rotate(180deg); }
+:where(.ab-root) .acc-panel { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.4s var(--oa-ease); }
+:where(.ab-root) .acc-item[data-open] .acc-panel { grid-template-rows: 1fr; }
+:where(.ab-root) .acc-clip { overflow: hidden; min-block-size: 0; }
+:where(.ab-root) .acc-body {
+  padding: 0 var(--oa-s4) var(--oa-s4); color: var(--oa-muted); font-size: var(--oa-fs-md); line-height: 2; opacity: 0; filter: blur(4px);
+  transition: opacity 0.35s var(--oa-ease), filter 0.35s var(--oa-ease);
+}
+:where(.ab-root) .acc-item[data-open] .acc-body { opacity: 1; filter: none; }
+:where(.ab-root) .acc-item:not([data-open]) .acc-clip { visibility: hidden; transition: visibility 0s linear 0.4s; }

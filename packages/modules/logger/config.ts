@@ -1,6 +1,7 @@
 import { Schema } from '../../../src/core/config/shape/schema.ts'
 
 export const Config = Schema.object({
+  debug: Schema.boolean().default(false).title('是否输出 debug 日志'),
   retainDays: Schema.natural().min(1).max(365).default(14).description('日志文件保留天数'),
   pageSize: Schema.natural().min(50).max(500).default(300).description('日志页一次显示多少条'),
 })

@@ -1,1 +1,1 @@
-export { AccountCards, Bots, ConnectGuide, NewBot, WelcomeGuide } from './Panel.tsx'
+export { AccountCards, Bots, AdapterGuide } from './Panel.tsx'

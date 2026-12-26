@@ -1,4 +1,5 @@
 import React from '../../core/ui/react.ts'
+import { Button } from '../../openaffectui/ui/Button.tsx'
 import { useRef, useState } from '../../core/ui/react.ts'
 
 const iso = (date: Date) => date.toISOString().slice(0, 10)
@@ -50,8 +51,8 @@ export function DateRange({ from, to, min, max, onChange }) {
         }
       }}
     >
-      <button
-        ref={trigger}
+      <Button variant="plain"
+        buttonRef={trigger}
         className="ab-btn"
         type="button"
         aria-expanded={open}
@@ -66,29 +67,29 @@ export function DateRange({ from, to, min, max, onChange }) {
       >
         {from + '  —  ' + to}
         <span aria-hidden>⌄</span>
-      </button>
+      </Button>
       {open && (
         <section className="ab-calendar-sheet" aria-label="选择日期范围">
           <div className="ab-calendar-head">
-            <button
+            <Button variant="plain"
               type="button"
               aria-label="上个月"
               disabled={month <= min.slice(0, 7)}
               onClick={() => setMonth(monthStart(month, -1).slice(0, 7))}
             >
               ‹
-            </button>
+            </Button>
             <strong aria-live="polite">
               {first.slice(0, 4) + ' 年 ' + Number(first.slice(5, 7)) + ' 月'}
             </strong>
-            <button
+            <Button variant="plain"
               type="button"
               aria-label="下个月"
               disabled={month >= max.slice(0, 7)}
               onClick={() => setMonth(monthStart(month, 1).slice(0, 7))}
             >
               ›
-            </button>
+            </Button>
           </div>
           <div className="ab-calendar-grid" ref={grid}>
             {Array.from('一二三四五六日', (text) => (
@@ -98,7 +99,7 @@ export function DateRange({ from, to, min, max, onChange }) {
               const day = shift(firstCell, i)
               if (!day.startsWith(month)) return <span key={day} />
               return (
-                <button
+                <Button variant="plain"
                   key={day}
                   type="button"
                   aria-label={day}
@@ -119,7 +120,7 @@ export function DateRange({ from, to, min, max, onChange }) {
                   onClick={() => select(day)}
                 >
                   {String(Number(day.slice(8)))}
-                </button>
+                </Button>
               )
             })}
           </div>
@@ -131,7 +132,7 @@ export function DateRange({ from, to, min, max, onChange }) {
                 ' 至 ' +
                 end.slice(5)}
             </small>
-            <button
+            <Button variant="plain"
               type="button"
               className="ab-btn primary sm"
               onClick={() => {
@@ -140,7 +141,7 @@ export function DateRange({ from, to, min, max, onChange }) {
               }}
             >
               应用
-            </button>
+            </Button>
           </div>
         </section>
       )}

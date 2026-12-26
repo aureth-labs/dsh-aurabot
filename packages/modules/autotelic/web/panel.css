@@ -23,3 +23,15 @@
   overflow-wrap: anywhere;
 }
 .ab-root .ab-plan-rows > .ab-li > .meta { border-right: 1px solid var(--ab-line); }
+
+.ab-root .ab-plan-preview {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+.ab-plan-observation {
+  border-top: 1px solid var(--ab-line);
+  padding-top: 8px;
+  white-space: pre-wrap;
+}

@@ -1,0 +1,50 @@
+:where(.ab-root) .lp-header-menu { flex: 1; }
+:where(.ab-root) .lp-header-menu-trigger { display: none; }
+:where(.ab-root) .lp-header-menu-panel, :where(.ab-root) .lp-header-actions { display: flex; align-items: center; gap: var(--oa-s2); }
+:where(.ab-root) .lp-header-menu-panel .lp-nav { margin-inline-end: auto; }
+
+/* Phone drawer: portalled to <body>, slides in from the end side (left in RTL). */
+:where(.ab-root) .lp-drawer { display: none; }
+@media (max-width: 808px) {
+  :where(.ab-root) .lp-header-menu { flex: none; margin-inline-start: auto; }
+  :where(.ab-root) .lp-header-menu-trigger { display: block; }
+  :where(.ab-root) .lp-header-menu-panel { display: none; }
+
+  :where(.ab-root) .lp-drawer { display: block; position: fixed; inset: 0; z-index: 1000; pointer-events: none; }
+  :where(.ab-root) .lp-drawer[data-open] { pointer-events: auto; }
+  :where(.ab-root) .lp-drawer-scrim {
+    position: absolute; inset: 0;
+    background: rgb(20 17 12 / .48);
+    opacity: 0; transition: opacity .25s ease;
+  }
+  :where(.ab-root) .lp-drawer[data-open] .lp-drawer-scrim { opacity: 1; }
+  :where(.ab-root) .lp-drawer-panel {
+    position: absolute; inset-block: 0; inset-inline-end: 0;
+    inline-size: min(340px, 86vw);
+    display: flex; flex-direction: column;
+    padding: 12px var(--g-gutter, var(--oa-s4)) calc(24px + env(safe-area-inset-bottom));
+    background: var(--oa-panel); color: var(--oa-text);
+    box-shadow: 0 0 60px rgb(0 0 0 / .25);
+    transform: translateX(-100%);
+    transition: transform .3s cubic-bezier(.3, 0, .1, 1);
+    overflow-y: auto; overscroll-behavior: contain;
+  }
+  :where(.ab-root) .lp-drawer-panel:dir(ltr) { transform: translateX(100%); }
+  :where(.ab-root) .lp-drawer[data-open] .lp-drawer-panel { transform: none; }
+  :where(.ab-root) .lp-drawer-top { display: flex; align-items: center; justify-content: space-between; min-block-size: 56px; margin-block-end: 20px; }
+  :where(.ab-root) .lp-drawer-brand { display: flex; }
+  :where(.ab-root) .lp-drawer-body { flex: 1; display: flex; flex-direction: column; gap: 24px; }
+  :where(.ab-root) .lp-drawer-body .lp-nav { order: 0; inline-size: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 0; margin: 0; overflow: visible; }
+  :where(.ab-root) .lp-drawer-body .lp-nav-a {
+    display: flex; align-items: center; min-block-size: 56px;
+    color: var(--oa-text); font-size: 20px; text-decoration: none;
+    background: linear-gradient(color-mix(in srgb, var(--oa-text) 8%, transparent), color-mix(in srgb, var(--oa-text) 8%, transparent)) bottom / 100% 1px no-repeat;
+  }
+  :where(.ab-root) .lp-drawer-body .lp-header-actions { order: 1; margin-block-start: auto; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  :where(.ab-root) .lp-drawer-body .lp-header-actions .btn { justify-content: center; min-block-size: 48px; }
+  :where(.ab-root) .lp-drawer-body .lp-header-actions .lp-header-cta { order: 2; flex: 1 0 100%; }
+}
+@media (max-width: 808px) {
+  :where(.ab-root) .lp-header-in:has(.lp-header-pinned) { column-gap: var(--oa-s2); }
+  :where(.ab-root) .lp-header-pinned { flex-wrap: nowrap; }
+}

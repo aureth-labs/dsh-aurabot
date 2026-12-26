@@ -8,11 +8,13 @@ export function dialogDocument(confirm) {
       },
       setAttribute() {},
       remove() {},
-      focus() {},
+      focus() { doc.activeElement = this },
+      closest() { return null },
       querySelector(tag) {
         return this.children.find((child) => child.tag === tag)
       },
       showModal() {
+        if (!confirm) return
         const accepted = confirm(this.querySelector('p').textContent)
         const buttons = this.querySelector('div').children
         buttons[accepted ? buttons.length - 1 : 0].onclick()
@@ -23,5 +25,6 @@ export function dialogDocument(confirm) {
       },
     }
   }
-  return { createElement: element, body: element('body'), querySelector: () => null }
+  const doc = { createElement: element, body: element('body'), querySelector: () => null }
+  return doc
 }

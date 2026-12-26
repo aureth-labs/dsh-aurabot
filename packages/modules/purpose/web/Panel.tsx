@@ -1,4 +1,3 @@
-import { OutboundPolicy } from './OutboundPolicy.tsx'
 import styles from './panel.css'
 import { onlineOwnerTargets } from '../../../../src/core/bot/owner-targets.ts'
 import {
@@ -109,7 +108,9 @@ export function SpeakUp({ st, draft, setDraft, toast }) {
             value={key}
             width="min(100%, 32rem)"
             onChange={setSelected}
-            options={[{ value: '', label: '选择机器人与主人账号' }, ...choices]}
+            placeholder={choices.length ? '选择机器人与主人账号' : '暂无可联系主人的在线机器人'}
+            disabled={!choices.length}
+            options={choices}
           />
           <div className="ab-flex" style={{ marginTop: 12, gap: 10, flexWrap: 'wrap' }}>
             <span className="ab-muted ab-small">
@@ -117,7 +118,7 @@ export function SpeakUp({ st, draft, setDraft, toast }) {
                 ? '今天已尝试主动搭话 ' + current.count + ' 次'
                 : key
                   ? '正在读取会话'
-                  : '请选择机器人和主人'}
+                  : choices.length ? '请选择机器人和主人' : '请先在全局设置中绑定已接入的机器人和主人。'}
             </span>
             <Btn
               small
@@ -282,7 +283,6 @@ export function SpeakUp({ st, draft, setDraft, toast }) {
             )}
           </Card>
         )}
-        <OutboundPolicy toast={toast} />
         {target && st.purpose?.available && (
           <PurposeStatus key={key} target={target} toast={toast} />
         )}

@@ -344,7 +344,7 @@ export function createFakeDsh({ brain }) {
 
       method: method || (body != null ? 'POST' : 'GET'),
       async *[Symbol.asyncIterator]() {
-        if (body) yield JSON.stringify(body)
+        if (body) yield Buffer.isBuffer(body) ? body : JSON.stringify(body)
       },
     }
 

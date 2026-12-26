@@ -1,6 +1,9 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { writeFile, unlink } from 'node:fs/promises'
 import {
   existsSync,
+  lstatSync,
+  realpathSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -15,6 +18,9 @@ import { imageSize, mimeOf } from '../../../src/core/message/media/inspect.ts'
 export interface GalleryItem {
   id: string
   sha256: string
+  // 旧图库仍能浏览。工作区收录的文件保留原名、前一版本和独立只读原件。
+  filename?: string
+  previous?: string
   category: string
   file: string
   name: string
@@ -86,6 +92,16 @@ function safeExt(mime: string, fallbackName = ''): string {
   return 'png'
 }
 
+export function safeFilename(input: unknown) {
+  const name = basename(String(input ?? '').replace(/\\/g, '/'))
+    .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069<>:"|?*]/g, '-')
+    .trim().replace(/^[.\s]+|[.\s]+$/g, '')
+  if (!name || RESERVED_WIN_NAME.test(name.split('.')[0].trim())) throw Error('文件名无效')
+  const ext = extname(name)
+  if (ext.length > 16 || Buffer.byteLength(name) > 220) throw Error('请缩短文件名')
+  return name
+}
+
 function insideRoot(root: string, target: string): boolean {
   const rel = relative(resolve(root), resolve(target))
   return Boolean(rel && !rel.startsWith('..') && !isAbsolute(rel))
@@ -120,17 +136,19 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
 
   function ensureRoot() {
     mkdirSync(root, { recursive: true })
+    if (lstatSync(root).isSymbolicLink()) throw Error('文件夹不能是快捷链接')
   }
 
   function readIndex(): GalleryIndexFile {
     if (!existsSync(indexFile)) return { version: 1, items: [] }
     try {
+      if (!regularPath(indexFile)) throw Error('无法读取文件索引')
       const parsed = JSON.parse(readFileSync(indexFile, 'utf8'))
       if (parsed && Array.isArray(parsed.items)) {
         return { version: 1, items: parsed.items }
       }
-    } catch {}
-    return { version: 1, items: [] }
+    } catch { throw Error('文件索引异常，请先从备份恢复') }
+    throw Error('文件索引格式无效')
   }
 
   function writeIndex(data: GalleryIndexFile) {
@@ -140,9 +158,28 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
     renameSync(tmp, indexFile)
   }
 
+  function regularPath(abs: string) {
+    if (!insideRoot(root, abs)) return false
+    try {
+      const info = lstatSync(abs)
+      return info.isFile() && info.nlink === 1 && !lstatSync(root).isSymbolicLink() &&
+        !relative(join(realpathSync(root), relative(root, abs)), realpathSync(abs))
+    } catch { return false }
+  }
+
+  function categoryDir(category: string) {
+    ensureRoot()
+    const dir = join(root, category)
+    if (!insideRoot(root, dir)) throw Error('分类路径无效')
+    mkdirSync(dir, { recursive: true })
+    if (lstatSync(dir).isSymbolicLink() || relative(join(realpathSync(root), category), realpathSync(dir)))
+      throw Error('分类目录不能指向其他位置')
+    return dir
+  }
+
   function resolveItemPath(item: { file: string }): string | null {
     const abs = resolve(root, String(item.file || ''))
-    return insideRoot(root, abs) ? abs : null
+    return regularPath(abs) ? abs : null
   }
 
   function syncDisk(): GalleryIndexFile {
@@ -152,8 +189,8 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
     const kept: GalleryItem[] = []
     const indexedFiles = new Set<string>()
     for (const item of data.items) {
-      const abs = resolveItemPath(item)
-      if (!abs || !existsSync(abs)) {
+      const abs = resolve(root, String(item.file || ''))
+      if (!insideRoot(root, abs) || !existsSync(abs)) {
         changed = true
         continue
       }
@@ -180,6 +217,7 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
         const rel = toPosixRelative(root, abs)
         if (indexedFiles.has(rel.toLowerCase())) continue
         try {
+          if (!regularPath(abs) || statSync(abs).size > 50 * 1048576) continue
           const buf = readFileSync(abs)
           const mime = imageMime(buf, entry.name)
           if (!mime) continue
@@ -247,14 +285,13 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
     const note = String(input.note ?? '')
       .trim()
       .slice(0, 300)
-    const existing = data.items.find((item) => item.sha256 === sha256)
+    const existing = data.items.find((item) => !item.filename && item.sha256 === sha256)
     if (existing) {
       const prevCategory = existing.category
       if (category && category !== existing.category) {
         const oldAbs = resolveItemPath(existing)
         const ext = safeExt(existing.mime || mime, existing.file)
-        const nextDir = join(root, category)
-        mkdirSync(nextDir, { recursive: true })
+        const nextDir = categoryDir(category)
         const nextAbs = join(nextDir, `${existing.id}.${ext}`)
         if (oldAbs && existsSync(oldAbs) && oldAbs !== nextAbs) {
           renameSync(oldAbs, nextAbs)
@@ -284,10 +321,9 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
     if (data.items.some((item) => item.id === id)) {
       id = sha256.slice(0, 16)
     }
-    const folder = join(root, category)
-    mkdirSync(folder, { recursive: true })
+    const folder = categoryDir(category)
     const abs = join(folder, `${id}.${ext}`)
-    writeFileSync(abs, buf)
+    writeFileSync(abs, buf, { flag: 'wx' })
     const size = imageSize(buf)
     const item: GalleryItem = {
       id,
@@ -316,10 +352,50 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
     }
   }
 
-  function categories() {
+  async function archive(input: {
+    buffer: Buffer; filename: string; category: string; previous?: string; note?: string
+    source: string; addedBy?: string; chatId?: string
+  }) {
+    const { buffer } = input
+    if (!buffer.length || buffer.length > 50 * 1048576) throw Error('文件为空或超过 50 MB')
+    const filename = safeFilename(input.filename)
+    const category = sanitizeCategory(input.category)
+    const sha256 = createHash('sha256').update(buffer).digest('hex')
+    // 只写入独立的新文件，不用原始文件名拼接路径，也不开放原件写入句柄。
+    const abs = join(categoryDir('.originals'), randomUUID() + '.bin')
+    await writeFile(abs, buffer, { flag: 'wx', mode: 0o400 })
+    let committed = false
+    try {
+      // 最后一次 await 后重新读索引，避免并行上传互相丢失条目。
+      const data = syncDisk()
+      const existing = data.items.find(row => row.filename && row.sha256 === sha256)
+      if (existing) return { item: existing, deduplicated: true }
+      if (input.previous && !data.items.some(row => row.id === input.previous))
+        throw Error('原件不存在，无法关联版本')
+      if (data.items.length >= maxItems) throw Error('已达到此人格的文件数量上限')
+      const mime = imageMime(buffer) || 'application/octet-stream'
+      const size = mime.startsWith('image/') ? imageSize(buffer) : { width: 0, height: 0 }
+      const item: GalleryItem = {
+        id: randomUUID(), sha256, category, filename, name: filename,
+        file: toPosixRelative(root, abs), mime, width: size.width, height: size.height,
+        previous: input.previous || undefined, bytes: buffer.length, tags: [],
+        note: String(input.note || '').trim().slice(0, 300), source: input.source,
+        addedBy: String(input.addedBy || ''), chatId: String(input.chatId || ''), at: Date.now(),
+      }
+      data.items.push(item)
+      writeIndex(data)
+      committed = true
+      return { item, deduplicated: false }
+    } finally {
+      if (!committed) await unlink(abs).catch(() => {})
+    }
+  }
+
+  function categories(includeFiles = false) {
     const data = syncDisk()
     const map = new Map<string, number>()
     for (const item of data.items) {
+      if (item.filename && !includeFiles) continue
       map.set(item.category, (map.get(item.category) || 0) + 1)
     }
     return [...map.entries()]
@@ -331,7 +407,7 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
       .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category, 'zh-CN'))
   }
 
-  function list(filter: { category?: string; query?: string; limit?: number } = {}) {
+  function list(filter: { category?: string; query?: string; limit?: number; includeFiles?: boolean } = {}) {
     const data = syncDisk()
     const wantCategory = String(filter.category ?? '').trim()
     const normCategory = wantCategory ? sanitizeCategory(wantCategory) : ''
@@ -341,7 +417,8 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
       .split(/\s+/)
       .filter(Boolean)
     const limit = Math.max(1, Math.min(100, Number(filter.limit) || 30))
-    const matched = data.items.filter((item) => {
+    const visible = data.items.filter(item => !item.filename || filter.includeFiles)
+    const matched = visible.filter((item) => {
       if (wantCategory) {
         const catLower = item.category.toLowerCase()
         if (
@@ -362,18 +439,18 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
     })
     matched.sort((a, b) => b.at - a.at)
     return {
-      total: data.items.length,
+      total: visible.length,
       matched: matched.length,
       items: matched.slice(0, limit),
     }
   }
 
-  function get(id: string) {
+  function get(id: string, includeFiles = false) {
     const key = String(id || '').trim()
     if (!key) return null
     const data = syncDisk()
     const item = data.items.find((entry) => entry.id === key || entry.sha256 === key)
-    if (!item) return null
+    if (!item || (item.filename && !includeFiles)) return null
     const absPath = resolveItemPath(item)
     if (!absPath || !existsSync(absPath)) return null
     return { item, absPath }
@@ -381,7 +458,7 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
 
   function update(id: string, patch: { name?: string; tags?: string[] | string; note?: string }) {
     const data = syncDisk()
-    const item = data.items.find((entry) => entry.id === id)
+    const item = data.items.find((entry) => !entry.filename && entry.id === id)
     if (!item) return null
     if (patch.name !== undefined) {
       const nextName = String(patch.name).trim().slice(0, 80)
@@ -395,15 +472,14 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
 
   function move(id: string, targetCategory: string) {
     const data = syncDisk()
-    const item = data.items.find((entry) => entry.id === id)
+    const item = data.items.find((entry) => !entry.filename && entry.id === id)
     if (!item) return null
     const nextCategory = sanitizeCategory(targetCategory)
     if (nextCategory === item.category) return { item, moved: false }
     const oldAbs = resolveItemPath(item)
     if (!oldAbs || !existsSync(oldAbs)) return null
     const ext = safeExt(item.mime, item.file)
-    const nextDir = join(root, nextCategory)
-    mkdirSync(nextDir, { recursive: true })
+    const nextDir = categoryDir(nextCategory)
     const nextAbs = join(nextDir, `${item.id}.${ext}`)
     renameSync(oldAbs, nextAbs)
     removeDirIfEmpty(resolve(oldAbs, '..'), root)
@@ -418,10 +494,9 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
     const from = sanitizeCategory(fromCategory)
     const to = sanitizeCategory(toCategory)
     if (from === to) return { count: 0, from, to }
-    const targets = data.items.filter((item) => item.category === from)
+    const targets = data.items.filter((item) => !item.filename && item.category === from)
     if (!targets.length) return { count: 0, from, to }
-    const nextDir = join(root, to)
-    mkdirSync(nextDir, { recursive: true })
+    const nextDir = categoryDir(to)
     for (const item of targets) {
       const oldAbs = resolveItemPath(item)
       if (!oldAbs || !existsSync(oldAbs)) continue
@@ -438,7 +513,7 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
 
   function remove(id: string) {
     const data = syncDisk()
-    const idx = data.items.findIndex((entry) => entry.id === id)
+    const idx = data.items.findIndex((entry) => !entry.filename && entry.id === id)
     if (idx < 0) return null
     const [item] = data.items.splice(idx, 1)
     const abs = resolveItemPath(item)
@@ -455,6 +530,7 @@ export function createGalleryStore(rootDir: string, opts: GalleryStoreOptions = 
     syncDisk,
     indexed: (id: string, category: string) => readIndex().items.find(item => item.id === id && item.category === category),
     save,
+    archive,
     categories,
     list,
     get,

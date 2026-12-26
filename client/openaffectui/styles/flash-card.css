@@ -1,0 +1,89 @@
+/* FlashCard: one flippable study card. No borders.
+   Front = a light sheet that floats a little (it is a physical card that turns), back = the ink side.
+   Both faces share one grid cell, so the card is as tall as its taller face.
+   Page knobs: --fc-front (front fill), --fc-radius, --fc-tag-back (back tag fill). */
+:where(.ab-root) .fc {
+  --fc-radius: 22px;
+  --fc-front: var(--oa-panel);
+  --fc-shadow: 0 1px 2px rgb(0 0 0 / .05), 0 18px 40px -18px rgb(0 0 0 / .28);
+  display: block; box-sizing: border-box; inline-size: 100%; margin: 0; padding: 0;
+  border: 0; border-radius: var(--fc-radius);
+  background: none; color: var(--oa-text);
+  font: inherit; text-align: center;
+  -webkit-tap-highlight-color: transparent;
+}
+:where(.ab-root) button.fc { cursor: pointer; }
+:where(.ab-root) button.fc:focus-visible { outline: none; }
+:where(.ab-root) button.fc:focus-visible .fc-face { outline: 2px solid var(--oa-ring); outline-offset: 3px; }
+
+:where(.ab-root) .fc-label {
+  display: block; margin-block-end: var(--oa-s3);
+  color: var(--oa-muted); font-size: var(--oa-fs-sm); font-weight: 500; line-height: 1.8;
+}
+
+/* The deck: up to two cards peeking under the current one. */
+:where(.ab-root) .fc-stage { position: relative; isolation: isolate; display: block; perspective: 1600px; }
+:where(.ab-root) .fc-stage[data-stack] { padding-block-end: 10px; }
+:where(.ab-root) .fc-stage[data-stack='2'] { padding-block-end: 20px; }
+:where(.ab-root) .fc-stage[data-stack]::before,
+:where(.ab-root) .fc-stage[data-stack='2']::after {
+  content: ''; position: absolute; z-index: -1; border-radius: var(--fc-radius);
+  background: var(--fc-stack, color-mix(in srgb, var(--oa-text) 7%, var(--fc-front))); box-shadow: 0 1px 2px rgb(0 0 0 / .04);
+  transition: opacity .3s var(--oa-ease, ease);
+}
+:where(.ab-root) .fc-stage[data-stack]::before { inset: 20px 4% 0; opacity: .9; }
+:where(.ab-root) .fc-stage[data-stack='2']::before { inset: 20px 4% 10px; }
+:where(.ab-root) .fc-stage[data-stack='2']::after { inset: 40px 8% 0; opacity: .55; z-index: -2; }
+
+:where(.ab-root) .fc-inner {
+  display: grid; transform-style: preserve-3d;
+  transition: transform .65s cubic-bezier(.2, .75, .2, 1);
+}
+:where(.ab-root) .fc[data-flipped] .fc-inner { transform: rotateY(180deg); }
+
+:where(.ab-root) .fc-face {
+  grid-area: 1 / 1;
+  display: grid; grid-template-rows: auto 1fr auto; justify-items: center; align-items: center; gap: var(--oa-s3);
+  box-sizing: border-box; min-block-size: 280px; padding: var(--oa-s4) var(--oa-s5) var(--oa-s4);
+  border-radius: var(--fc-radius);
+  backface-visibility: hidden; -webkit-backface-visibility: hidden;
+  transition: box-shadow .25s var(--oa-ease, ease), translate .25s var(--oa-ease, ease);
+}
+:where(.ab-root) .fc-face[data-side='front'] {
+  background: var(--fc-front); color: var(--oa-text); box-shadow: var(--fc-shadow);
+}
+:where(.ab-root) .fc-face[data-side='back'] {
+  transform: rotateY(180deg);
+  background: var(--oa-primary); color: var(--oa-on-primary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .08), 0 18px 40px -18px rgb(0 0 0 / .4);
+}
+:where(.ab-root) .fc-body { display: block; max-inline-size: 34ch; text-wrap: balance; }
+:where(.ab-root) .fc-face[data-side='front'] .fc-body { font-size: 22px; font-weight: 500; line-height: 1.85; }
+:where(.ab-root) .fc-face[data-side='back'] .fc-body { font-size: 18px; font-weight: 400; line-height: 2.05; max-inline-size: 40ch; }
+:where(.ab-root) .fc-face :where(p, ul, ol, figure, blockquote) { margin: 0; }
+
+:where(.ab-root) .fc-tag {
+  justify-self: start;
+  padding: 2px 12px; border-radius: 999px;
+  font-size: var(--oa-fs-sm); font-weight: 500; line-height: 1.9;
+}
+:where(.ab-root) .fc-face[data-side='front'] .fc-tag { background: var(--oa-soft); color: var(--oa-muted); }
+:where(.ab-root) .fc-face[data-side='back'] .fc-tag {
+  background: var(--fc-tag-back, color-mix(in srgb, var(--oa-on-primary) 16%, transparent));
+  color: var(--fc-tag-back-text, var(--oa-on-primary));
+}
+:where(.ab-root) .fc-hint { color: var(--oa-muted); font-size: var(--oa-fs-sm); line-height: 1.8; }
+
+@media (hover: hover) {
+  :where(.ab-root) button.fc:hover .fc-face[data-side='front'] {
+    translate: 0 -2px;
+    box-shadow: 0 1px 2px rgb(0 0 0 / .05), 0 24px 48px -20px rgb(0 0 0 / .34);
+  }
+}
+
+@media (max-width: 600px) {
+  :where(.ab-root) .fc { --fc-radius: 18px; }
+  :where(.ab-root) .fc-face { min-block-size: 240px; padding: var(--oa-s3) var(--oa-s4); }
+  :where(.ab-root) .fc-face[data-side='front'] .fc-body { font-size: 19px; }
+  :where(.ab-root) .fc-face[data-side='back'] .fc-body { font-size: 16px; }
+}

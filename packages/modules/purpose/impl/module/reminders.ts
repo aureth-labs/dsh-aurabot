@@ -145,7 +145,7 @@ export function createReminders({
   const enabled = () => {
     const cfg = getConfig()
     return (
-      cfg.enabled && !cfg.debug && isOn(cfg.ext?.purpose) && cfg.speakUp?.reminderEnabled === true
+      cfg.enabled && isOn(cfg.ext?.purpose) && cfg.speakUp?.reminderEnabled === true
     )
   }
   let busy = false
@@ -155,7 +155,7 @@ export function createReminders({
 
   function makeEntry(value: unknown, noteText: unknown): Entry | { ok: false; message: string } {
     const cfg = getConfig()
-    if (!cfg.enabled || cfg.debug) return { ok: false, message: '插件总开关没开启或正在调试' }
+    if (!cfg.enabled) return { ok: false, message: '插件总开关没开启' }
     if (!isOn(cfg.ext?.purpose)) return { ok: false, message: '目的引擎没开启' }
     if (!cfg.speakUp?.reminderEnabled) return { ok: false, message: '预约与计划功能没开启' }
     const at = parseTime(value)

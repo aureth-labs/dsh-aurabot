@@ -1,5 +1,6 @@
 import styles from './panel.css'
 import React, { useState, useEffect, Fragment } from '../../../../client/core/ui/react.ts'
+import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
 import { get, post } from '../../../../client/core/api/api.ts'
 import { getPath, setPath, timeAgo } from '../../../../client/core/ui/format.ts'
 import {
@@ -18,22 +19,16 @@ import {
 const AUTOTELIC_DEFAULTS = {
   enabled: true,
   presetIdOverride: false,
-  minCuriosity: 0.55,
-  evalModel: '',
-  maxCandidates: 3,
-  allowAct: true,
-  actTimeoutMs: 180000,
+  awakeFrom: 8,
+  awakeTo: 23,
+  minIntervalMinutes: 90,
+  maxIntervalMinutes: 240,
+  maxPerDay: 3,
+  igniteCooldownMinutes: 45,
   maxSteps: 8,
   maxTasksActive: 8,
   budgetActionsPerHour: 12,
-  quietFrom: '23:30',
-  quietTo: '07:30',
-  dailyReviewHour: 23,
-  minBatchForReview: 3,
-  dreamFrom: '03:00',
-  dreamTo: '05:00',
   allowUserModules: false,
-  allowPython: false,
   scriptTimeoutMs: 120000,
 }
 
@@ -41,7 +36,6 @@ function Autotelic({ st, draft, setDraft, toast }) {
   const f = useField(draft, setDraft)
   const [s, setS] = useState(null)
   const [pv, setPv] = useState(null)
-  const [showPv, setShowPv] = useState(false)
   const [busy, setBusy] = useState('')
   const [jr, setJr] = useState(null)
   const [openDay, setOpenDay] = useState(null)
@@ -70,8 +64,8 @@ function Autotelic({ st, draft, setDraft, toast }) {
     setBusy('preview')
     try {
       const r = await get('/autotelic/preview')
+      if (!r?.ok || !Array.isArray(r.recent)) throw Error(r?.message || '无法获取预览，请稍后重试')
       setPv(r)
-      setShowPv(true)
     } catch (e) {
       toast(e.message, 'err')
     } finally {
@@ -198,7 +192,7 @@ function Autotelic({ st, draft, setDraft, toast }) {
     s && s.heartbeats && s.heartbeats.length ? s.heartbeats[s.heartbeats.length - 1] : null
 
   const pill = (cls, text) => (
-    <span className="ab-pill">
+    <span key={text} className="ab-pill">
       <i className={cx('ab-dot', cls)} />
       {text}
     </span>
@@ -328,13 +322,13 @@ function Autotelic({ st, draft, setDraft, toast }) {
             value={Number(dv(k))}
             onChange={(e) => ap({ [k]: Number(e.target.value) })}
           />
-          <input
+          <FieldControl
             className="ab-input"
             type="number"
             min={min}
             max={max}
             step={step}
-            style={{ width: '84px' }}
+            style={{ width: 'max(84px, 10ch)' }}
             value={Number(dv(k))}
             onChange={(e) => {
               const v = Number(e.target.value)
@@ -351,112 +345,17 @@ function Autotelic({ st, draft, setDraft, toast }) {
     </Row>
   )
 
-  const TimeRow = ({ label, hint, kf, kt, clearHint }) => (
-    <Row
-      label={label}
-      hint={hint}
-      dirty={
-        String(aut[kf] ?? '') !== String(savedAut[kf] ?? '') ||
-        String(aut[kt] ?? '') !== String(savedAut[kt] ?? '')
-      }
-    >
-      <div className="ab-flex" style={{ alignItems: 'center', gap: 8 }}>
-        <div className="ab-time-pair">
-          <input
-            className="ab-input"
-            type="time"
-            value={String(aut[kf] || '')}
-            onChange={(e) => ap({ [kf]: e.target.value })}
-          />
-          <span className="ab-muted ab-small">到</span>
-          <input
-            className="ab-input"
-            type="time"
-            value={String(aut[kt] || '')}
-            onChange={(e) => ap({ [kt]: e.target.value })}
-          />
-        </div>
-        <Btn small onClick={() => ap({ [kf]: '', [kt]: '' })}>
-          清空=关
-        </Btn>
-        {aut[kf] && aut[kt] ? (
-          <span className="ab-muted ab-small">{clearHint || ''}</span>
-        ) : (
-          <span className="ab-muted ab-small">未启用</span>
-        )}
-      </div>
-    </Row>
-  )
-
   const PRESETS = {
-    default: {
-      name: '恢复默认（出厂作息）',
-      v: {
-        quietFrom: '23:30',
-        quietTo: '07:30',
-        dailyReviewHour: 23,
-        minBatchForReview: 3,
-        dreamFrom: '03:00',
-        dreamTo: '05:00',
-        minCuriosity: 0.55,
-        maxSteps: 8,
-        maxTasksActive: 8,
-        budgetActionsPerHour: 12,
-        maxCandidates: 3,
-      },
-    },
-    standard: {
-      name: '标准（23:30 睡，03 点做梦）',
-      v: {
-        quietFrom: '23:30',
-        quietTo: '07:30',
-        dailyReviewHour: 23,
-        minBatchForReview: 3,
-        dreamFrom: '03:00',
-        dreamTo: '05:00',
-      },
-    },
-    night: {
-      name: '夜猫子（02:00 睡，10:00 起）',
-      v: {
-        quietFrom: '02:00',
-        quietTo: '10:00',
-        dailyReviewHour: 1,
-        minBatchForReview: 3,
-        dreamFrom: '05:00',
-        dreamTo: '07:00',
-      },
-    },
-    early: {
-      name: '早起鸟（21:00 睡，05:00 起）',
-      v: {
-        quietFrom: '21:00',
-        quietTo: '05:00',
-        dailyReviewHour: 20,
-        minBatchForReview: 3,
-        dreamFrom: '23:00',
-        dreamTo: '01:00',
-      },
-    },
-    always: {
-      name: '全天候（不设安静时段）',
-      v: {
-        quietFrom: '',
-        quietTo: '',
-        dreamFrom: '',
-        dreamTo: '',
-        dailyReviewHour: 22,
-        minBatchForReview: 3,
-      },
-    },
+    default: { name: '默认作息（08:00 – 23:00）', v: { awakeFrom: 8, awakeTo: 23 } },
+    night: { name: '夜猫子（10:00 – 次日 02:00）', v: { awakeFrom: 10, awakeTo: 2 } },
+    early: { name: '早起鸟（05:00 – 21:00）', v: { awakeFrom: 5, awakeTo: 21 } },
+    always: { name: '全天', v: { awakeFrom: 0, awakeTo: 24 } },
   }
-  const [preset, setPreset] = useState('')
+  const preset = Object.entries(PRESETS).find(([, { v }]) =>
+    v.awakeFrom === Number(dv('awakeFrom')) && v.awakeTo === Number(dv('awakeTo')),
+  )?.[0] ?? ''
   const applyPreset = (name) => {
-    setPreset(name)
-    if (name && PRESETS[name]) {
-      ap(PRESETS[name].v)
-      toast('已套用：' + PRESETS[name].name + '（记得点右下角「保存设置」）', 'ok')
-    }
+    if (PRESETS[name]) ap(PRESETS[name].v)
   }
   return (
     <div className="ab-grid ab-autotelic-panel">
@@ -488,14 +387,14 @@ function Autotelic({ st, draft, setDraft, toast }) {
           style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed var(--ab-line, #dbe5ea)' }}
         >
           <div className="ab-small ab-muted" style={{ marginBottom: 6 }}>
-            手动推一把（开着总开关才有反应）：
+            预览只读取近期观察和排程。
           </div>
           <div className="ab-flex">
             <Btn
               small
               kind="primary"
               onClick={() => act('run', '/autotelic/run')}
-              disabled={busy === 'run'}
+              disabled={!!busy || !s?.enabled || s.running}
             >
               {busy === 'run' ? (
                 <Fragment>
@@ -506,63 +405,25 @@ function Autotelic({ st, draft, setDraft, toast }) {
                 '现在想一轮'
               )}
             </Btn>
-            <Btn small onClick={() => act('step', '/autotelic/step')} disabled={busy === 'step'}>
-              {busy === 'step' ? (
-                <Fragment>
-                  <i className="ab-spin" />
-                  {' 正在做…'}
-                </Fragment>
-              ) : (
-                '推进一步'
-              )}
+            <Btn small onClick={doPreview} disabled={!!busy || !s?.enabled}>
+              {busy === 'preview' ? '预览中…' : pv ? '刷新预览' : '预览'}
             </Btn>
-            <Btn small onClick={doPreview} disabled={busy === 'preview'}>
-              {busy === 'preview' ? '预览中…' : '预览'}
-            </Btn>
+            {pv && <Btn small onClick={() => setPv(null)}>收起预览</Btn>}
             <span className="ab-muted ab-small">{s && s.running ? '上一轮还没结束' : ''}</span>
           </div>
-          {showPv && pv ? (
-            <div className="ab-note" style={{ marginTop: 8 }}>
-              <div className="ab-small">
-                {'素材 ' +
-                  pv.materialCount +
-                  ' 条 · 候选 ' +
-                  pv.candidates.length +
-                  ' 个（阈值 ' +
-                  pv.thresholds.minCuriosity +
-                  '）'}
-              </div>
-              {pv.candidates.map((c) => (
-                <div key={c.title} className="ab-small" style={{ marginTop: 4 }}>
-                  {'✓ 「' + c.title + '」 ' + c.score.toFixed(2) + ' — ' + c.reason}
+          {pv && (
+            <section className="ab-note ab-plan-preview" aria-label="计划预览" aria-live="polite">
+              <strong>下次计划 · {pv.nextFireAt > 0 ? new Date(pv.nextFireAt).toLocaleString() : '等待排程'}</strong>
+              <div className="ab-muted ab-small">近期观察 · 共 {pv.observe?.total ?? pv.recent.length} 条</div>
+              {pv.recent.length === 0 && <div>还没有新的观察记录。</div>}
+              {pv.recent.slice().reverse().map(item => (
+                <div key={item.id} className="ab-plan-observation">
+                  <time className="ab-small ab-muted">{new Date(item.at).toLocaleString()}</time>
+                  <div>{item.text}</div>
                 </div>
               ))}
-              {pv.rejected.slice(0, 3).map((x, i) => (
-                <div key={i} className="ab-small ab-muted" style={{ marginTop: 2 }}>
-                  {'✗ 「' + x.title + '」 ' + x.score.toFixed(2) + ' — ' + x.why}
-                </div>
-              ))}
-              {s && s.screenVetoes && s.screenVetoes.length ? (
-                <div
-                  style={{
-                    marginTop: 8,
-                    paddingTop: 8,
-                    borderTop: '1px dashed var(--ab-line, #dbe5ea)',
-                  }}
-                >
-                  <div className="ab-small ab-muted">立项前预审拦下的（6 小时内不再送审）：</div>
-                  {s.screenVetoes
-                    .slice(-5)
-                    .reverse()
-                    .map((v, i) => (
-                      <div key={i} className="ab-small ab-muted" style={{ marginTop: 2 }}>
-                        {'⊘ 「' + v.title + '」 — ' + v.why}
-                      </div>
-                    ))}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+            </section>
+          )}
         </div>
       </Card>
       <Card
@@ -618,35 +479,23 @@ function Autotelic({ st, draft, setDraft, toast }) {
           <div className="ab-list ab-plan-rows">{tShown.map(taskLine)}</div>
         )}
       </Card>
-      <Card title="节奏与预算" desc="上限是你定的；她能往下调，永远调不上来。">
-        <Row
-          label="作息预设"
-          hint="一键铺一整套作息（安静时段 / 做梦 / 每日一页）；套用后点右下角「保存设置」才生效"
-        >
+      <Card title="节奏与预算" desc="按设置的时区安排计划，时段可以跨天。">
+        <Row label="作息预设" hint="选择后可继续调整开始和结束时间。">
           <Select
             value={preset}
             onChange={applyPreset}
             options={[
-              { value: '', label: '选一套预设…' },
+              ...(!preset ? [{ value: '', label: '自定义时段', disabled: true }] : []),
               ...Object.entries(PRESETS).map(([k, p]) => ({ value: k, label: p.name })),
             ]}
           />
         </Row>
-        {NumRow({
-          label: '好奇分阈值',
-          hint: '低于不立项；落选原因在「预览」里看',
-          k: 'minCuriosity',
-          min: 0,
-          max: 1,
-          step: 0.05,
-        })}
-        {NumRow({
-          label: '一轮最多立项',
-          hint: '同样的方向不重复开坑',
-          k: 'maxCandidates',
-          min: 1,
-          max: 5,
-        })}
+        {NumRow({ label: '开始时间', hint: '每天从这个整点开始安排计划', k: 'awakeFrom', min: 0, max: 24, suffix: '点' })}
+        {NumRow({ label: '结束时间', hint: '结束后暂停安排新计划', k: 'awakeTo', min: 0, max: 24, suffix: '点' })}
+        {NumRow({ label: '最短间隔', hint: '两轮计划之间的最短时间', k: 'minIntervalMinutes', min: 5, max: 2880, suffix: '分钟' })}
+        {NumRow({ label: '最长间隔', hint: '在间隔范围内随机安排下一轮', k: 'maxIntervalMinutes', min: 5, max: 2880, suffix: '分钟' })}
+        {NumRow({ label: '每日上限', hint: '填 0 表示不限次数', k: 'maxPerDay', min: 0, max: 20, suffix: '轮' })}
+        {NumRow({ label: '事件冷却时间', hint: '限制重要事件连续触发计划的频率', k: 'igniteCooldownMinutes', min: 1, max: 720, suffix: '分钟' })}
         {NumRow({
           label: '同时进行的任务',
           hint: '达到上限后，先完成进行中的任务。',
@@ -668,44 +517,8 @@ function Autotelic({ st, draft, setDraft, toast }) {
           min: 1,
           max: 120,
         })}
-        {TimeRow({
-          label: '安静时段',
-          kf: 'quietFrom',
-          kt: 'quietTo',
-          hint: '只禁打扰你，不禁她做事；清空 = 不启用',
-          clearHint: '这段时间她不吵你',
-        })}
-        {NumRow({
-          label: '每日一页（几点）',
-          hint: '她的自我总结时间',
-          k: 'dailyReviewHour',
-          min: 0,
-          max: 23,
-          suffix: '点',
-        })}
-        {NumRow({
-          label: '攒几件才评',
-          hint: '攒够件数或到点，先到者为准',
-          k: 'minBatchForReview',
-          min: 1,
-          max: 20,
-          suffix: '件',
-        })}
-        {TimeRow({
-          label: '做梦窗口',
-          kf: 'dreamFrom',
-          kt: 'dreamTo',
-          hint: '安静时段最深处做离线整理；清空 = 关闭做梦',
-          clearHint: '到点她会做一次离线整理',
-        })}
       </Card>
-      <Card title="她的手" desc="框架代码（src/）对她锁死；Python 和用户模块是她攒本事的两条路。">
-        <Row label="Python" hint="解释器路径和版本由「服务 → Python」统一管理。">
-          <span className="ab-small">
-            {s?.env ? 'Python ' + s.env.version + ' · ' + s.env.pythonBin : '未检测到可用解释器'}
-          </span>
-        </Row>
-        <Row label="允许跑 Python">{f.sw('ext.autotelic.allowPython')}</Row>
+      <Card title="执行设置" desc="运行脚本需要本机安装 Python 3，并具备完整本机工具与命令权限。">
         {NumRow({
           label: '脚本超时',
           hint: '到点强杀，不悬挂',
@@ -715,7 +528,7 @@ function Autotelic({ st, draft, setDraft, toast }) {
           step: 5000,
           suffix: '毫秒',
         })}
-        <Row label="允许写用户脚本" hint="只能写单文件 ESM 脚本 data/modules/<id>.js，写不到框架">
+        <Row label="允许写用户脚本" hint="用户模块可以访问当前系统账户可读取的文件。">
           {f.sw('ext.autotelic.allowUserModules')}
         </Row>
         <div className="ab-small ab-muted" style={{ margin: '6px 0 2px 2px' }}>

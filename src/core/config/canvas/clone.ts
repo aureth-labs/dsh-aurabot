@@ -1,3 +1,4 @@
+import { appendOrder } from './placement.ts'
 import { voiceInstanceFields } from '../shape/voice-instance.ts'
 import { getAt, parentOf } from '../state/secrets.ts'
 import { randomUUID } from 'node:crypto'
@@ -55,7 +56,7 @@ export function planClone(current: CanvasTree, request: CloneRequest, catalog: R
   if (request.single) {
     const entry = current.instances.find(row => row.id === request.id)
     if (!entry) throw Error('原实例已移除')
-    duplicate(entry, entry.groupId, (children.get(entry.groupId)!.at(-1)?.order ?? -1) + 1)
+    duplicate(entry, entry.groupId, appendOrder(children.get(entry.groupId)!))
     if (!copies.length) throw Error('该插件不支持复制配置。')
     summary.created = copies[0].copy.id
     summary.instances = 1
@@ -74,7 +75,7 @@ export function planClone(current: CanvasTree, request: CloneRequest, catalog: R
     tree.groups.push({
       id, parentId, enabled: false,
       label: top ? group.label + ' 副本' : group.label,
-      order: top ? (children.get(parentId)!.at(-1)?.order ?? -1) + 1 : group.order,
+      order: top ? appendOrder(children.get(parentId)!) : group.order,
     })
     summary.groups++
     for (const child of children.get(group.id)!) {

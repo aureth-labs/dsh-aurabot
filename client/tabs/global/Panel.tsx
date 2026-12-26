@@ -7,8 +7,9 @@ import {
   normalizePermissions,
   rankNames,
 } from '../../../src/core/config/permissions.ts'
-import { GITHUB_MIRRORS, proxyOptions } from '../../../src/core/config/github-mirrors.ts'
 import React from '../../core/ui/react.ts'
+import { FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../openaffectui/ui/Button.tsx'
 import { Schema, schemaToField } from '../../../src/core/config/shape/schema.ts'
 import { SchemaField } from '../system/schema-field.ts'
 import { GlobalModel } from '../../../packages/modules/llm/web/client.ts'
@@ -16,7 +17,8 @@ import { useState, useEffect } from '../../core/ui/react.ts'
 import { get, post } from '../../core/api/api.ts'
 import { getPath, setPath } from '../../core/ui/format.ts'
 import { confirmAction } from '../../core/ui/dialog.ts'
-import { Btn, Card, Choices, MultiSelect, Row, cx, useField } from '../../core/ui/ui.ts'
+import { accountName, platformLabel } from '../../core/ui/account-identity.ts'
+import { Btn, Card, Row, cx, useField } from '../../core/ui/ui.ts'
 import styles from './panel.css'
 import { PocketLanPin } from './PocketLanPin.tsx'
 import { RollbackProgress, useRollbackProgress } from '../../shell/V1Rollback.tsx'
@@ -27,17 +29,18 @@ const prefixField = schemaToField(
   'commandPrefixes',
 )
 
-function OwnersField({ draft, setDraft, go }) {
+function OwnersField({ draft, setDraft, go, accounts }) {
   const rows = draft.owners || []
+  const ownerLabel = (row) => {
+    const bot = accounts.find(item => item.platform === row.platform && item.id === row.botId)
+    return [platformLabel(row.platform), bot ? accountName(bot, accounts, draft) : row.botId, row.userId,
+      row.role === 4 ? '管理员' : '主人'].filter(Boolean).join(' · ')
+  }
   return (
     <div className="ab-grid">
       {rows.map((row, i) => (
         <div key={i} className="ab-flex">
-          <span>
-            {[row.platform, row.botId, row.userId, row.role === 4 ? '管理员' : '拥有者']
-              .filter(Boolean)
-              .join(' · ')}
-          </span>
+          <span>{ownerLabel(row)}</span>
           <Btn
             small
             onClick={() =>
@@ -251,7 +254,7 @@ function ResetData({ toast, disabled }) {
             <input type="checkbox" checked={backup} onChange={(e) => setBackup(e.target.checked)} />
             保留重置前的数据备份
           </label>
-          <input
+          <FieldControl
             className="ab-input"
             autoFocus
             aria-label="重置确认文字"
@@ -412,7 +415,40 @@ function TimeZoneSettings({ draft, setDraft, serverZone = '', serverOffset = 0 }
   )
 }
 
-function GlobalAccess({ st, draft, setDraft, toast, save, go, onAddBot, reloadAccounts, dirty = false }) {
+function PermissionMatrix({ value, editable, onChange }) {
+  const permissions = normalizePermissions(value)
+  const ranks = rankNames.map((name, rank) => ({
+    rank, name, key: 'level' + rank, allowed: availableFeatures(rank),
+  }))
+  return <div className="ab-permission-matrix">
+    <table aria-label="分级权限">
+      <colgroup><col className="feature-name" /><col span={ranks.length} /></colgroup>
+      <thead><tr><th scope="col">功能</th>{ranks.map(({ rank, name }) =>
+        <th key={rank} scope="col" title={name}>{rank} 级<small>{name}</small></th>)}</tr></thead>
+      <tbody>{Object.entries(features).map(([feature, label]) => <tr key={feature}>
+        <th scope="row">{label}</th>
+        {ranks.map(({ rank, key, allowed }) => {
+          const list = permissions[key]
+          const checked = list.some(id => id === feature)
+          const locked = !allowed.some(id => id === feature)
+          return <td key={rank}>
+            <Button variant="plain" type="button" disabled={!editable || locked} aria-pressed={checked}
+              aria-label={rank + ' 级 · ' + label} title={locked ? '此等级不可授予该权限' : label}
+              onClick={() => onChange(normalizePermissions({ ...permissions,
+                [key]: checked ? list.filter(id => id !== feature) : [...list, feature],
+              }))}>
+              <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d={checked ? 'M3 10l5 5L17 5' : 'M5 5l10 10M15 5L5 15'} />
+              </svg>
+            </Button>
+          </td>
+        })}
+      </tr>)}</tbody>
+    </table>
+  </div>
+}
+
+function GlobalAccess({ st, draft, setDraft, toast, go, reloadAccounts, dirty = false }) {
   const [importing, setImporting] = useState(false)
   const [versions, setVersions] = useState(false)
   const [network, setNetwork] = useState(null)
@@ -442,7 +478,7 @@ function GlobalAccess({ st, draft, setDraft, toast, save, go, onAddBot, reloadAc
   return (
     <div className="ab-grid">
       <style>{styles}</style>
-      <GlobalModel st={st} draft={draft} setDraft={setDraft} toast={toast} save={save} onAddBot={onAddBot} />
+      <GlobalModel draft={draft} setDraft={setDraft} toast={toast} />
       <TimeZoneSettings draft={draft} setDraft={setDraft} serverZone={st.serverTimeZone} serverOffset={st.serverOffset} />
       <Card
         title="局域网访问"
@@ -484,48 +520,19 @@ function GlobalAccess({ st, draft, setDraft, toast, save, go, onAddBot, reloadAc
           onClosed={() => setCheck((n) => n + 1)}
         />
       </Card>
-      <Card title="GitHub 下载镜像">
-        <Row
-          label="并行使用镜像"
-          hint="开启后，框架更新和插件市场通过所选镜像获取 GitHub 文件，不再同时直连 GitHub。模型下载也会使用这些镜像。"
-        >
-          {f.sw('github.proxyEnabled')}
-        </Row>
-        {draft.github?.proxyEnabled && (
-          <>
-          <Row label="镜像线路">
-            <MultiSelect
-              ariaLabel="镜像线路"
-              value={draft.github.proxies.filter(id => id !== 'apifox')}
-              options={GITHUB_MIRRORS.map(({ id, label }) => ({ value: id, label }))}
-              onChange={(values) =>
-                setDraft(
-                  setPath(draft, 'github.proxies', proxyOptions({ proxies: [...values, ...draft.github.proxies.filter(id => id === 'apifox')] }).proxies),
-                )
-              }
-            />
-          </Row>
-          <Row label="Apifox 请求代理" hint="允许公开 GitHub 下载通过 Apifox 请求。插件显式调用 Apifox 不受此项控制。">
-            <input type="checkbox" checked={draft.github.proxies.includes('apifox')}
-              onChange={e => setDraft(setPath(draft, 'github.proxies', e.target.checked
-                ? [...draft.github.proxies, 'apifox'] : draft.github.proxies.filter(id => id !== 'apifox')))} />
-          </Row>
-          </>
-        )}
-      </Card>
       <Card title="主人" desc="绑定平台机器人与主人账号。">
         <Row label="主人">
-          <OwnersField draft={draft} setDraft={setDraft} go={go} />
+          <OwnersField draft={draft} setDraft={setDraft} go={go} accounts={st.connections || []} />
         </Row>
       </Card>
-      <Card title="模型错误通知" desc="群聊请求失败时，只私聊通知该机器人的主人。同一群的同类错误合并通知。">
+      <Card title="模型错误通知" desc="绑定主人后，群聊模型请求失败会私聊通知该机器人的主人。同一群的同类错误合并通知。">
         <Row label="私聊通知主人">{f.sw('modelAlerts.enabled')}</Row>
         {draft.modelAlerts?.enabled && <Row label="同类错误通知间隔（分钟）">
           {f.num('modelAlerts.minutes', { min: 1, max: 1440 })}
         </Row>}
       </Card>
       <Card title="指令">
-        <Row label="指令前缀" className="ab-tour-setting">
+        <Row label="指令前缀">
           <SchemaField
             field={prefixField}
             value={draft.commandPrefixes.map((prefix) => ({ prefix: prefix ?? '' }))}
@@ -553,48 +560,8 @@ function GlobalAccess({ st, draft, setDraft, toast, save, go, onAddBot, reloadAc
         title="分级权限"
         desc="仅主人控制台可编辑。各级独立保存，仍受插件开关、指令权限和会话范围限制。"
       >
-        {rankNames.map((name, rank) => {
-          const label = rank + ' 级 · ' + name
-          const key = 'level' + rank
-          return (
-            <Row
-              key={key}
-              label={label}
-              hint={
-                [
-                  '黑名单固定禁止访问。',
-                  '普通用户默认为一级，可聊天、搜索和处理自己的附件。',
-                  '可使用绘图、生成视频和翻唱。插件可额外限制使用范围。',
-                  '可编辑、删除表情包。默认从四级及以上用户收集表情。',
-                  '可授予 1～3 级。未授权目录和原件修改须主人逐次审批，完整本机工具默认关闭，开启后可直接执行命令、修改工作区外文件，须同时具备网页和三项文件权限。',
-                  '每个机器人仅绑定一名主人，可授予 1～4 级。完整本机工具还需要网页和三项文件权限。',
-                ][rank]
-              }
-            >
-              <MultiSelect
-                ariaLabel={label}
-                disabled={rank === 0 || !network?.canEditPermissions}
-                value={normalizePermissions(draft.permissions)[key]}
-                options={availableFeatures(rank).map((value) => ({
-                  value,
-                  label: features[value],
-                }))}
-                onChange={(values) =>
-                  setDraft(
-                    setPath(
-                      draft,
-                      'permissions',
-                      normalizePermissions({
-                        ...draft.permissions,
-                        [key]: values,
-                      }),
-                    ),
-                  )
-                }
-              />
-            </Row>
-          )
-        })}
+        <PermissionMatrix value={draft.permissions} editable={network?.canEditPermissions}
+          onChange={value => setDraft(setPath(draft, 'permissions', value))} />
         {network && !network.canEditPermissions && (
           <div className="ab-muted">当前控制台身份只可查看权限。</div>
         )}
@@ -638,28 +605,6 @@ function GlobalAccess({ st, draft, setDraft, toast, save, go, onAddBot, reloadAc
           </Row>
         )}
       </Card>
-      <Card title="主人授权">
-        <Row label="主人私聊的权限" hint="仅作用于主人私聊。群聊权限在「聊天」中配置。">
-          <div style={{ display: 'grid', justifyItems: 'end', maxWidth: '100%' }}>
-            <Choices
-              value={draft.ownerLevel}
-              onChange={(v) => setDraft(setPath(draft, 'ownerLevel', v))}
-              options={[
-                { value: 'full', label: '完整', desc: '允许委派文件操作、命令和网页查询' },
-                {
-                  value: 'social',
-                  label: '受限',
-                  desc: '只有发表情、发动态这类平台工具，碰不到电脑',
-                },
-                { value: 'chat', label: '纯聊天', desc: '什么工具都没有，只聊天' },
-              ]}
-            />
-            <div className="ab-muted ab-small" style={{ marginTop: 8 }}>
-              切换后开启新会话。旧会话可从侧栏查看。
-            </div>
-          </div>
-        </Row>
-      </Card>
       <Card title="待办通知">
         <Row label="上报给主人" hint="会话等待授权或选择时，私聊提醒主人。">
           {f.sw('notice.enabled')}
@@ -671,7 +616,7 @@ function GlobalAccess({ st, draft, setDraft, toast, save, go, onAddBot, reloadAc
           {f.sw('notice.question')}
         </Row>
         <Row label="合并等待（秒）" hint="连着来几件事时先攒一会儿再提醒，免得刷屏。默认 8。">
-          <input
+          <FieldControl
             className={cx('ab-input', 'sm')}
             defaultValue={getPath(draft, 'notice.windowSec') ?? ''}
             placeholder="8"

@@ -40,6 +40,30 @@ const accordion = document.querySelector<HTMLButtonElement>('.robot-accordion-he
 const latest = document.querySelector<HTMLButtonElement>('#latest')!
 const summaries = new Map<string, { text: string; time: string }>()
 exclusivePlayback(log)
+// Stick to the latest message through image decoding, keyboard resize, and font swaps.
+// Reading older messages must not be interrupted by a new reply.
+let followLatest = true
+let scrollFrame = 0
+function revealLatest() {
+  if (!followLatest || !latest.hidden || scrollFrame) return
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = 0
+    if (followLatest && latest.hidden) log.scrollTop = log.scrollHeight
+  })
+}
+log.addEventListener('scroll', () => {
+  // An insertion can move Chromium's scroll anchor before our next frame.
+  // Do not mistake this programmatic scroll for someone browsing history.
+  if (scrollFrame) return
+  followLatest = log.scrollHeight - log.scrollTop - log.clientHeight < 36
+}, { passive: true })
+log.addEventListener('wheel', (event) => {
+  if (event.deltaY < 0 && log.scrollTop > 0) followLatest = false
+}, { passive: true })
+log.addEventListener('load', revealLatest, true)
+log.addEventListener('loadedmetadata', revealLatest, true)
+new ResizeObserver(revealLatest).observe(log)
+document.fonts?.addEventListener('loadingdone', revealLatest)
 const syncWidth = () => {
   layout.parentElement!.dataset.compact = String(innerWidth <= 650)
 }
@@ -55,6 +79,7 @@ accordion.onclick = () => {
   accordion.parentElement!.classList.toggle('expanded', !conversations.hidden)
 }
 const filter = document.querySelector<HTMLInputElement>('#filter')!
+const filterSummary = document.querySelector<HTMLElement>('#filter-summary')!
 const groupSpeakers = document.querySelector<HTMLElement>('#group-speakers')!
 const addUser = document.querySelector<HTMLButtonElement>('#add-user')!
 const suggestions = document.querySelector<HTMLElement>('#suggestions')!
@@ -67,16 +92,23 @@ let activeKind: RoomKind = 'group'
 let activeUserId = 'admin'
 let groupSpeakerId = 'admin'
 
-function closeMenu() {
+let menuTrigger: HTMLButtonElement | undefined
+let placeMenu: (() => void) | undefined
+function closeMenu(restoreFocus = false) {
+  if (!menuTrigger) return
   document.querySelector('.message-menu')?.remove()
+  menuTrigger.setAttribute('aria-expanded', 'false')
+  if (restoreFocus) menuTrigger.focus({ preventScroll: true })
+  menuTrigger = undefined
+  placeMenu = undefined
 }
 document.addEventListener('pointerdown', (e) => {
   if (!(e.target as Element).closest('.message-menu')) closeMenu()
 })
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeMenu()
+  if (e.key === 'Escape') closeMenu(true)
 })
-window.addEventListener('resize', closeMenu)
+window.addEventListener('resize', () => placeMenu?.())
 let quoteId = ''
 function setQuote(id = '', summary = '') {
   quoteId = id
@@ -278,10 +310,14 @@ function renderConversationList() {
     title.append(label, preview)
     item.append(avatar, title, time)
     item.onclick = () => {
+      const found = selected && filter.value && layout.parentElement!.dataset.compact === 'true'
+        ? Array.from(rows.values()).reverse().find(row => !row.hidden) : undefined
       layout.dataset.chat = 'true'
-      if (!selected) filter.value = ''
+      if (!selected || layout.parentElement!.dataset.compact === 'true') clearSearch()
       selectConversation(id ? 'private' : 'group', id)
-      log.scrollTop = log.scrollHeight
+      followLatest = !found
+      if (found) found.scrollIntoView({ block: 'center' })
+      else revealLatest()
     }
     conversations.append(item)
     if (selected) {
@@ -290,6 +326,7 @@ function renderConversationList() {
       document.querySelector('#room-info')!.textContent = id ? '私聊 · ' + id : '群聊 · sandbox-1'
     }
   }
+  updateMatches()
 }
 
 function previewLast() {
@@ -309,12 +346,48 @@ function previewLast() {
   summaries.set(key, { text, time })
   item.querySelector('small')!.textContent = (key ? '私聊' : '群聊') + ' · ' + text
   item.querySelector('time')!.textContent = time
+  if (filter.value) updateMatches()
 }
 
 function match(row: HTMLElement) {
   row.hidden = !(row.textContent || '').toLowerCase().includes(filter.value.trim().toLowerCase())
 }
-filter.oninput = () => rows.forEach(match)
+function updateMatches() {
+  const term = filter.value.trim().toLowerCase()
+  filterSummary.hidden = !term
+  if (term) rows.forEach(match)
+  log.dataset.filtered = String(!!term)
+  const hits = term ? [...rows.values()].filter(row => !row.hidden) : []
+  let count = 0
+  for (const item of conversations.querySelectorAll<HTMLButtonElement>('.friend-body')) {
+    const active = roomKey() === item.value
+    const contact = (item.value + ' ' + item.querySelector('strong')?.textContent).toLowerCase()
+    const preview = (summaries.get(item.value)?.text || '').toLowerCase()
+    item.hidden = !!term && !contact.includes(term) && !preview.includes(term) && !(active && hits.length)
+    if (!item.hidden) count++
+    if (active && term && !hits.length && contact.includes(term)) rows.forEach(row => row.hidden = false)
+  }
+  filterSummary.querySelector('span')!.textContent = count
+    ? count + ' 个会话' + (hits.length ? ' · 当前 ' + hits.length + ' 条' : '')
+    : '没有匹配的会话或消息'
+}
+function clearSearch() {
+  if (!filter.value) return
+  filter.value = ''
+  rows.forEach(match)
+  updateMatches()
+  revealLatest()
+}
+filterSummary.querySelector('button')!.onclick = () => {
+  clearSearch()
+  filter.focus()
+}
+filter.oninput = () => {
+  if (filter.value && conversations.hidden) accordion.click()
+  if (!filter.value.trim()) rows.forEach(match)
+  updateMatches()
+  revealLatest()
+}
 
 function renderGroupSpeakers() {
   const isGroup = activeKind === 'group'
@@ -608,6 +681,8 @@ function append(
   actions.className = 'quote-action'
   actions.textContent = '⋯'
   actions.setAttribute('aria-label', '消息操作')
+  actions.setAttribute('aria-haspopup', 'menu')
+  actions.setAttribute('aria-expanded', 'false')
   const row = feedRow<HTMLElement>((tag, attrs, ...children) => {
     const element = Object.assign(document.createElement(tag), attrs)
     element.append(...children)
@@ -621,6 +696,8 @@ function append(
   match(row)
   const open = (x: number, y: number) => {
     closeMenu()
+    menuTrigger = actions
+    actions.setAttribute('aria-expanded', 'true')
     const menu = document.createElement('div')
     menu.className = 'message-menu'
     menu.setAttribute('role', 'menu')
@@ -669,7 +746,13 @@ function append(
       button.textContent = label
       button.setAttribute('role', 'menuitem')
       button.onclick = async () => {
-        closeMenu()
+        if (label === '删除' && !button.dataset.confirm) {
+          button.dataset.confirm = 'true'
+          button.textContent = '确认删除'
+          button.focus()
+          return
+        }
+        closeMenu(true)
         try {
           await action()
         } catch {
@@ -679,9 +762,20 @@ function append(
       menu.append(button)
     }
     document.body.append(menu)
-    menu.style.left = Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px'
-    menu.style.top = Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4)) + 'px'
-    menu.querySelector('button')?.focus()
+    placeMenu = () => {
+      menu.style.left = Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px'
+      menu.style.top = Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4)) + 'px'
+    }
+    placeMenu()
+    menu.onkeydown = e => {
+      if (e.key === 'Tab') return closeMenu(true)
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      e.preventDefault()
+      const buttons = Array.from(menu.querySelectorAll('button'))
+      const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+      buttons[(index + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus()
+    }
+    menu.querySelector('button')?.focus({ preventScroll: true })
   }
   let hold: ReturnType<typeof setTimeout> | undefined
   let startX = 0,
@@ -714,6 +808,7 @@ function append(
     open(rect.left, rect.bottom)
   }
   const previous = rows.get(message.id)
+  if (menuTrigger && previous?.contains(menuTrigger)) closeMenu()
   if (previous) previous.replaceWith(row)
   else if (prepend) target.prepend(row)
   else target.append(row)
@@ -722,6 +817,7 @@ function append(
 
 const earlier = document.querySelector<HTMLButtonElement>('#earlier')!
 function trim(row: Element) {
+  if (menuTrigger && row.contains(menuTrigger)) closeMenu()
   rows.delete(row.getAttribute('data-id')!)
   row.remove()
 }
@@ -769,6 +865,7 @@ function connect() {
   stream = new EventSource('/_sandbox/stream?' + query())
   stream.addEventListener('snapshot', (event) => {
     const state: SandboxSnapshot = JSON.parse(event.data)
+    closeMenu()
     snapshotVersion++
     earlier.hidden = !state.hasEarlier
     log.replaceChildren()
@@ -781,7 +878,8 @@ function connect() {
     for (const message of state.messages) append(message, false, batch)
     log.append(batch)
     previewLast()
-    log.scrollTop = log.scrollHeight
+    followLatest = true
+    revealLatest()
   })
   stream.onopen = () => {
     status.dataset.connected = 'true'
@@ -793,14 +891,15 @@ function connect() {
   }
   stream.onmessage = (event) => {
     if (!latest.hidden) return
-    const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 60
-    append(JSON.parse(event.data))
+    const message: SandboxMessage = JSON.parse(event.data)
+    if (message.direction === 'in' && message.userId === currentActorId()) followLatest = true
+    append(message)
     previewLast()
     if (rows.size > 200) {
       trim(log.firstElementChild!)
       earlier.hidden = false
     }
-    if (follow) log.scrollTop = log.scrollHeight
+    revealLatest()
   }
   stream.addEventListener('change', (event) => {
     const change: { message: SandboxMessage; deleted: boolean } = JSON.parse(event.data)
@@ -809,6 +908,7 @@ function connect() {
     if (change.deleted) trim(existing)
     else append(change.message)
     if (latest.hidden) previewLast()
+    revealLatest()
   })
 }
 async function loadUsers(selected: string | null, openNewPrivate = false) {
@@ -835,6 +935,7 @@ addUser.onclick = async () => {
     const res = await fetch('/_sandbox/users', { method: 'POST' })
     if (!res.ok && res.status !== 409) throw Error()
     const created = res.ok ? await res.json() : null
+    clearSearch()
     layout.dataset.chat = 'true'
     await loadUsers(created ? created.id : activeUserId, Boolean(created))
     if (created) status.textContent = `已添加成员 ${created.name}（已加入群聊并创建私聊）`
@@ -858,6 +959,7 @@ form.addEventListener('submit', async (event) => {
   event.preventDefault()
   const text = input.value.trim()
   if ((!text && !files.length) || button.disabled) return
+  clearSearch()
   const sending = [...files]
   const room = activeKind,
     userId = currentActorId(),
@@ -905,6 +1007,8 @@ form.addEventListener('submit', async (event) => {
     mention.hidden = true
     if (input.value.trim() === text) input.value = ''
     if (!latest.hidden) connect()
+    followLatest = true
+    revealLatest()
     status.textContent = '已发送'
   } catch {
     status.textContent = '发送失败，请重试'

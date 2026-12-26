@@ -199,7 +199,7 @@ test('周期预约按本地日历推进，沉默不重试，离线错过多轮�
   assert.equal(p.reminders()[0].attempts, 0)
   clock = at(6)
   hub.runTurnInChat = async () => ({ ok: true, raw: '<message>今天有空一起吃饭吗？</message>' })
-  await p.tickAppointments()
+  await p.tick()
   assert.equal(pushed.length, 2)
   assert.match(pushed[1].text, /今天有空一起吃饭吗/)
   assert.equal(p.reminders()[0].nextAt, at(7))
@@ -233,5 +233,16 @@ test('精确预约可以静默，模型出错依照重试设置处理，生成�
   clock += 300000
   await p.tickAppointments()
   assert.equal(p.reminders().length, 0)
+  assert.equal(pushed.length, 1)
+})
+
+test('调试输出标记不会阻止已授权的预约执行', async t => {
+  let clock = new Date(2026, 11, 2, 8).getTime()
+  t.mock.method(Date, 'now', () => clock)
+  const { p, cfg, pushed } = setup()
+  cfg.debug = true
+  await makeDue(p, '约定的提醒')
+  clock += 1000
+  await p.tick()
   assert.equal(pushed.length, 1)
 })

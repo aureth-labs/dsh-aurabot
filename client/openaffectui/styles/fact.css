@@ -1,0 +1,21 @@
+/* Fact, FactGrid, StickyBar. No borders: tinted surfaces and soft shadows. */
+:where(.ab-root) .fact-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--oa-s3); }
+:where(.ab-root) .fact { display: flex; align-items: flex-start; gap: var(--oa-s3); padding: var(--oa-s4); border-radius: var(--oa-radius-panel); background: var(--oa-soft); min-inline-size: 0; }
+:where(.ab-root) .fact[data-wide] { grid-column: 1 / -1; }
+:where(.ab-root) .fact-ic { flex: none; display: grid; place-items: center; inline-size: 40px; block-size: 40px; border-radius: 12px; background: var(--oa-panel); box-shadow: 0 2px 8px color-mix(in srgb, var(--oa-text) 8%, transparent); }
+:where(.ab-root) .fact-body { display: flex; flex-direction: column; gap: 2px; min-inline-size: 0; flex: 1; }
+:where(.ab-root) .fact-label { font-size: var(--oa-fs-sm); color: var(--oa-muted); }
+:where(.ab-root) .fact-value { font-size: var(--oa-fs-lg); font-weight: 800; line-height: 1.7; text-wrap: balance; }
+:where(.ab-root) .fact-note { font-size: var(--oa-fs-sm); color: var(--oa-muted); line-height: 1.8; }
+@media (max-width: 560px) { :where(.ab-root) .fact-grid { grid-template-columns: minmax(0, 1fr); } }
+
+:where(.ab-root) .sticky-bar {
+  position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 30; display: flex; align-items: center; gap: var(--oa-s3);
+  padding: var(--oa-s3) var(--oa-s4) calc(var(--oa-s3) + env(safe-area-inset-bottom, 0px));
+  background: color-mix(in srgb, var(--oa-panel) 88%, transparent); backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: 0 -6px 24px color-mix(in srgb, var(--oa-text) 10%, transparent);
+}
+@media (min-width: 960px) { :where(.ab-root) .sticky-bar:not([data-always]) { display: none; } }
+@media (min-width: 720px) { :where(.ab-root) .fact-grid[data-cols='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+:where(.ab-root) .fact[data-tone='accent'] .fact-ic { background: color-mix(in srgb, var(--oa-accent) 14%, var(--oa-panel)); color: var(--oa-accent); box-shadow: none; }
+:where(.ab-root) .surface .fact { background: var(--oa-panel); box-shadow: 0 6px 18px -14px color-mix(in srgb, var(--oa-text) 40%, transparent); }

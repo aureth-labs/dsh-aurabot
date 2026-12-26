@@ -1,6 +1,7 @@
 import { PasswordInput } from '../../../../client/core/ui/PasswordInput.tsx'
 import styles from './panel.css'
 import React, { useState, useEffect, useRef, Fragment } from '../../../../client/core/ui/react.ts'
+import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
 import { post } from '../../../../client/core/api/api.ts'
 import { setPath } from '../../../../client/core/ui/format.ts'
 import { Btn, Card, Row, Select, useField } from '../../../../client/core/ui/ui.ts'
@@ -251,7 +252,7 @@ function ImageGen({ st, draft, setDraft, toast, reload, go, triggerFieldSpotligh
                 ) : (
                   <Fragment>
                     <Row label="服务地址">
-                      <input
+                      <FieldControl
                         className="ab-input"
                         value={e.baseUrl || ''}
                         placeholder="https://example.com/v1"
@@ -272,7 +273,7 @@ function ImageGen({ st, draft, setDraft, toast, reload, go, triggerFieldSpotligh
                   </Fragment>
                 )}
                 <Row label="模型">
-                  <input
+                  <FieldControl
                     className="ab-input"
                     value={e.model || ''}
                     placeholder="模型名称"

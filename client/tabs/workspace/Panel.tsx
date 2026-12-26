@@ -1,60 +1,38 @@
 import styles from './panel.css'
 import React from '../../core/ui/react.ts'
+import { FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
 import { NoticeWorkspaces } from '../../../packages/modules/persona/web/Panel.tsx'
+import { GalleryPanel } from '../../../packages/modules/gallery/Panel.tsx'
 import { confirmAction } from '../../core/ui/dialog.ts'
 import { useState } from '../../core/ui/react.ts'
 import { API, post } from '../../core/api/api.ts'
 import { Btn, Card, Row, useField } from '../../core/ui/ui.ts'
 
-function Connect({ st, draft, setDraft, toast, reload }) {
+function Connect({ st, draft, setDraft, toast, save }) {
   const f = useField(draft, setDraft)
-  const [moveTo, setMoveTo] = useState('')
+  const [noticesReady, setNoticesReady] = useState(false)
+  const current = st.workspaceDir || st.config?.workspaceDir || ''
+  const path = draft.workspaceDir || (st.config?.workspaceDir || draft.workspaceDir === null ? '' : current)
+  const changed = path.trim() && path.trim() !== current
   return (
-    <div className="ab-grid">
+    <div className="ab-workspace" aria-busy={!noticesReady}>
       <style>{styles}</style>
-      <NoticeWorkspaces toast={toast} />
-      <Card
-        title="聊天会话放在哪"
-        className="ab-path-settings"
-        desc="每个私聊 / 群都是 DSH 工作区下的一个会话，她在会话里读写文件也在这个文件夹。改了以后新开的会话放到新位置；已有的会话还在原来的地方，想全部挪过去就在「概览」在对应机器人右侧点「重新开始会话」。"
-      >
-        <Row label="工作区文件夹" hint="填完整路径（比如 D:\Aurabot\chats）；留空 = 默认位置">
-          {f.text('workspaceDir', { size: 'wide', placeholder: st.workspaceDir || '' })}
-        </Row>
-        <div className="ab-muted ab-small">
-          {'现在用的：' +
-            (st.workspaceDir || '—') +
-            (st.workspaceReal && st.workspaceReal !== st.workspaceDir
-              ? '（文件实际在 ' + st.workspaceReal + '）'
-              : '')}
-        </div>
-        <Row
-          label="把现有文件搬过去"
-          hint="选一个空文件夹。原路径会链接到新位置，会话可以继续使用。聊天记录和记忆保存在 .dsh 中。请等正在运行的命令结束后再搬移。"
-        >
-          <input
-            className="ab-input"
-            value={moveTo}
-            placeholder="D:\Aurabot\chats"
-            onChange={(e) => setMoveTo(e.target.value)}
-            data-empty={(moveTo ?? '') === '' || undefined}
-          />
-          <Btn
-            small
-            disabled={!moveTo.trim()}
-            onClick={async () => {
-              const r = await post('/workspace/move', { to: moveTo.trim() })
-              toast(r.message, r.ok ? 'ok' : 'err')
-              if (r.ok) {
-                setMoveTo('')
-                reload()
-              }
-            }}
-          >
-            搬过去
-          </Btn>
-        </Row>
-      </Card>
+      <div className="ab-grid ab-workspace-body">
+        <Card title="会话工作区" className="ab-path-settings">
+          <Row label="工作区文件夹" hint="新会话在这里读写文件。更改后保存，可选择复制已有文件。">
+            <div className="ab-path-edit">
+              <FieldControl className="ab-input" aria-label="工作区文件夹" value={path}
+                onChange={e => setDraft({ ...draft, workspaceDir: e.target.value === current ? st.config.workspaceDir : e.target.value || null })} />
+              <Btn small disabled={!changed} onClick={() => save()}>迁移工作区</Btn>
+            </div>
+          </Row>
+          <Row label="可发送文件的其他目录" hint="每行填写一个允许 AI 读取和发送文件的完整目录，例如本地图库、表情包库。请勿添加含隐私文件的目录。">
+            {f.list('files.dirs', { linesOnly: true, placeholder: 'D:\\Aurabot\\图库' })}
+          </Row>
+        </Card>
+        <GalleryPanel toast={toast} toggle={f.sw('files.folderEnabled')} />
+        <NoticeWorkspaces toast={toast} onReady={setNoticesReady} />
+      </div>
     </div>
   )
 }

@@ -1,9 +1,9 @@
+import { safeMode } from '../../src/core/runtime/safe-mode.ts'
 import { withRenderTarget } from '../../src/core/module/context/execution.ts'
 import { canvasTree } from '../../src/core/config/state/files.ts'
 import { MissingVoiceRenderer } from '../../src/core/message/element/voice-element.ts'
 import { processClock } from '../../src/core/support/time/time-zone.ts'
 import { lifecycle } from './runtime/lifecycle.ts'
-import { registerBehavior } from './panel/system/behavior.ts'
 import { migrateSessionTitles } from '../modules/chat/session/ownership.ts'
 import { createOwnerPairing } from '../../src/core/bot/owner-pairing.ts'
 import { createIdentityDirectory } from '../../src/core/store/identity.ts'
@@ -44,6 +44,7 @@ import { registerBridgeRoutes } from './panel/platform/open-api.ts'
 import { consoleListener } from './panel/system/listener.ts'
 import { registerModelRoutes } from './panel/agent/models.ts'
 import { registerAvatarRoutes } from './panel/platform/avatar.ts'
+import { registerFontRoute } from './panel/platform/font.ts'
 import { readFileSync, mkdirSync } from 'node:fs'
 import { join, resolve as resolvePath } from 'node:path'
 import { acquireInstance } from '../../src/core/runtime/instance.ts'
@@ -82,7 +83,7 @@ import { credentialFailure, resetModelAvailability } from '../../src/core/llm/av
 import { chatPolicy } from '../../src/core/module/context/chat-policy.ts'
 import { askModel, defaultModel, type AskModelOptions } from '../../src/core/llm/index.ts'
 import { sandboxAdapterId } from '../../src/core/bot/sandbox.ts'
-import { acceptsInbound } from '../../src/chat/inbound/filter/global-access.ts'
+import { createInboundFilter } from '../../src/chat/inbound/filter/global-access.ts'
 import { ownerRoom, isOwnerOf, ownerId, setOwnerBots } from '../../src/core/config/owners.ts'
 import { createDialogue } from '../../src/core/llm/session-turn.ts'
 import { createMediaAccess } from '../../src/core/message/media/media.ts'
@@ -121,7 +122,7 @@ import { createDangerGuard, safeOwnedSession } from '../../src/security/danger.t
 import { createAuditor } from '../modules/autotelic/index.ts'
 import { setDownloadLimit, setLanFileDirectory, setSsrpMode } from '../../src/core/net/index.ts'
 import { BUILTINS } from '../index.ts'
-import { ensureDevBuild } from './support.ts'
+import { ensureDevBuild, underTest } from './support.ts'
 import { createHttp } from './http.ts'
 
 export const name = 'aurabot'
@@ -209,7 +210,7 @@ function startAuraBot(ctx) {
   })
   const migratedSessions = migrateBilibiliSessions(cfg)
   if (migratedSessions !== cfg) cfg = commitConfig(migratedSessions, cfg)
-  debugSwitch.on = Boolean(cfg.debug)
+  debugSwitch.on = cfg.ext?.logger?.debug === true
   if (cfg.owners.length && !ownerAuthorizationRevision(cfg)) {
     try {
       cfg = commitConfig(cfg, cfg)
@@ -224,6 +225,7 @@ function startAuraBot(ctx) {
   let backup: ReturnType<typeof registerBackups> | undefined
 
   const getConfig = () => cfg
+  const filter = createInboundFilter(() => cfg.inboundAccess)
 
   const servicesRuntime = lifecycle((message, error) => log.warn(message, String(error)))
   const onRunning = servicesRuntime.register
@@ -272,7 +274,7 @@ function startAuraBot(ctx) {
     setTimeZone(cfg.timeZone)
     if (before.timeZone !== cfg.timeZone) mods?.rescheduleCron()
     hub?.recheckTasks?.()
-    debugSwitch.on = Boolean(cfg.debug)
+    debugSwitch.on = cfg.ext?.logger?.debug === true
     secrets()
     if (!cfg.enabled || !before.enabled) {
       if (mods && before.enabled !== cfg.enabled) {
@@ -454,6 +456,7 @@ function startAuraBot(ctx) {
   const { flushOutbox } = gateway
   const { botRegistry, adapterRegistry, pipeline, dispatchInbound, recordSent, recentSent, closeQuoteHistory } =
     createTransport({
+      filter,
       pairing,
       directory,
       database: () => mods?.services.get('database'),
@@ -471,7 +474,10 @@ function startAuraBot(ctx) {
       canSend: input => mods?.canSend(input) ?? true,
       onReceive: messageFeed.receive,
       beforeMessage: (bot, message) => {
-        if (message.userId !== bot.selfId) messageCounts.stats.bump('received')
+        if (message.userId !== bot.selfId) {
+          messageCounts.stats.bump('received')
+          messageCounts.activity.record('received', bot.platform, message.userId)
+        }
         return gateway.beforeMessage(bot, message)
       },
       beforeEvent: (event, data, bot, enqueue) =>
@@ -527,10 +533,10 @@ function startAuraBot(ctx) {
   })
 
   const use = (id) => mods?.use(id) || null
-  const stickersFor = (bot) => {
+  const stickersFor = (bot, owner?: string) => {
     const library = () => {
       const account = bot()
-      return account?.selfId ? use('stickers')?.of?.(account) : undefined
+      return account?.selfId ? mods?.use('stickers', owner)?.of?.(account) : undefined
     }
     return {
       match: (q) => library()?.match(q) ?? null,
@@ -585,9 +591,9 @@ function startAuraBot(ctx) {
         local,
         ctx,
         logger,
-        stickers: stickersFor(bot),
+        stickers: stickersFor(bot, binding?.key),
         tts,
-        use,
+        use: id => mods?.use(id, binding?.key) ?? null,
         mutes,
         personaMemoryRuntime,
         generate,
@@ -737,6 +743,7 @@ function startAuraBot(ctx) {
     },
     personaMemoryRuntime,
     initialServices: {
+      filter,
       dialogue,
       'room-timeline': engines.timeline,
       'identity-directory': directory,
@@ -806,6 +813,7 @@ function startAuraBot(ctx) {
     ctx,
     getConfig,
     connections: configuredConnections,
+    getMessageStats: messageCounts.snapshot,
     mods,
     coreIsReady: () => panelCoreReady,
     http,
@@ -927,10 +935,9 @@ function startAuraBot(ctx) {
     displayName: directory.displayName,
     accepts: (
       scope: { platform: string; botId: string },
-      message: Parameters<typeof acceptsInbound>[2],
+      message: Parameters<typeof filter.accepts>[1],
     ) =>
-      acceptsInbound(
-        getConfig().inboundAccess,
+      filter.accepts(
         { platform: scope.platform, id: scope.botId },
         message,
       ),
@@ -1014,6 +1021,7 @@ function startAuraBot(ctx) {
     }
     if (current.signal.aborted) return
     modsReady = true
+    if (!underTest()) void warmFont(current.signal)
     engines.restoreTasks()
     wirePolicySources()
     bridge.refresh()
@@ -1112,6 +1120,7 @@ function startAuraBot(ctx) {
       approvalRelay?.dispose()
       closeQuoteHistory()
       messageCounts.stats.save(true)
+      messageCounts.activity.flush()
       directory.close()
       hub.dispose()
       const usageClosed = closeUsage()
@@ -1157,7 +1166,7 @@ function startAuraBot(ctx) {
           }
         }),
       problem: connectionProblem(),
-      stats: { ...messageCounts.stats.value, errors: hub.stats().errors || 0 },
+      stats: { ...messageCounts.snapshot(), errors: hub.stats().errors || 0 },
 
       mood: moodSummary,
       moodBots,
@@ -1258,6 +1267,7 @@ function startAuraBot(ctx) {
   route('/state', async () => overview())
   route('/panel/state', () => overview(false))
 
+  route('/logs/tasks', () => ({ ok: true, tasks: mods.tasks() }))
   route('/usage', async (req) => {
     const { range, from, to } = query(req)
     try {
@@ -1341,7 +1351,6 @@ function startAuraBot(ctx) {
     log,
   })
   registerOutboundPolicyRoutes({ http, getConfig, setConfig, outbound, log })
-  registerBehavior({ http, logger, mods, generate })
   registerPermissionRoutes({
     http,
     logger,
@@ -1399,7 +1408,7 @@ function startAuraBot(ctx) {
   versionBusy = registerV1Migration({
     pluginCheck: () => {
       if (!modsReady) return { booting: true }
-      if (!cfg.enabled || cfg.safeMode) return {}
+      if (!cfg.enabled || safeMode(cfg)) return {}
       const broken = mods.summarizeModules().modules.find(m =>
         m.enabled && /Cannot find module .*public-api\.[jt]s/i.test(m.error || ''))
       return broken ? { sdkError: broken.name || broken.id } : {}
@@ -1468,6 +1477,15 @@ function startAuraBot(ctx) {
   registerBridgeRoutes({ http, getConfig, bridge })
   registerModelRoutes({ http, listModels, generate, getConfig, ctx })
   const { avatarInfo } = registerAvatarRoutes({ http, ROOT, log })
+  const warmFont = registerFontRoute({
+    http, log,
+    getClient: async () => {
+      // 首次打开面板可能早于 HTTP 服务注册。只等待字体请求，不阻塞面板或启动过程。
+      if (!modsReady) await booted
+      return mods.services.get('http')?.client?.('console', 'console')
+    },
+    lifetime: () => runtime?.signal,
+  })
 
   const booted = startRuntime()
   log.info(

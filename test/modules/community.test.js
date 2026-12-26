@@ -434,7 +434,7 @@ test('依赖服务有多个提供者时列出可选插件，并允许使用已�
   for (const name of ['first', 'other']) {
     index.entries.push({ ...entry, id: 'author/' + name, name, provides: ['tts'], requires: [] })
   }
-  assert.match((await market.list()).list[0].blocked, /author\/first 或 author\/other（service:tts）/)
+  assert.match((await market.list()).list[0].blocked, /要先装：first 或 other/)
   deps.mods.services = { get: name => name === 'tts' ? {} : null }
   assert.equal((await market.list()).list[0].blocked, '')
 })

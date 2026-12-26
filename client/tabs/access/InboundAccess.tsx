@@ -1,5 +1,7 @@
 import { sandboxAdapterId } from '../../../src/core/bot/sandbox.ts'
 import React from '../../core/ui/react.ts'
+import { FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../openaffectui/ui/Button.tsx'
 import {
   type InboundAccess,
   type InboundRule,
@@ -8,7 +10,7 @@ import {
 } from '../../../src/chat/inbound/filter/global-access.ts'
 import { chatSettingsKey, roomSettings } from '../../../src/chat/policy/room-settings.ts'
 import { accountOwners } from '../../../src/core/config/owners.ts'
-import { isAccountEnabled } from '../../core/ui/bot-account.ts'
+import { accountName, isAccountEnabled, platformLabel } from '../../core/ui/bot-account.ts'
 import { get } from '../../core/api/api.ts'
 import { useState, useEffect } from '../../core/ui/react.ts'
 import { Btn, Card, Select, Switch } from '../../core/ui/ui.ts'
@@ -43,7 +45,7 @@ function privateAccessHint(cfg, bot: Account, id: string) {
   if (membership !== 'whitelisted') return '此私聊未放行。点击添加并保存后，只放行当前账号的这位用户。'
   const key = chatSettingsKey({ platform: bot.platform, type: 'private', id })
   if (roomSettings(cfg, key).chat?.triggers?.private === false) return '已允许收信，但聊天设置里关闭了私聊回复。'
-  return cfg.debug ? '名单已放行。调试模式只记录回复，不向平台发送。' : '私聊范围和名单已放行，无需开启调试模式。'
+  return cfg.debug ? '名单已放行。当前仅记录回复，不向平台发送。' : '此私聊已放行，无需重复添加。'
 }
 
 function RuleList({ rules, setRules, accounts, platform, target, names, users, botScopes, privateConfig }) {
@@ -52,11 +54,10 @@ function RuleList({ rules, setRules, accounts, platform, target, names, users, b
     return name ? name + ' · ' + rule.id : rule.id
   }
   const account = (rule: InboundRule) => {
-    const platform = rule.platform === '*' ? '所有平台' : rule.platform
+    const platform = rule.platform === '*' ? '所有平台' : platformLabel(rule.platform)
     const bot = botScopes.get(JSON.stringify([rule.platform, rule.botId]))
     if (!bot) return platform + ' · ' + (rule.botId || '所有账号')
-    const id = bot.selfId || bot.botId
-    return [bot.name !== id && bot.name, platform, id].filter(Boolean).join(' · ')
+    return [bot.name !== bot.selfId && bot.name, platform, bot.selfId].filter(Boolean).join(' · ')
   }
   const [accountKey, setAccountKey] = useState('')
   const available: Account[] = accounts.filter((a) => platform === '*' || a.platform === platform)
@@ -95,9 +96,7 @@ function RuleList({ rules, setRules, accounts, platform, target, names, users, b
               { value: '', label: '所有账号' },
               ...available.map((a) => ({
                 value: keyFor(a),
-                label: [a.nickname, a.platform, a.appId || a.selfId || a.id]
-                  .filter(Boolean)
-                  .join(' · '),
+                label: account({ platform: a.platform, botId: a.id, id: '' }),
               })),
             ]}
             onChange={setAccountKey}
@@ -105,7 +104,7 @@ function RuleList({ rules, setRules, accounts, platform, target, names, users, b
         </label>
         <label>
           {target}
-          <input
+          <FieldControl
             className="ab-input"
             value={id}
             maxLength={256}
@@ -114,9 +113,9 @@ function RuleList({ rules, setRules, accounts, platform, target, names, users, b
             data-empty={(id ?? '') === '' || undefined}
           />
         </label>
-        <button type="submit" className="ab-btn" disabled={!add}>
+        <Button variant="plain" type="submit" className="ab-btn" disabled={!add}>
           添加
-        </button>
+        </Button>
       </form>
       {privateConfig && (
         <div className="ab-small ab-muted" role="status">
@@ -210,10 +209,11 @@ export function InboundAccessPage({ st, draft, setDraft, blacklist }) {
     }
   for (const row of st.connections || [])
     if (row.platform && row.id) {
+      if (!isAccountEnabled(row) && !botScopes.has(JSON.stringify([row.platform, row.id]))) continue
       botScopes.set(JSON.stringify([row.platform, row.id]), {
         platform: row.platform,
         botId: row.id,
-        name: row.nickname || row.appId || row.id,
+        name: accountName(row, st.connections, draft),
         selfId: row.appId || row.selfId,
         instanceId: row.instanceId,
       })
@@ -276,7 +276,7 @@ export function InboundAccessPage({ st, draft, setDraft, blacklist }) {
               value={platform}
               options={[
                 { value: '*', label: '所有平台' },
-                ...platforms.map((p) => ({ value: p, label: p === 'sandbox' ? '沙盒' : p })),
+                ...platforms.map((p) => ({ value: p, label: platformLabel(p) })),
               ]}
               onChange={setPlatform}
             />
@@ -291,11 +291,12 @@ export function InboundAccessPage({ st, draft, setDraft, blacklist }) {
           {displayedBots.length ? (
             displayedBots.map(({ platform: p, botId, name, selfId }) => {
               const matches = (row) => row.platform === p && row.botId === botId
+              const bound = accountOwners(draft, p, botId).some((o) => (o.role ?? 5) === 5)
               return (
                 <div key={JSON.stringify([p, botId])} className="ab-list-row">
                   <div className="ab-list-main">
                     <b>{name}</b>
-                    <small>{p + ' · ' + (selfId || botId)}</small>
+                    <small>{[platformLabel(p), selfId, !bound && '待绑定主人'].filter(Boolean).join(' · ')}</small>
                   </div>
                   <Switch
                     title={'允许 ' + name + ' 的所有会话'}
@@ -312,7 +313,7 @@ export function InboundAccessPage({ st, draft, setDraft, blacklist }) {
               )
             })
           ) : (
-            <p className="ab-muted">这个范围内还没有机器人。点击分组右侧的「＋」添加适配器。</p>
+            <p className="ab-muted">此范围内还没有平台账号。打开分组详情，在右上角选择「添加插件」，再选择适配器。</p>
           )}
         </Card>
       )}

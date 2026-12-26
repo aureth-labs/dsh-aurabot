@@ -1,9 +1,12 @@
 import css from './panel.css'
-import React, { useState, useEffect, useRef } from '../../../../client/core/ui/react.ts'
+import React, { useState, useEffect } from '../../../../client/core/ui/react.ts'
+import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
 import { get } from '../../../../client/core/api/api.ts'
-import { setPath, timeAgo } from '../../../../client/core/ui/format.ts'
+import { MoodHistory } from '../../../../client/core/ui/MoodHistory.tsx'
+import { setPath } from '../../../../client/core/ui/format.ts'
 import { ModOff, modOn } from '../../../../client/core/nav.ts'
-import { Btn, Card, Row, useField } from '../../../../client/core/ui/ui.ts'
+import { AccountFace } from '../../../../client/core/ui/AccountFace.tsx'
+import { Btn, Card, Row, Seg, useField } from '../../../../client/core/ui/ui.ts'
 import {
   buildBotMoodRows,
   readStoredMoodBotKey,
@@ -59,7 +62,7 @@ function EmotionEditor({ value, onChange, disabled }) {
         <div key={item.key || 'e' + i} className="ab-note summary">
           <div className="ab-flex emotion-heading">
             <span className="ab-muted ab-small emotion-index">{String(i + 1)}</span>
-            <input
+            <FieldControl
               className="ab-input sm icon-input"
               value={item.icon || ''}
               data-empty={!item.icon || undefined}
@@ -68,7 +71,7 @@ function EmotionEditor({ value, onChange, disabled }) {
               disabled={disabled}
               onChange={(e) => setItem(i, { icon: e.target.value })}
             />
-            <input
+            <FieldControl
               className="ab-input sm emotion-name"
               value={item.label || ''}
               data-empty={!item.label || undefined}
@@ -124,7 +127,7 @@ function EmotionEditor({ value, onChange, disabled }) {
           </div>
           <div className="ab-flex emotion-key">
             <span className="ab-muted ab-small key-label">键名</span>
-            <input
+            <FieldControl
               className="ab-input sm key-input"
               value={item.key || ''}
               maxLength={24}
@@ -211,78 +214,29 @@ function Mood({ st, draft, setDraft, toast }) {
     </Card>
   )
 
-  const [history, setHistory] = useState([])
-  const historySeq = useRef(0)
-  useEffect(() => {
-    if (!moodEnabled) return
-    const token = ++historySeq.current
-    const qs = selectedBot
-      ? `?platform=${encodeURIComponent(selectedBot.platform)}&botId=${encodeURIComponent(selectedBot.botId)}`
-      : ''
-    get('/mood/history' + qs)
-      .then((r) => {
-        if (token === historySeq.current) {
-          setHistory(Array.isArray(r.history) ? r.history : [])
-        }
-      })
-      .catch(() => {})
-  }, [moodEnabled, selectedBot?.platform, selectedBot?.botId])
-  const historyBlock = history.length ? (
-    <div className="ab-list history">
-      {history.slice(0, 6).map((x, i) => (
-        <div key={i} className="ab-li">
-          <div className="meta">{timeAgo(x.at)}</div>
-          <div className="body">
-            {(x.to >= x.from ? '↑ ' : '↓ ') + x.from + ' → ' + x.to}
-            <span className="ab-muted ab-small">{'  ' + x.reason}</span>
-          </div>
-        </div>
-      ))}
-    </div>
-  ) : null
   const botSelectorCard =
     !moodEnabled || !botRows.length || !selectedBot ? null : (
       <Card title="查看机器人心情" className="ab-mood-bot-card">
-        <div className="ab-mood-bot-tabs" role="tablist" aria-label="选择要查看心情的机器人">
-          {botRows.map((row) => {
-            const active = row.key === selectedBot.key
-            return (
-              <button
-                key={row.key}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={'ab-mood-bot-chip' + (active ? ' is-active' : '')}
-                onClick={() => chooseBot(row.key)}
-              >
-                <span className="ab-mood-bot-avatar" aria-hidden>
-                  <b>{Array.from(String(row.displayName))[0]}</b>
-                  {row.avatar ? (
-                    <img
-                      key={row.avatar}
-                      src={row.avatar}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      onError={(e) => {
-                        e.currentTarget.hidden = true
-                      }}
-                    />
-                  ) : null}
-                  <i
-                    data-presence={
-                      row.isOnline ? 'online' : row.isDisabled ? 'disabled' : 'offline'
-                    }
-                  />
-                </span>
-                <span className="ab-mood-bot-chip-text">
-                  <b>{row.displayName}</b>
-                  <small>{row.platformText + ' · ' + row.displayId}</small>
-                </span>
-                <span className="ab-mood-bot-score">{row.mood.value}</span>
-              </button>
-            )
-          })}
-        </div>
+        <Seg
+          tabs={{ label: '选择要查看心情的机器人' }}
+          value={selectedBot.key}
+          onChange={chooseBot}
+          options={botRows.map(row => ({
+            value: row.key,
+            label: [row.displayName, row.platformText, row.displayId, row.statusText, '心情值 ' + row.mood.value].join(' · '),
+          }))}
+          cards={(_, index) => {
+            const row = botRows[index]
+            return <>
+              <AccountFace row={row} />
+              <span className="ab-mood-bot-chip-text">
+                <b title={row.displayName}>{row.displayName}</b>
+                <small title={row.platformText + ' · ' + row.displayId}>{row.platformText + ' · ' + row.displayId}</small>
+              </span>
+              <span className="ab-mood-bot-score">{row.mood.value}</span>
+            </>
+          }}
+        />
         <div className="ab-mood-bot-context">
           <span>
             当前机器人：<b>{selectedBot.displayName}</b>
@@ -396,7 +350,7 @@ function Mood({ st, draft, setDraft, toast }) {
           {f.sw('memory.mergeGroups')}
         </Row>
       </div>
-      {historyBlock}
+      <MoodHistory bot={selectedBot} />
     </Card>
   )
 

@@ -1,13 +1,16 @@
 import React, { useState, useEffect, useRef } from './react.ts'
+import { DialogSurface } from '../../openaffectui/ui/Modal.tsx'
 import { get, post } from '../api/api.ts'
 import { FrameworkUpdate, ManualInstall, useFrameworkInstall } from './FrameworkUpdate.tsx'
 import { Btn } from './ui.ts'
+import { PluginRequirements } from './PluginRequirements.tsx'
 import { compareVersions } from '../../../src/core/runtime/update.ts'
 export function VersionDialog({
   name,
   current,
   plugin = null,
   capabilities = '',
+  onDependency = null,
   onConfirm = null,
   onInstalled = null,
   onClose,
@@ -64,9 +67,10 @@ export function VersionDialog({
   }, [])
   const action = current === target ? '重新安装' : '安装所选版本'
   return (
-    <dialog
+    <DialogSurface
+      className="ab-dialog"
       aria-label={'选择版本 · ' + name}
-      ref={dialog}
+      elementRef={dialog}
       onCancel={(e) => {
         e.preventDefault()
         if (!busy) onClose()
@@ -76,10 +80,6 @@ export function VersionDialog({
         boxSizing: 'border-box',
         overflowWrap: 'anywhere',
         maxHeight: '90dvh',
-        background: 'var(--ab-card,#fff)',
-        color: 'var(--ab-text)',
-        border: '1px solid var(--ab-line)',
-        borderRadius: 16,
         padding: 'clamp(14px,4vw,24px)',
       }}
     >
@@ -130,6 +130,8 @@ export function VersionDialog({
         </label>
       </div>
       {capabilities && <p>市场列出的用途与权限 · {capabilities}</p>}
+      {onDependency && <PluginRequirements rows={plugin?.requirements} disabled={busy}
+        search={query => { onClose(); onDependency(query) }} />}
       <p className="ab-muted">
         {!plugin && current === target && !restart && '重新安装会覆盖为同版本的固定发行包，可能退回较早的提交。要获取最新修复，请在「概览」检查开发版更新。'}
         {plugin
@@ -169,6 +171,6 @@ export function VersionDialog({
           </Btn>
         </div>
       )}
-    </dialog>
+    </DialogSurface>
   )
 }

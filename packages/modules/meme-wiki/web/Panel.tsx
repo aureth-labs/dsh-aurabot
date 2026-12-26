@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from '../../../../client/core/ui/react.ts'
+import { AreaControl, FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../../../client/openaffectui/ui/Button.tsx'
 import { API, get, post } from '../../../../client/core/api/api.ts'
 import { confirmAction } from '../../../../client/core/ui/dialog.ts'
 import { BoundField, Btn, Card, Row, Select, Switch } from '../../../../client/core/ui/ui.ts'
+import styles from './panel.css'
 
 interface MemeItem {
   title: string
@@ -33,6 +36,7 @@ interface ListResponse {
 const SOURCE_LABEL: Record<string, string> = {
   cloud: '云端词库',
   manual: '手动添加',
+  model: '模型录入',
   import: '本地导入',
   builtin: '内置示例',
   'cnmeme.wiki': 'cnmeme.wiki',
@@ -290,7 +294,7 @@ export function MemeWikiPanel({ draft, setDraft, toast }) {
 
   const statsHint = stats ? (
     <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-      {`当前共 ${animatedTotal} 条（云端 ${animatedCloud} / 手动 ${animatedManual} / 导入 ${animatedImport}）`}
+      {`当前共 ${animatedTotal} 条（云端 ${animatedCloud} / 手动 ${animatedManual} / 模型 ${stats?.bySource?.model || 0} / 导入 ${animatedImport}）`}
       {syncing
         ? ` · 正在同步，已拉取 ${animatedFetched} 条`
         : stats.lastSyncedAt
@@ -303,9 +307,10 @@ export function MemeWikiPanel({ draft, setDraft, toast }) {
 
   return (
     <div className="ab-grid">
+      <style>{styles}</style>
       <Card
         title="同步与检索设置"
-        desc="模型只在察觉陌生黑话/热梗时按需调用 aura-tool-lookup_meme，普通闲聊零额外 token 消耗。"
+        desc="对话中可按需查词，或请模型记录已经解释清楚的新梗。模型录入不会覆盖已有词条。"
       >
         <Row
           label="启动时自动同步云端词库"
@@ -333,7 +338,7 @@ export function MemeWikiPanel({ draft, setDraft, toast }) {
         </Row>
         <Row label="单次同步页数上限" hint="cnmeme.wiki 每页上限 30 条，页数越大首次初始化越完整。">
           <BoundField path="ext.meme-wiki.maxSyncPages" draft={draft} setDraft={setDraft}>
-            <input
+            <FieldControl
               type="number"
               className="ab-input sm"
               min={1}
@@ -392,7 +397,7 @@ export function MemeWikiPanel({ draft, setDraft, toast }) {
             void loadPage(1, query, source)
           }}
         >
-          <input
+          <FieldControl
             className="ab-input"
             type="search"
             style={{ flex: '1 1 220px' }}
@@ -408,6 +413,7 @@ export function MemeWikiPanel({ draft, setDraft, toast }) {
               { value: 'all', label: '全部来源' },
               { value: 'cloud', label: '云端词库' },
               { value: 'manual', label: '手动添加' },
+              { value: 'model', label: '模型录入' },
               { value: 'import', label: '本地导入' },
               { value: 'builtin', label: '内置示例' },
             ]}
@@ -416,9 +422,9 @@ export function MemeWikiPanel({ draft, setDraft, toast }) {
               setPage(1)
             }}
           />
-          <button type="submit" className="ab-btn" disabled={loading}>
+          <Button variant="plain" type="submit" className="ab-btn" disabled={loading}>
             搜索
-          </button>
+          </Button>
           {query && (
             <Btn
               small
@@ -442,8 +448,7 @@ export function MemeWikiPanel({ draft, setDraft, toast }) {
             {items.map((item) => (
               <div
                 key={item.title}
-                className="ab-note"
-                style={{ margin: 0, display: 'grid', gap: 6, padding: '10px 12px' }}
+                className="ab-meme-entry"
               >
                 <div
                   className="ab-flex"
@@ -516,7 +521,7 @@ export function MemeWikiPanel({ draft, setDraft, toast }) {
       >
         <form onSubmit={(e) => void addManual(e)} style={{ display: 'grid', gap: 10 }}>
           <Row label="词条名称">
-            <input
+            <FieldControl
               className="ab-input"
               placeholder="例如：群内黑话名"
               value={newTitle}
@@ -525,7 +530,7 @@ export function MemeWikiPanel({ draft, setDraft, toast }) {
             />
           </Row>
           <Row label="别名（可选）" hint="多个别名用逗号分隔。">
-            <input
+            <FieldControl
               className="ab-input"
               placeholder="例如：缩写1, 同义词2"
               value={newAliases}
@@ -534,7 +539,7 @@ export function MemeWikiPanel({ draft, setDraft, toast }) {
             />
           </Row>
           <Row label="词条释义">
-            <textarea
+            <AreaControl
               className="ab-textarea wide"
               rows={3}
               placeholder="简要说明这个梗的来源与用法"
@@ -561,16 +566,16 @@ export function MemeWikiPanel({ draft, setDraft, toast }) {
         desc="模拟模型调用 aura-tool-lookup_meme，依次查询本地模糊库、cnmeme.wiki 与萌娘百科。"
       >
         <form className="ab-flex" style={{ gap: 8 }} onSubmit={(e) => void testOnlineLookup(e)}>
-          <input
+          <FieldControl
             className="ab-input"
             style={{ flex: '1 1 220px' }}
             placeholder="输入想测的热梗，例如：鱼灾、电子榨菜、dzzc"
             value={onlineQuery}
             onChange={(e) => setOnlineQuery(e.target.value)}
           />
-          <button type="submit" className="ab-btn" disabled={!onlineQuery.trim() || onlineBusy}>
+          <Button variant="plain" type="submit" className="ab-btn" disabled={!onlineQuery.trim() || onlineBusy}>
             {onlineBusy ? '查询中…' : '测试查询'}
-          </button>
+          </Button>
         </form>
         {onlineHits && (
           <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
@@ -580,8 +585,7 @@ export function MemeWikiPanel({ draft, setDraft, toast }) {
               onlineHits.map((hit) => (
                 <div
                   key={hit.title + hit.source}
-                  className="ab-note"
-                  style={{ margin: 0, display: 'grid', gap: 4 }}
+                  className="ab-meme-entry"
                 >
                   <div className="ab-flex" style={{ gap: 8, alignItems: 'center' }}>
                     <strong>{hit.title}</strong>

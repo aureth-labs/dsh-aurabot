@@ -1,11 +1,31 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createModuleEvents } from '../../src/core/module/kernel/events.ts'
-import { createSendEvents } from '../../src/core/bot/send-events.ts'
+import { captureSentContent, createSendEvents } from '../../src/core/bot/send-events.ts'
+import { withReplyActors } from '../../src/core/module/context/execution.ts'
 import { normalize } from '../../src/core/config/state/normalize.ts'
 import { config } from '../../packages/modules/outbound-filter/config.ts'
 import { apply } from '../../packages/modules/outbound-filter/filter.ts'
 import { schemaDefaults } from '../../src/core/config/shape/schema.ts'
+
+test('仅同一私聊中已确认的 4 级以上发起人免审，群聊与跨目标不豁免', async () => {
+  const events = createModuleEvents((owner, event, error) => { throw error })
+  apply({ config: schemaDefaults(config), logger: { warn() {} }, on: (name, fn) => events.subscribe('filter', name, fn) })
+  const deliver = createSendEvents(events.claim, () => {})
+  const bot = { id: 'bot', platform: 'test' }
+  const scope = { platform: bot.platform, botId: bot.id, id: 'sender', type: 'private' }
+  const run = (rank, type = 'private', id = 'sender', content = '/home/test/account') => withReplyActors(
+    { ...scope, type }, ['sender'], () => rank, () =>
+      captureSentContent(bot, id, () => deliver(bot, type, id,
+        [{ type: 'text', attrs: { content } }], async () => 'receipt')))
+  assert.equal((await run(4)).result, 'receipt')
+  assert.equal((await run(5)).result, 'receipt')
+  assert.equal((await run(3)).review, 'path')
+  assert.equal((await run(5, 'group')).review, 'path')
+  assert.equal((await run(5, 'private', 'other')).review, 'path')
+  assert.equal((await run(2, 'private', 'sender', '127.0.0.1')).review, 'network')
+  assert.equal((await run(2, 'private', 'sender', 'sk-apikey')).review, 'credential')
+})
 
 test('出站正文、链接和附件名在实际投递前过滤，修改规则后立即生效', async () => {
   const settings = schemaDefaults(config)

@@ -1,5 +1,6 @@
 import { DEFAULT_VOLCANO_CLONE_MODEL, VOLCANO_CLONE_MODELS } from '../../../../src/core/config/shape/volcano.ts'
 import React, { useState, useEffect, useRef } from '../../../../client/core/ui/react.ts'
+import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
 import { get, post } from '../../../../client/core/api/api.ts'
 import { setPath } from '../../../../client/core/ui/format.ts'
 import { Btn, Range, Row, Select, useField } from '../../../../client/core/ui/ui.ts'
@@ -243,7 +244,7 @@ export function VolcanoVoice({ draft, setDraft }) {
     ) : null,
     clone ? (
       <Row key="clone" label="复刻音色 ID" hint="填入已训练的音色 ID，清空并保存后恢复预置音色">
-        <input
+        <FieldControl
           className="ab-input wide"
           aria-label="复刻音色 ID"
           placeholder="例如 S_…（可留空）"

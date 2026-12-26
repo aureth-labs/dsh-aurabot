@@ -1,5 +1,6 @@
 import { stripGlimpses } from '../../../../src/chat/reply/format/glimpse.ts'
 import { captureTarget } from '../../../../src/core/bot/target-scope.ts'
+import { reviewCategories } from '../../../../src/core/bot/review.ts'
 import { withReplyActors } from '../../../../src/core/module/context/execution.ts'
 import { isSharedRoom, roomOf, targetOfRoom } from '../../../../src/core/bot/room.ts'
 import { isOwnerRoom } from '../../../../src/core/config/owners.ts'
@@ -491,6 +492,7 @@ export function createDeliver(deps: DeliverDeps) {
             sentTexts.push(it.value)
           sentItems.push(it)
         }
+        if (outputScope.getStore().review) break
         if (i < items.length - 1 && !opts.simulate)
           await pause(
             bubbleDelay(items[i + 1].kind === 'text' ? items[i + 1].value : '') * mood().delay,
@@ -499,6 +501,26 @@ export function createDeliver(deps: DeliverDeps) {
     })
     if (isDisposed()) return
     if (opts.replyToken?.superseded && !sentItems.length) return { silent: true }
+    const scope = outputScope.getStore()
+    if (scope.review && !opts.simulate) {
+      const category = Object.hasOwn(reviewCategories, scope.review) ? reviewCategories[scope.review] : '敏感内容'
+      const reason = scope.review === 'invalid' ? '输出审查规则异常，消息未发送' : category + '被输出审查拦截'
+      failures.push(reason)
+      scope.textChanged = true
+      if (opts.modelReply && !opts.replyToken?.superseded) {
+        // 在当前会话立刻记下投递结果，不触发额外推理。提示自身仍经正常审查，最多尝试一次。
+        deps.recordReview?.(chatId, '你的回复中有内容未送达，原因是' + reason + '。不要再次尝试输出被拦截的内容，请注意信息安全。')
+        if (scope.review !== 'invalid' && !opts.interim) {
+          const notice = reason + '，我不会再次发送。'
+          const before = scope.sent
+          await sendText(chatId, notice, undefined, undefined, undefined, { literal: true, queue: false })
+          if (scope.sent > before) {
+            sentItems.push({ kind: 'text', value: notice })
+            sentTexts.push(notice)
+          }
+        }
+      }
+    }
     if (outputScope.getStore().blocked && !outputScope.getStore().sent) return silenceTurn(chatId)
     if (opts.simulate) return items
 
@@ -586,7 +608,7 @@ export function createDeliver(deps: DeliverDeps) {
 
     noteTurnActivity(chatId, sentItems)
     if (said)
-      onActivity?.({ kind: 'out', chatId, reply: said, rawReply, userText: opts.userText || '',
+      onActivity?.({ kind: 'out', chatId, reply: said, rawReply: scope.review ? said : rawReply, userText: opts.userText || '',
         impressionSource: !failures.length && !opts.interim && !opts.simulate ? opts.impressionSource : undefined })
     return {
       missedAt,

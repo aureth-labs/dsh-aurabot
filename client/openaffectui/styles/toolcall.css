@@ -1,0 +1,397 @@
+/* Tool Call Card – ported from affectui.com (MIT). Sizes, timings and curves are the original's. */
+:where(.ab-root) .ui-tc,
+:where(.ab-root) .ui-tc-group {
+  --ui-tc-ink: var(--oa-text);
+  --ui-tc-text: color-mix(in srgb, var(--oa-text) 62%, var(--oa-panel));
+  --ui-tc-muted: var(--oa-muted);
+  --ui-tc-bg: var(--oa-panel);
+  --ui-tc-body: color-mix(in srgb, var(--oa-soft) 62%, var(--oa-panel));
+  --ui-tc-hover: color-mix(in srgb, var(--oa-text) 4%, var(--oa-panel));
+  --ui-tc-tile: var(--oa-soft);
+  --ui-tc-code: var(--oa-panel);
+  --ui-tc-ring: var(--oa-bg);
+  --ui-tc-red: var(--oa-bad);
+  --ui-tc-red-bg: color-mix(in srgb, var(--oa-bad) 8%, transparent);
+  --ui-tc-key: var(--oa-text);
+  --ui-tc-str: #0f7b6c;
+  --ui-tc-num: #b25b0c;
+  --ui-tc-lit: #6e56cf;
+  --ui-tc-shine: rgba(255, 255, 255, 0.82);
+  --ui-tc-focus: var(--oa-ring);
+  --ui-tc-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ui-tc-mono: ui-monospace, "SF Mono", Menlo, var(--oa-font), monospace;
+  box-sizing: border-box;
+  min-width: 0;
+  color: var(--ui-tc-text);
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+:where(.ab-root) .ui-tc *,
+:where(.ab-root) .ui-tc-group * { box-sizing: border-box; }
+
+:where(.ab-root) .ui-tc {
+  position: relative;
+  border-radius: 12px;
+  background: var(--ui-tc-bg);
+  box-shadow: var(--oa-shadow-sm);
+}
+:where(.ab-root) .ui-tc-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Header: icon, name + summary, status, chevron – everything truncates before it overflows */
+:where(.ab-root) .ui-tc__head {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding-block: 8px;
+  padding-inline: 9px 10px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+:where(.ab-root) .ui-tc[data-open] .ui-tc__head { border-radius: 12px 12px 0 0; }
+:where(.ab-root) .ui-tc__head:focus-visible,
+:where(.ab-root) .ui-tc-group__head:focus-visible,
+:where(.ab-root) .ui-tc__copy:focus-visible,
+:where(.ab-root) .ui-tc__more:focus-visible,
+:where(.ab-root) .ui-tc__retry:focus-visible {
+  outline: 2px solid var(--ui-tc-focus);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  :where(.ab-root) .ui-tc__head:hover { background: var(--ui-tc-hover); }
+  :where(.ab-root) .ui-tc-group__head:hover { background: var(--ui-tc-hover); color: var(--ui-tc-ink); }
+  :where(.ab-root) .ui-tc__copy:hover { background: var(--ui-tc-hover); color: var(--ui-tc-ink); }
+  :where(.ab-root) .ui-tc__more:hover { color: var(--ui-tc-ink); }
+  :where(.ab-root) .ui-tc__retry:hover { background: var(--ui-tc-hover); }
+}
+
+:where(.ab-root) .ui-tc__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--ui-tc-tile);
+  color: var(--ui-tc-ink);
+}
+:where(.ab-root) .ui-tc__icon > svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+:where(.ab-root) .ui-tc__main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+:where(.ab-root) .ui-tc__name {
+  flex: 0 1 auto;
+  max-width: 55%;
+  overflow: hidden;
+  color: var(--ui-tc-ink);
+  font-family: var(--ui-tc-mono);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:where(.ab-root) .ui-tc__summary {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-tc-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.ab-root) .ui-tc__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: var(--ui-tc-muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  animation: ab-oa-ui-tc-in 360ms var(--ui-tc-ease) both;
+}
+:where(.ab-root) .ui-tc[data-status="error"] .ui-tc__status { color: var(--ui-tc-red); }
+:where(.ab-root) .ui-tc__status > svg { width: 14px; height: 14px; flex: none; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+:where(.ab-root) .ui-tc__spinner circle { stroke: currentColor; stroke-width: 1.6; opacity: 0.22; }
+:where(.ab-root) .ui-tc__spinner path { stroke: var(--ui-tc-ink); stroke-width: 1.6; }
+:where(.ab-root) .ui-tc__spinner { animation: ab-oa-ui-tc-spin 800ms linear infinite; }
+:where(.ab-root) .ui-tc__ok { stroke: var(--ui-tc-ink); stroke-width: 1.8; }
+:where(.ab-root) .ui-tc__ok path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: ab-oa-ui-tc-draw 360ms var(--ui-tc-ease) 80ms forwards; }
+:where(.ab-root) .ui-tc__err { stroke: var(--ui-tc-red); stroke-width: 1.5; }
+
+:where(.ab-root) .ui-tc__chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--ui-tc-muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 360ms var(--ui-tc-ease);
+}
+:where(.ab-root) .ui-tc[data-open] > .ui-tc__head .ui-tc__chevron,
+:where(.ab-root) .ui-tc-group[data-open] > .ui-tc-group__head .ui-tc__chevron { transform: rotate(180deg); }
+
+/* Body: grows from 0fr to 1fr, so the height animates without measuring */
+:where(.ab-root) .ui-tc__body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 380ms var(--ui-tc-ease), opacity 240ms ease;
+}
+:where(.ab-root) .ui-tc[data-open] > .ui-tc__body,
+:where(.ab-root) .ui-tc-group[data-open] > .ui-tc__body {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+:where(.ab-root) .ui-tc__clip { min-height: 0; overflow: hidden; }
+:where(.ab-root) .ui-tc__sections {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 0 0 12px 12px;
+  background: var(--ui-tc-body);
+}
+
+:where(.ab-root) .ui-tc__section { display: grid; gap: 6px; min-width: 0; }
+:where(.ab-root) .ui-tc__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+:where(.ab-root) .ui-tc__label { color: var(--ui-tc-muted); font-size: 12px; font-weight: 500; }
+:where(.ab-root) .ui-tc__pending { margin: 0; color: var(--ui-tc-muted); font-size: 12.5px; }
+
+:where(.ab-root) .ui-tc__copy {
+  all: unset;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--ui-tc-muted);
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+:where(.ab-root) .ui-tc__copy svg {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: opacity 200ms ease, transform 320ms var(--ui-tc-ease), filter 200ms ease;
+}
+:where(.ab-root) .ui-tc__copy-done { opacity: 0; transform: scale(0.6); filter: blur(2px); stroke-width: 1.7; }
+:where(.ab-root) .ui-tc__copy[data-copied] { color: var(--ui-tc-ink); }
+:where(.ab-root) .ui-tc__copy[data-copied] .ui-tc__copy-icon { opacity: 0; transform: scale(0.6); filter: blur(2px); }
+:where(.ab-root) .ui-tc__copy[data-copied] .ui-tc__copy-done { opacity: 1; transform: none; filter: none; }
+
+/* Code: wraps instead of scrolling sideways; capped blocks fade out at the bottom */
+:where(.ab-root) .ui-tc__code {
+  text-align: left;
+  position: relative;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--ui-tc-code);
+  box-shadow: var(--oa-shadow-sm);
+  color: var(--ui-tc-muted);
+  font-family: var(--ui-tc-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+  transition: max-height 420ms var(--ui-tc-ease);
+}
+:where(.ab-root) .ui-tc__code code { display: block; font: inherit; }
+:where(.ab-root) .ui-tc__code::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 56px;
+  border-radius: 0 0 8px 8px;
+  background: linear-gradient(to bottom, transparent, var(--ui-tc-code));
+  opacity: 0;
+  transition: opacity 240ms ease;
+  pointer-events: none;
+}
+:where(.ab-root) .ui-tc__code[data-capped]::after { opacity: 1; }
+:where(.ab-root) .ui-tc__code[data-scroll] { overflow-y: auto; overscroll-behavior: contain; }
+:where(.ab-root) .ui-tc__t-key { color: var(--ui-tc-key); }
+:where(.ab-root) .ui-tc__t-str { color: var(--ui-tc-str); }
+:where(.ab-root) .ui-tc__t-num { color: var(--ui-tc-num); }
+:where(.ab-root) .ui-tc__t-lit { color: var(--ui-tc-lit); }
+
+:where(.ab-root) .ui-tc__more {
+  all: unset;
+  justify-self: start;
+  padding: 2px 4px;
+  margin-inline-start: -4px;
+  border-radius: 5px;
+  color: var(--ui-tc-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 160ms ease;
+}
+
+/* Error: the message and an optional retry */
+:where(.ab-root) .ui-tc__error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-block: 9px;
+  padding-inline: 11px 10px;
+  border-radius: 8px;
+  background: var(--ui-tc-red-bg);
+}
+:where(.ab-root) .ui-tc__error > .ui-tc__err { flex: none; width: 14px; height: 14px; margin-top: 2px; fill: none; stroke-linecap: round; }
+:where(.ab-root) .ui-tc__error-text {
+  flex: 1;
+  min-width: 0;
+  max-height: 200px;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  white-space: pre-line;
+  color: var(--ui-tc-red);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+:where(.ab-root) .ui-tc__retry {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 26px;
+  margin: -3px 0;
+  padding-inline: 8px 10px;
+  border-radius: 7px;
+  background: var(--ui-tc-bg);
+  box-shadow: var(--oa-shadow-sm);
+  color: var(--ui-tc-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+:where(.ab-root) .ui-tc__retry svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+:where(.ab-root) .ui-tc__retry:active svg { transform: rotate(-60deg); transition: transform 200ms var(--ui-tc-ease); }
+
+/* Group: one quiet line with the tool icons stacked, the cards below */
+:where(.ab-root) .ui-tc-group { display: grid; }
+:where(.ab-root) .ui-tc-group__head {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  justify-self: start;
+  max-width: 100%;
+  min-height: 36px;
+  padding-block: 4px;
+  padding-inline: 5px 10px;
+  border-radius: 10px;
+  color: var(--ui-tc-text);
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+:where(.ab-root) .ui-tc-group__stack { display: flex; flex: none; }
+:where(.ab-root) .ui-tc-group__stack .ui-tc__icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  box-shadow: 0 0 0 2px var(--ui-tc-ring);
+  animation: ab-oa-ui-tc-pop 420ms var(--ui-tc-ease) both;
+}
+:where(.ab-root) .ui-tc-group__stack .ui-tc__icon + .ui-tc__icon { margin-inline-start: -5px; }
+:where(.ab-root) .ui-tc-group__stack .ui-tc__icon > svg { width: 13px; height: 13px; }
+:where(.ab-root) .ui-tc-group__title {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+  animation: ab-oa-ui-tc-in 360ms var(--ui-tc-ease) both;
+}
+:where(.ab-root) .ui-tc-group__label {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: inherit;
+  font-weight: 500;
+}
+:where(.ab-root) .ui-tc-group__failed { flex: none; color: var(--ui-tc-red); }
+:where(.ab-root) .ui-tc-group__time { flex: none; color: var(--ui-tc-muted); font-variant-numeric: tabular-nums; }
+:where(.ab-root) .ui-tc-group__list { display: grid; gap: 8px; padding-top: 8px; }
+
+/* A soft light sweeping over "Using tools…" */
+:where(.ab-root) .ui-tc__shine::after {
+  content: attr(data-text);
+  content: attr(data-text) / "";
+  position: absolute;
+  inset: 0;
+  white-space: nowrap;
+  color: transparent;
+  background: linear-gradient(90deg, transparent 38%, var(--ui-tc-shine) 50%, transparent 62%) 100% 0 / 300% 100% no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: ab-oa-ui-tc-sweep 1.8s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes ab-oa-ui-tc-in {
+  from { opacity: 0; transform: translateY(3px); filter: blur(2px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@keyframes ab-oa-ui-tc-pop {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ab-oa-ui-tc-spin { to { transform: rotate(360deg); } }
+@keyframes ab-oa-ui-tc-draw { to { stroke-dashoffset: 0; } }
+@keyframes ab-oa-ui-tc-sweep {
+  from { background-position: 100% 0; }
+  to { background-position: 0% 0; }
+}
+
+
+:where(.ab-root)[data-oa-dark] .ui-tc,
+:where(.ab-root)[data-oa-dark] .ui-tc-group {
+  --ui-tc-str: #5fd4b8;
+  --ui-tc-num: #f2a65a;
+  --ui-tc-lit: #b5a4ff;
+  --ui-tc-shine: rgba(255, 255, 255, 0.95);
+}

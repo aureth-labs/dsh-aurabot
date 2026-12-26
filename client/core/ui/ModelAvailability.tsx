@@ -39,7 +39,7 @@ export function useModels() {
       </Btn>
     </div>
   ) : null
-  return { list: data?.list ?? null, notice }
+  return { list: data?.list ?? null, issue, notice, busy, refresh }
 }
 
 export function ModelAvailability() {

@@ -17,7 +17,6 @@ import {
 import { parseInbound } from './parse.ts'
 import {
   checkAllowed,
-  shouldObserveGroup,
   groupResponseMode,
 } from '../../../../src/chat/policy/rules/access.ts'
 import { chatMessageOrigin } from '../../../../src/chat/receipts.ts'
@@ -172,13 +171,6 @@ export function createIncomingMessages({
       }
     }
     if (!allowed.allowed) {
-      if (shouldObserveGroup(cfg, msg) && msg.text.trim()) {
-        await logChat(msg.chatId, msg.nickname, msg.text, msg.userId, {
-          at: now,
-          images: msg.images,
-          mid: msg.messageId,
-        })
-      }
       log.debug(`忽略 ${msg.chatId}（${allowed.reason}）`)
       return
     }

@@ -81,7 +81,7 @@ function mountPersonaPanel(props, respond, confirm = () => true) {
       }
     },
     useLayoutEffect(fn, deps) {
-      return this.useEffect(fn, deps)
+      return React.useEffect(fn, deps)
     },
     useMemo: (fn) => fn(),
     useCallback: (fn) => fn,
@@ -387,6 +387,13 @@ test('人格编辑器：唤醒词与草稿恢复、导入完整/无头/冲突/�
   ui.render()
   await flush()
   let tree = ui.render()
+  assert.equal(ui.calls.some(c => c.path.startsWith('/persona/get?')), false, '浏览卡包时不加载编辑器正文')
+  const cover = findAll(tree, n => n.type === 'button' && n.props['aria-current'])[0]
+  assert.match(cover.props['aria-label'], /打开人格卡/)
+  cover.props.onClick()
+  ui.render()
+  await flush()
+  tree = ui.render()
   const content = text(tree)
   assert.ok(content.indexOf('名字') < content.indexOf('人格简介'))
   assert.ok(content.indexOf('人格简介') < content.indexOf('标签'))
@@ -402,6 +409,8 @@ test('人格编辑器：唤醒词与草稿恢复、导入完整/无头/冲突/�
   const draftSaved = JSON.parse(ui.storage.get('aurabot.persona.draft.dafeiyu'))
   assert.equal(draftSaved.wakeWords, '大肥鱼，肥鱼，小鱼干')
 
+  await findAll(tree, n => n.type === 'button' && text(n) === '返回人格卡包')[0].props.onClick()
+  tree = ui.render()
   const fileInput = findAll(tree, (n) => n.type === 'input' && n.props.type === 'file')[0]
   assert.ok(fileInput, '应存在导入 Markdown 的文件选择器')
   await fileInput.props.onChange({
@@ -533,6 +542,10 @@ test('人格编辑器：唤醒词与草稿恢复、导入完整/无头/冲突/�
   ui2.render()
   await flush()
   let tree2 = ui2.render()
+  findAll(tree2, n => n.type === 'button' && n.props['aria-current'])[0].props.onClick()
+  ui2.render()
+  await flush()
+  tree2 = ui2.render()
   const restoreBtn = findAll(tree2, (n) => n.type === 'button' && text(n) === '恢复')[0]
   assert.ok(restoreBtn, '重新进入应提示恢复含 wakeWords 的未保存草稿')
   restoreBtn.props.onClick()

@@ -1,7 +1,6 @@
 import { defineTool, str, bool, int } from '../../../src/tools/index.ts'
 import {
   isOwner,
-  GROUP_RESPONSE_LABELS,
 } from '../../../src/chat/policy/rules/access.ts'
 import {
   isGroupSettingsId,
@@ -30,7 +29,7 @@ export function groupSettingsTool(env, { chat, sessionId, bot, target }) {
   return defineTool({
     name: 'group_settings',
     description:
-      '仅主人私聊：查看/修改群发言与记忆设置，只在主人明确要求时改动，不猜群号。list 分页查机器人全部群（有 next_offset 续读）；get 单群查询；set 仅传要改的参数，别动的项必须省略；reset 仅恢复接话继承，不改响应模式与旁听。放行或移出会话请用 chat_whitelist。以本次回执为准，有暂停/总开关/调试提示时一并说明。',
+      '仅主人私聊：查看或修改群接话设置，只在主人明确要求时改动，不猜群号。list 分页查机器人全部群（有 next_offset 续读）；get 单群查询；set 仅传要改的参数，别动的项必须省略；reset 仅恢复接话继承。放行或移出会话请用 chat_whitelist。以本次回执为准，有暂停/总开关/调试提示时一并说明。',
     properties: {
       action: {
         ...str('list 全群总览 / get 单群详情 / set 修改 / reset 恢复该群接话默认'),
@@ -38,10 +37,8 @@ export function groupSettingsTool(env, { chat, sessionId, bot, target }) {
       },
       group_id: str('get/set/reset 填原始群 ID（保留前导零）；list 不填'),
       offset: int('仅 list 分页用，填上次返回的 next_offset'),
-      mode: { ...str('群响应模式：off/modules/chat；省略不改'), enum: ['off', 'modules', 'chat'] },
       proactive: bool('主动插话开关；省略不改'),
       engaged: bool('窗口接话开关；省略不改'),
-      passive_memory: bool('非白名单群旁听记忆开关；省略不改'),
     },
     required: ['action'],
     execute: async (args) => {
@@ -93,13 +90,13 @@ export function groupSettingsTool(env, { chat, sessionId, bot, target }) {
           : '机器人当前没有加入任何群。'
         const lines = groups.map(
           (g) =>
-            `${g.name}（${g.group_id}）：${GROUP_RESPONSE_LABELS[g.response_mode]}；白名单${g.chat_whitelisted ? '在' : '不在'}；被叫到${g.can_reply_by_settings ? '按规则回' : '暂不发'}；主动${g.proactive ? '开' : '关'}（基础 ${Math.round(g.interject_chance * 100)}%）；窗口${g.engaged ? '开' : '关'}；旁听名单${g.passive_memory ? '已加入' : '未加入'}；记忆开关${g.memory_enabled ? '开' : '关'}${g.reply_paused ? '；已暂停聊天' : ''}${g.in_quiet_hours ? '；当前静默时段' : ''}${g.proactive && g.proactive_max_per_hour === 0 ? '；主动次数上限为零' : ''}${g.engaged && g.engaged_max === 0 ? '；窗口次数上限为零' : ''}`,
+            `${g.name}（${g.group_id}）：白名单${g.chat_whitelisted ? '在' : '不在'}；被叫到${g.can_reply_by_settings ? '按规则回' : '暂不发'}；主动${g.proactive ? '开' : '关'}（基础 ${Math.round(g.interject_chance * 100)}%）；窗口${g.engaged ? '开' : '关'}；记忆开关${g.memory_enabled ? '开' : '关'}${g.reply_paused ? '；已暂停聊天' : ''}${g.in_quiet_hours ? '；当前静默时段' : ''}${g.proactive && g.proactive_max_per_hour === 0 ? '；主动次数上限为零' : ''}${g.engaged && g.engaged_max === 0 ? '；窗口次数上限为零' : ''}`,
         )
         const notes = [
-          '接话开关仅在「允许 AI 聊天」时生效。白名单群记忆按原有设置处理，不受旁听名单控制；非白名单群只有加入旁听名单才会额外记录。',
+          '接话设置仅对已通过会话限制的群生效。',
         ]
-        if (!current.enabled) notes.push('总开关已关闭，不发消息，也不新增旁听记录。')
-        else if (current.debug) notes.push('调试模式：不发消息，也不新增旁听记录。')
+        if (!current.enabled) notes.push('总开关已关闭，不发消息。')
+        else if (current.debug) notes.push('调试模式：不发消息。')
         return {
           ok: true,
           changed: false,
@@ -143,7 +140,7 @@ export function groupSettingsTool(env, { chat, sessionId, bot, target }) {
         changed: plan.changed,
         ...result,
         message:
-          (args.action === 'reset' ? '已恢复跟随全局，旁听名单没改。' : '已保存。') +
+          (args.action === 'reset' ? '已恢复跟随全局。' : '已保存。') +
           '\n' +
           result.message,
       }

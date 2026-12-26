@@ -1,3 +1,4 @@
+import type { PythonRuntime } from '../../../../src/core/runtime/python/index.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import { autoShift, medianF0, pcm16ToFloat, voiceKind } from '../audio/pitch.ts'
@@ -80,7 +81,7 @@ type CreateSongStudioOptions = Partial<
   >
 > & {
   timers?: Pick<PluginContext, 'setInterval'>
-  python?: () => PluginContext['python']
+  python?: () => PythonRuntime | null
   ffmpeg?: () => PluginContext['ffmpeg']
 }
 type ConvertSpeechOptions = Partial<Record<'voice' | 'pitch' | 'outDir', any>>
@@ -1157,7 +1158,7 @@ export function createSongStudio({
     convertSpeech,
     install() {
       if (install.running) return { ok: false, message: '已经在装了' }
-      if (!python()) return { ok: false, message: '请先启用 Python 服务' }
+      if (!python()) return { ok: false, message: '未找到可用的 Python 环境' }
       if (!ffmpeg()?.path())
         return { ok: false, message: '请先在 FFmpeg 服务中安装或指定可执行文件' }
       void runInstall()

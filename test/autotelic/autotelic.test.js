@@ -387,7 +387,7 @@ function contextFor(root, routes, enabled = false) {
   }
   return {
     dataDir: (...parts) => join(root, 'modules-data', 'autotelic', ...parts),
-    config: { ...schemaDefaults(config), enabled, allowPython: false },
+    config: { ...schemaDefaults(config), enabled },
     server: { get: route, post: route },
     root: { config: rootConfig, read: () => rootConfig },
     ...hostCtx({ autotelicAuditOn: enabled }),
@@ -427,7 +427,6 @@ test('模块启动后公开状态路由与审计信息', async (t) => {
       '/autotelic/confirm',
       '/autotelic/day',
       '/autotelic/decisions',
-      '/autotelic/env',
       '/autotelic/feedback',
       '/autotelic/journal',
       '/autotelic/plan',
@@ -441,7 +440,7 @@ test('模块启动后公开状态路由与审计信息', async (t) => {
       '/autotelic/takeover-status',
       '/autotelic/tune',
     ].sort(),
-    'v5：状态/手动回味(plan、run 别名)/单步退役提示/确认闸/反馈回路/决策审计/复盘刊物/技能/提案/环境/某天记录/接管与还原/接管状态/调参',
+    'v5：状态/手动回味(plan、run 别名)/单步退役提示/确认闸/反馈回路/决策审计/复盘刊物/技能/提案/某天记录/接管与还原/接管状态/调参',
   )
 })
 
@@ -457,6 +456,11 @@ test('模块壳：host 接线后状态路由显示「审计已开启」与当日
   const status = await routes['/autotelic/status']()
   assert.equal(status.audit.wired, true)
   assert.equal(status.audit.chain.total, 0)
+  const preview = await routes['/autotelic/preview']()
+  assert.equal(preview.ok, true)
+  assert.ok(Array.isArray(preview.recent))
+  assert.equal(preview.nextFireAt, preview.schedule.nextFireAt)
+  assert.ok(preview.observe.total >= preview.recent.length)
 })
 
 test('声明式配置：settings 覆盖所有用户可见键，内部键不进面板', () => {

@@ -59,7 +59,7 @@ function content(source: string) {
 export function PluginUsage({ usage, extra = null }: { usage: string; extra?: React.ReactNode }) {
   const body = useMemo(() => content(usage.slice(0, 40000)), [usage])
   return (
-    <Card title="使用说明">
+    <Card title="使用说明" className="ab-plugin-usage">
       {body}
       {extra}
     </Card>

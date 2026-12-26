@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { writeJson } from '../../../src/core/store/index.ts'
 import { compactTerm, indexKey, scoreKeyMatch, type IndexedKey } from './pinyin.ts'
 
-export type MemeSource = 'builtin' | 'cloud' | 'manual' | 'import' | 'moegirl'
+export type MemeSource = 'builtin' | 'cloud' | 'manual' | 'model' | 'import' | 'moegirl'
 
 export interface MemeEntry {
   title: string
@@ -87,7 +87,7 @@ export function normalizeEntries(rows: unknown, defaultSource: MemeSource = 'imp
     if (!key || seen.has(key)) continue
     seen.add(key)
     const source = (
-      ['builtin', 'cloud', 'manual', 'import', 'moegirl'].includes(String(row.source))
+      ['builtin', 'cloud', 'manual', 'model', 'import', 'moegirl'].includes(String(row.source))
         ? String(row.source)
         : defaultSource
     ) as MemeSource
@@ -286,21 +286,29 @@ export function createMemeStore(file: string) {
     summary: string
     aliases?: string[] | string
     tags?: string[] | string
-  }) {
+  }, source: 'manual' | 'model' = 'manual') {
     const title = clean(input.title, 96)
     const summary = clean(input.summary, 1000)
     if (!title || !summary) throw Error('词条标题和释义都不能为空。')
     const key = compactTerm(title)
+    if (!key) throw Error('请使用可搜索的词条标题。')
     const entry: MemeEntry = {
       title,
       summary,
       aliases: cleanList(input.aliases),
       tags: cleanList(input.tags),
-      source: 'manual',
+      source,
       updatedAt: new Date().toISOString(),
     }
     const current = load().map((item) => item.entry)
     const idx = current.findIndex((item) => compactTerm(item.title) === key)
+    if (source === 'model') {
+      const names = new Set([key, ...entry.aliases.map(compactTerm)])
+      if (idx >= 0 || current.some(item => names.has(compactTerm(item.title)) ||
+          item.aliases?.some(alias => names.has(compactTerm(alias)))))
+        throw Error('已有同名词条或别名，请直接查阅，未覆盖原有释义。')
+      if (current.length >= MAX_ENTRIES) throw Error('词库已满，请先整理词条。')
+    }
     if (idx >= 0) current[idx] = entry
     else current.unshift(entry)
     persist(current)
@@ -331,7 +339,7 @@ export function createMemeStore(file: string) {
       const key = compactTerm(item.title)
       if (!key) continue
       const existing = byKey.get(key)
-      if (existing?.source === 'manual') continue
+      if (existing?.source === 'manual' || existing?.source === 'model') continue
       if (existing) updated++
       else added++
       byKey.set(key, { ...item, source: 'cloud' })
@@ -340,8 +348,8 @@ export function createMemeStore(file: string) {
     const merged = [...byKey.values()]
 
     merged.sort((a, b) => {
-      if (a.source === 'manual' && b.source !== 'manual') return -1
-      if (b.source === 'manual' && a.source !== 'manual') return 1
+      const local = (entry: MemeEntry) => entry.source === 'manual' || entry.source === 'model'
+      if (local(a) !== local(b)) return local(a) ? -1 : 1
       return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
     })
     persist(merged)

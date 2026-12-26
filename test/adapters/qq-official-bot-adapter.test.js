@@ -335,37 +335,24 @@ test('QQ 配有内部语音编码器时直接提供语音能力，无需注册�
   }
 })
 
-test('QQ 原生 Markdown 按账号启用，模型声明与编码器投递一致', async (t) => {
-  for (const enabled of [false, true]) {
-    const { spec, runtime, requests } = createHarness(undefined, { markdownEnabled: enabled })
+test('QQ 官方机器人在单聊和群聊中直接支持原生 Markdown，忽略历史默认关闭字段', async (t) => {
+  for (const direct of [true, false]) {
+    const { spec, runtime, requests } = createHarness(undefined, direct ? {} : { markdownEnabled: false })
     const bot = await spec.connect({}, runtime)
     t.after(() => spec.disconnect(bot, {}))
-    assert.equal(bot.supports('qq:markdown'), enabled)
-    assert.equal(Boolean(bot.replyElements?.['qq:markdown']), enabled)
+    assert.equal(bot.supports('qq:markdown'), true)
+    assert.ok(bot.replyElements?.['qq:markdown'])
     assert.equal(bot.supports('markdown'), false)
     assert.equal(bot.supports('quote'), false)
     assert.equal(bot.supports('voice'), false)
-    await bot.sendPrivateMessage(
-      'target',
-      '<message>开头<qq:markdown>**正文**</qq:markdown>结尾</message>',
-      { replyTo: 'incoming' },
-    )
-    const sends = requests.filter((r) => r.url.endsWith('/messages')).map((r) => r.body)
-    if (enabled) {
-      assert.deepEqual(
-        sends.map((r) => r.msg_type),
-        [0, 2, 0],
-      )
-      assert.deepEqual(sends[1], {
-        markdown: { content: '**正文**' },
-        msg_type: 2,
-        msg_id: 'incoming',
-        msg_seq: 2,
-      })
-    } else
-      assert.deepEqual(sends, [
-        { content: '开头**正文**结尾', msg_type: 0, msg_id: 'incoming', msg_seq: 1 },
-      ])
+    const body = '<message>开头<qq:markdown>**正文**</qq:markdown>结尾</message>'
+    if (direct) await bot.sendPrivateMessage('target', body, { replyTo: 'incoming' })
+    else await bot.sendMessage('target', body, { replyTo: 'incoming' })
+    const sends = requests.filter(r => r.url.endsWith('/' + (direct ? 'users' : 'groups') + '/target/messages')).map(r => r.body)
+    assert.deepEqual(sends.map(r => r.msg_type), [0, 2, 0])
+    assert.deepEqual(sends[1], {
+      markdown: { content: '**正文**' }, msg_type: 2, msg_id: 'incoming', msg_seq: 2,
+    })
   }
 })
 

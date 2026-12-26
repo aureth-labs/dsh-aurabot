@@ -1,15 +1,26 @@
+import { Button } from '../../openaffectui/ui/Button'
+import { Segmented } from '../../openaffectui/ui/Segmented'
+import { Surface } from '../../openaffectui/ui/Surface'
+import { EmptyState } from '../../affectui/EmptyState.tsx'
+import { SegmentedControl } from '../../affectui/SegmentedControl.tsx'
+import { SquishSwitch } from '../../react-bits/SquishSwitch'
+import { stretchSelection } from '../../react-bits/RubberSegment.ts'
 import { LinkInput } from './LinkInput.tsx'
 import { PasswordInput } from './PasswordInput.tsx'
 import type { ReactNode } from 'react'
 import React, { useState, useEffect, useRef } from './react.ts'
+import { AreaControl, FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
 import { CSS } from './base-styles.ts'
 import { get } from '../api/api.ts'
 import type { SecretField } from '../api/secret.ts'
 import { editJsonDialog } from './dialog.ts'
 import { getPath, pct, setPath } from './format.ts'
 import { settingsEqual } from './settings-equal.ts'
+import { moveMenuFocus } from './menu-focus.ts'
+import { hoverRowEvents } from './panel-motion.ts'
 
 const cx = (...a) => a.filter(Boolean).join(' ')
+const RowCaption = React.createContext(undefined)
 
 function useStyle() {
   React.useLayoutEffect(() => {
@@ -39,17 +50,10 @@ function Switch({
   label?: string
 }) {
   const value = on === undefined ? checked : on
+  const caption = React.useContext(RowCaption)
   return (
-    <button
-      type="button"
-      className={cx('ab-switch', value && 'on')}
-      onClick={() => !disabled && onChange(!value)}
-      disabled={disabled}
-      title={title || label}
-      aria-label={title || label}
-      role="switch"
-      aria-checked={!!value}
-    />
+    <SquishSwitch className={cx("ab-switch", value && "on")} checked={!!value}
+      onChange={onChange} disabled={disabled} title={title || label} label={label || title || caption} />
   )
 }
 
@@ -84,7 +88,11 @@ function Row({
         <b>{label}</b>
         {hint ? <small>{hint}</small> : null}
       </div>
-      <div className="ab-ctl">{children}</div>
+      <div className="ab-ctl">
+        <RowCaption.Provider value={typeof label === 'string' ? label : undefined}>
+          {children}
+        </RowCaption.Provider>
+      </div>
     </div>
   )
 }
@@ -93,12 +101,12 @@ function FoldHeading({ title, icon, open, toggle, summary = null, right }) {
   return (
     <div className="ab-fold-heading">
       <h3>
-        <button type="button" className="ab-fold-trigger" aria-expanded={open} onClick={toggle}>
+        <Button variant="plain" type="button" className="ab-fold-trigger" aria-expanded={open} onClick={toggle}>
           {icon || null}
           <span>{title}</span>
           {summary ? <small>{summary}</small> : null}
           <i aria-hidden />
-        </button>
+        </Button>
       </h3>
       {right || null}
     </div>
@@ -146,11 +154,11 @@ function Card({
     </div>
   )
   return (
-    <div className={cx('ab-card', className)}>
+    <Surface className={cx('ab-card', className)}>
       {head}
       {desc && open ? <p className="ab-desc">{desc}</p> : null}
       {open ? children : null}
-    </div>
+    </Surface>
   )
 }
 
@@ -161,6 +169,8 @@ function Btn({
   disabled,
   children,
   title,
+  tourAction,
+  trackBusy = true,
 }: {
   kind?: string
   small?: boolean
@@ -168,26 +178,37 @@ function Btn({
   disabled?: boolean
   children?: ReactNode
   title?: string
+  tourAction?: string
+  trackBusy?: boolean
 }) {
   const [busy, setBusy] = useState(false)
+  const inFlight = useRef(false)
   return (
-    <button
-      type="button"
+    <Button
+      variant={kind === "primary" ? "primary" : "soft"}
+      loading={busy}
       title={title}
+      data-ui="button"
+      data-tour-action={tourAction}
       className={cx('ab-btn', kind, small && 'sm')}
       disabled={disabled || busy}
       onClick={async () => {
-        if (!onClick) return
+        if (!onClick || disabled || busy || inFlight.current) return
+        if (!trackBusy) return onClick()
+        const pending: unknown = onClick()
+        if (!pending || typeof (pending as PromiseLike<unknown>).then !== 'function') return
+        inFlight.current = true
         setBusy(true)
         try {
-          await onClick()
+          await pending
         } finally {
+          inFlight.current = false
           setBusy(false)
         }
       }}
     >
-      {busy ? [<i key="s" className="ab-spin" />, ' 处理中'] : children}
-    </button>
+      {children}
+    </Button>
   )
 }
 
@@ -254,7 +275,7 @@ function Select<T>({
   onChange,
   placeholder,
   width,
-  ariaLabel,
+  ariaLabel: explicitLabel,
   compact = false,
   autoFocus = false,
   disabled = false,
@@ -277,6 +298,8 @@ function Select<T>({
   onOpen?: () => void
   customOption?: (text: string) => Choice<T>
 }) {
+  const caption = React.useContext(RowCaption)
+  const ariaLabel = explicitLabel || caption
   const [open, setOpen] = useState(false)
   const [act, setAct] = useState(-1)
   const ref = useRef(null)
@@ -396,9 +419,9 @@ function Select<T>({
         if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false)
       }}
     >
-      <button
+      <Button variant="plain"
         type="button"
-        ref={trigger}
+        buttonRef={trigger}
         autoFocus={autoFocus}
         disabled={disabled}
         role={open ? undefined : 'combobox'}
@@ -437,10 +460,10 @@ function Select<T>({
         >
           <path d="M3 4.5 6 7.5 9 4.5" />
         </svg>
-      </button>
+      </Button>
       {open && (
-        <input
-          ref={search}
+        <FieldControl
+          elementRef={search}
           role="combobox"
           aria-label={ariaLabel || '筛选候选项'}
           aria-autocomplete="list"
@@ -467,12 +490,13 @@ function Select<T>({
           ref={pop}
           popover="manual"
           className="ab-sel-pop"
-
+          {...hoverRowEvents}
           onClick={(event) => event.preventDefault()}
           role="listbox"
           aria-multiselectable={multipleValues ? true : undefined}
           aria-label={ariaLabel}
         >
+          <i className="ab-hover-track" aria-hidden="true" />
           {items.length ? items : <div className="ab-sel-group">没有匹配的选项</div>}
         </div>
       ) : null}
@@ -594,7 +618,7 @@ function FaceMapCard({ sources = [] }) {
           ]}
           onChange={setKind}
         />
-        <input
+        <FieldControl
           className="ab-input sm"
           placeholder="搜名字或编号"
           value={q}
@@ -615,7 +639,7 @@ function FaceMapCard({ sources = [] }) {
       ) : (
         <div className="ab-face-map">
           {rows.map((x) => (
-            <button
+            <Button variant="plain"
               key={x.kind + x.id}
               type="button"
               title={x.name + ' · 复制 ' + x.id}
@@ -665,7 +689,7 @@ function FaceMapCard({ sources = [] }) {
               >
                 {x.id}
               </span>
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -680,6 +704,7 @@ function Range({
   step,
   onChange,
   fmt,
+  ariaLabel,
 }: {
   value: number
   min: number
@@ -687,66 +712,113 @@ function Range({
   step?: number
   onChange(value: number): void
   fmt?(value: number): ReactNode
+  ariaLabel?: string
 }) {
+  const caption = React.useContext(RowCaption)
+  const current = value ?? min
+  const display = fmt ? fmt(current) : current
+  const ratio = max > min ? Math.max(0, Math.min(1, (current - min) / (max - min))) : 0
   return (
     <div className="ab-range">
       <input
         type="range"
+        aria-label={ariaLabel || caption}
+        aria-valuetext={typeof display === 'string' ? display : undefined}
+        style={{ '--ab-range-fill': ratio * 100 + '%' } as React.CSSProperties}
         min={min}
         max={max}
         step={step || 1}
-        value={value ?? min}
+        value={current}
         onChange={(e) => onChange(Number(e.target.value))}
         data-empty={(value ?? min ?? '') === '' || undefined}
       />
-      <span className="val">{fmt ? fmt(value) : value}</span>
+      <span className="val">{display}</span>
     </div>
   )
 }
 
+// Measure the selected button again when a collapsed details panel opens or fonts resize.
+export function useSegmentTrack(value: unknown, enabled = true, optionsKey?: number | string) {
+  const track = useRef(null)
+  React.useLayoutEffect(() => {
+    const node: HTMLElement = track.current
+    if (!node) return
+    const selected = node.querySelector<HTMLElement>('button[aria-pressed=true],button[aria-selected=true]')
+    if (!enabled || !selected) {
+      node.removeAttribute('data-measured')
+      return
+    }
+    let previous = ''
+    const measure = () => {
+      const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = selected
+      if (!w || !h) {
+        previous = ''
+        node.removeAttribute('data-measured')
+        return
+      }
+      const bounds = [x, y, w, h].join(',')
+      if (bounds === previous) return
+      previous = bounds
+      if (node.hasAttribute("data-measured")) stretchSelection(node, x, y, w, h)
+      node.style.setProperty('--segment-x', x + 'px')
+      node.style.setProperty('--segment-y', y + 'px')
+      node.style.setProperty('--segment-width', w + 'px')
+      node.style.setProperty('--segment-height', h + 'px')
+      node.setAttribute('data-measured', '')
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    for (const child of node.children) observer.observe(child)
+    return () => observer.disconnect()
+  }, [value, enabled, optionsKey])
+  return track
+}
+
 function Seg<T>({
+  sliding = true,
   value,
   options,
   onChange,
   disabled,
+  tabs,
+  cards,
 }: {
   value: T
   options: Choice<T>[]
   onChange: (value: T) => void
   disabled?: boolean
+  sliding?: boolean
+  tabs?: { label: string; id?: string; panel?: string }
+  cards?: (option: Choice<T>, index: number) => ReactNode
 }) {
-  return (
-    <div className={'ab-seg' + (disabled ? ' off' : '')}>
-      {options.map((o) => (
-        <button
-          key={String(o.value)}
-          type="button"
-          className={value === o.value ? 'on' : ''}
-          disabled={!!disabled}
-          onClick={() => {
-            if (!disabled) onChange(o.value)
-          }}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
+  const usePill = sliding && !cards && options.length > 1 && options.length <= 6
+  const track = useSegmentTrack(value, !usePill && sliding, options.map(o => o.value).join('\n'))
+  if (usePill) {
+    // Index keys keep booleans, numbers and strings distinct in the schema API.
+    return <SegmentedControl kind={tabs ? 'tabs' : 'radio'} disabled={disabled} aria-label={tabs?.label}
+      value={String(options.findIndex(o => o.value === value))}
+      options={options.map((o, index) => ({
+        value: String(index), label: o.label, disabled: o.disabled, ariaLabel: o.label,
+        id: tabs?.id ? tabs.id + (tabs.panel ? '-' : '-tab-') + o.value : undefined,
+        controls: tabs?.panel ?? (tabs?.id ? tabs.id + '-panel-' + o.value : undefined),
+      }))}
+      onChange={index => onChange(options[Number(index)].value)} />
+  }
+  return <Segmented value={value} options={options} onChange={onChange} label={tabs?.label}
+    className={(cards ? "ab-seg-cards" : "ab-seg") + (disabled ? " off" : "")}
+    measured={track} sliding={sliding} tabs={tabs} disabled={disabled} renderOption={cards} />
 }
 
 function Empty({ icon, text }: { icon?: ReactNode; text: ReactNode }) {
-  return (
-    <div className="ab-empty">
-      <div className="big">{icon || '🐋'}</div>
-      {text}
-    </div>
-  )
+  return <EmptyState className="ab-empty" icon={icon} title={text} />
 }
 
-function ListArea({ value, onChange, placeholder, numbers }) {
+function ListArea({ value, onChange, placeholder, numbers, linesOnly = false }) {
   const parse = (t) =>
     t
-      .split(numbers ? /[\n,，;；\s]+/ : /[\n,，;；]+/)
+      .split(linesOnly ? /\r?\n/ : numbers ? /[\n,，;；\s]+/ : /[\n,，;；]+/)
       .map((s) => s.trim())
       .filter(Boolean)
   const [text, setText] = useState(value.join('\n'))
@@ -755,7 +827,7 @@ function ListArea({ value, onChange, placeholder, numbers }) {
     if (parse(text).join('\n') !== value.join('\n')) setText(value.join('\n'))
   }, [value.join('\n')])
   return (
-    <textarea
+    <AreaControl
       className="ab-textarea"
       style={{ minHeight: 60 }}
       placeholder={placeholder}
@@ -849,6 +921,7 @@ export function ResetValue({
   onUndo = undefined,
   value = undefined,
   secret = undefined,
+  jsonType = undefined,
   onEditJson = undefined,
 }: {
   label: string
@@ -860,6 +933,7 @@ export function ResetValue({
   onUndo?: () => void
   value?: unknown
   secret?: SecretField
+  jsonType?: string
   onEditJson?: (next: unknown) => void
 }) {
   const [mode, setMode] = useState(null as 'hover' | 'click' | null)
@@ -893,11 +967,18 @@ export function ResetValue({
   }
   useEffect(() => () => cancelClose(), [])
 
-  const handleEditJson = async () => {
+  const closeFieldMenu = () => {
     cancelClose()
     setMode(null)
+    const trigger = menuWrapRef.current?.querySelector('.ab-field-more') as HTMLButtonElement | null
+    trigger?.focus({ preventScroll: true })
+  }
+  const handleEditJson = async () => {
+    closeFieldMenu()
     if (!onEditJson) return
-    const res = await editJsonDialog(label, value, secret)
+    const res = await editJsonDialog(label, value, secret, jsonType)
+    const trigger = menuWrapRef.current?.querySelector('.ab-field-more') as HTMLButtonElement | null
+    trigger?.focus({ preventScroll: true })
     if (res?.ok) onEditJson(res.value)
   }
 
@@ -922,14 +1003,17 @@ export function ResetValue({
           }
         }}
         onKeyDown={(e) => {
+          if (!open) return
           if (e.key === 'Escape') {
-            cancelClose()
-            setMode(null)
-            ;(menuWrapRef.current?.querySelector('.ab-field-more') as HTMLElement | null)?.focus()
+            e.preventDefault()
+            e.stopPropagation()
+            closeFieldMenu()
+          } else {
+            moveMenuFocus(e, menuRef.current)
           }
         }}
       >
-        <button
+        <Button variant="plain"
           type="button"
           className={cx('ab-field-more', open && 'is-open')}
           title="配置项操作"
@@ -942,10 +1026,10 @@ export function ResetValue({
           }}
         >
           <FieldMenuIcon kind="more" />
-        </button>
+        </Button>
         {open && (
           <div ref={menuRef} popover="manual" className="ab-field-menu" role="menu">
-            <button
+            <Button variant="plain"
               type="button"
               role="menuitem"
               className="ab-field-menu-item"
@@ -954,33 +1038,33 @@ export function ResetValue({
             >
               <FieldMenuIcon kind="json" />
               <span>编辑 JSON</span>
-            </button>
-            <button
+            </Button>
+            <Button variant="plain"
               type="button"
               role="menuitem"
               className="ab-field-menu-item"
               disabled={!canUndo}
               onClick={() => {
-                setMode(null)
+                closeFieldMenu()
                 onUndo?.()
               }}
             >
               <FieldMenuIcon kind="undo" />
               <span>撤销更改</span>
-            </button>
-            <button
+            </Button>
+            <Button variant="plain"
               type="button"
               role="menuitem"
               className="ab-field-menu-item"
               disabled={!canReset}
               onClick={() => {
-                setMode(null)
+                closeFieldMenu()
                 onReset?.()
               }}
             >
               <FieldMenuIcon kind="reset" />
               <span>恢复默认值</span>
-            </button>
+            </Button>
           </div>
         )}
       </div>
@@ -989,6 +1073,7 @@ export function ResetValue({
 }
 
 export function BoundField({ path, draft, setDraft, children }) {
+  const caption = React.useContext(RowCaption)
   const defaults = React.useContext(FieldDefaults)
   const saved = React.useContext(FieldSaved)
   const defaultValue = getPath(defaults, path)
@@ -1028,8 +1113,9 @@ export function BoundField({ path, draft, setDraft, children }) {
     (getPath(draft, path + 'Set') === true || !settingsEqual(effectiveCurrent, defaultValue))
   return (
     <ResetValue
-      label={path}
+      label={caption || path}
       value={currentValue}
+      jsonType={defaultValue == null ? undefined : Array.isArray(defaultValue) ? 'array' : typeof defaultValue}
       secret={
         typeof getPath(draft, path + 'Set') === 'boolean'
           ? { source: { path }, saved: getPath(draft, path + 'Set') }
@@ -1046,6 +1132,11 @@ export function BoundField({ path, draft, setDraft, children }) {
   )
 }
 
+function FieldInput({ as: Input = FieldControl, path, ...props }: any) {
+  const caption = React.useContext(RowCaption)
+  return <Input {...props} aria-label={props['aria-label'] || caption || path} />
+}
+
 function useField(draft, setDraft): any {
   const controls = {
     sw: (path, extra) => (
@@ -1057,19 +1148,23 @@ function useField(draft, setDraft): any {
     ),
     text: (path, props) =>
       props?.type === 'password' ? (
-        <PasswordInput
+        <FieldInput
+          as={PasswordInput}
+          path={path}
           id={props.id}
           className={cx('ab-input', props.size)}
           source={{ path }}
           saved={getPath(draft, path + 'Set')}
           value={getPath(draft, path)}
-          aria-label={props['aria-label'] || path}
+          aria-label={props['aria-label']}
           placeholder={props.placeholder}
           onValue={(v) => setDraft((current) => setPath(current, path, v))}
         />
       ) : (
         <LinkInput value={getPath(draft, path)} label={props?.['aria-label']}>
-          <input
+          <FieldInput
+            path={path}
+            aria-label={props?.['aria-label']}
             id={props?.id}
             className={cx('ab-input', props && props.size)}
             value={getPath(draft, path) ?? ''}
@@ -1081,7 +1176,10 @@ function useField(draft, setDraft): any {
         </LinkInput>
       ),
     area: (path, props) => (
-      <textarea
+      <FieldInput
+        as={AreaControl}
+        path={path}
+        aria-label={props?.['aria-label']}
         className={cx('ab-input', props && props.size)}
         rows={(props && props.rows) || 3}
         spellCheck={false}
@@ -1097,7 +1195,9 @@ function useField(draft, setDraft): any {
       />
     ),
     num: (path, props) => (
-      <input
+      <FieldInput
+        path={path}
+        aria-label={props?.['aria-label']}
         className="ab-input sm"
         type="number"
         min={props && props.min}
@@ -1134,6 +1234,7 @@ function useField(draft, setDraft): any {
         value={getPath(draft, path) || []}
         placeholder={props && props.placeholder}
         numbers={props && props.numbers}
+        linesOnly={props?.linesOnly}
         onChange={(v) => setDraft(setPath(draft, path, v))}
       />
     ),

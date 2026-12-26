@@ -1,4 +1,6 @@
 import React from '../../../../client/core/ui/react.ts'
+import { AreaControl, FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../../../client/openaffectui/ui/Button.tsx'
 import { askDialog, confirmAction, askText } from '../../../../client/core/ui/dialog.ts'
 import { useState, useEffect } from '../../../../client/core/ui/react.ts'
 import { bustCache, get } from '../../../../client/core/api/api.ts'
@@ -186,14 +188,14 @@ function RelatedMemories({ m }) {
           ))}
         </div>
       ) : null}
-      <button
+      <Button variant="plain"
         type="button"
         className="ab-pm-link"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
         {open ? '收起相关记忆' : '看看相关记忆'}
-      </button>
+      </Button>
       {open ? (
         <div aria-live="polite">
           {error ? (
@@ -294,7 +296,7 @@ function PersonaWall({ toast }) {
           className="ab-pm-search"
           style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}
         >
-          <input
+          <FieldControl
             className="ab-input"
             style={{ flex: '1 1 140px', minWidth: 0 }}
             placeholder={`在 ${list.length} 个人里找`}
@@ -332,7 +334,7 @@ function PersonaWall({ toast }) {
         <div className="ab-pm-rows">
           {visible.length ? (
             visible.map((p) => (
-              <button
+              <Button variant="plain"
                 key={p.qq}
                 type="button"
                 className={cx('ab-pm-row', p.qq === selected && 'on')}
@@ -362,7 +364,7 @@ function PersonaWall({ toast }) {
                     </span>
                   ) : null}
                 </span>
-              </button>
+              </Button>
             ))
           ) : (
             <Empty text="没找到这个人" />
@@ -701,7 +703,7 @@ function PersonaDetail({ qq, toast, back, onChanged }) {
           <span>100</span>
         </div>
         <div className="ab-flex" style={{ gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-          <input
+          <FieldControl
             className="ab-input sm"
             type="number"
             min={-100}
@@ -712,7 +714,7 @@ function PersonaDetail({ qq, toast, back, onChanged }) {
             disabled={Boolean(p.noMemory && !p.isOwner)}
             onChange={(e) => setAffScore(e.target.value)}
           />
-          <input
+          <FieldControl
             className="ab-input"
             style={{ flex: '1 1 160px', minWidth: 0 }}
             placeholder="调整原因（可选）"
@@ -798,7 +800,7 @@ function PersonaDetail({ qq, toast, back, onChanged }) {
             {PERSON_FIELDS.map(([key, label]) => (
               <label key={key} className={key === 'text' ? 'full' : ''}>
                 {label}
-                <textarea
+                <AreaControl
                   className="ab-textarea"
                   rows={key === 'text' ? 3 : 2}
                   value={form[key]}
@@ -840,7 +842,7 @@ function PersonaDetail({ qq, toast, back, onChanged }) {
                     {t}
                   </Btn>
                 ))}
-              <input
+              <FieldControl
                 className="ab-input sm"
                 style={{ minWidth: 0, maxWidth: '100%' }}
                 value={tagInput}
@@ -916,15 +918,15 @@ function PersonaDetail({ qq, toast, back, onChanged }) {
                 </div>
               </div>
               <div className="ab-pm-acts">
-                <button
+                <Button variant="plain"
                   type="button"
                   className="ab-pm-link"
                   disabled={relationEdit === r.id}
                   onClick={() => editRelation(r)}
                 >
                   {relationEdit === r.id ? '改…' : '改'}
-                </button>
-                <button
+                </Button>
+                <Button variant="plain"
                   type="button"
                   className="ab-pm-link danger"
                   onClick={async () => {
@@ -935,7 +937,7 @@ function PersonaDetail({ qq, toast, back, onChanged }) {
                   }}
                 >
                   删
-                </button>
+                </Button>
               </div>
             </div>
           ))}
@@ -1052,7 +1054,7 @@ function PersonaFact({ m, tiers = [], toast, onChanged, onDeleted, onEdited, onR
       <div className="main">
         {editing ? (
           <div>
-            <textarea
+            <AreaControl
               className="ab-textarea"
               style={{
                 width: '100%',
@@ -1121,17 +1123,17 @@ function PersonaFact({ m, tiers = [], toast, onChanged, onDeleted, onEdited, onR
       {!editing ? (
         <div className="ab-pm-acts">
           {memoryEnded(m) ? (
-            <button type="button" className="ab-pm-link" onClick={restore}>
+            <Button variant="plain" type="button" className="ab-pm-link" onClick={restore}>
               恢复
-            </button>
+            </Button>
           ) : (
-            <button type="button" className="ab-pm-link" onClick={() => setEditing(true)}>
+            <Button variant="plain" type="button" className="ab-pm-link" onClick={() => setEditing(true)}>
               改
-            </button>
+            </Button>
           )}
-          <button type="button" className="ab-pm-link danger" onClick={remove}>
+          <Button variant="plain" type="button" className="ab-pm-link danger" onClick={remove}>
             删
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>
@@ -1180,9 +1182,9 @@ function GistLine({ list, toast, onChanged, onDeleted, showFrom = false }) {
               <RelatedMemories m={g} />
             </div>
             <div className="ab-pm-acts">
-              <button type="button" className="ab-pm-link danger" onClick={() => remove(g)}>
+              <Button variant="plain" type="button" className="ab-pm-link danger" onClick={() => remove(g)}>
                 删
-              </button>
+              </Button>
             </div>
           </div>,
         ]
@@ -1257,7 +1259,7 @@ function PersonaChatCard({ chat, toast, onChanged }) {
           {fields.map(([key, label]) => (
             <label key={key} className="full">
               {label}
-              <textarea
+              <AreaControl
                 className="ab-textarea"
                 rows={2}
                 value={form[key]}
@@ -1337,10 +1339,10 @@ function PersonaChatCard({ chat, toast, onChanged }) {
       <div className="foot">
         <span>{memoryDate(chat.updatedAt) + ' 更新'}</span>
         <span>
-          <button type="button" className="ab-pm-link" onClick={() => setEditing(true)}>
+          <Button variant="plain" type="button" className="ab-pm-link" onClick={() => setEditing(true)}>
             编辑
-          </button>
-          <button
+          </Button>
+          <Button variant="plain"
             type="button"
             className="ab-pm-link danger"
             onClick={async () => {
@@ -1356,7 +1358,7 @@ function PersonaChatCard({ chat, toast, onChanged }) {
             }}
           >
             清空
-          </button>
+          </Button>
         </span>
       </div>
     </div>
@@ -1589,7 +1591,7 @@ function AssocPreview({ toast }) {
   return (
     <Card title="联想预览" desc="看看「A→B→C」实际会带出什么。这里只预览，不会把记忆算作被想起过。">
       <div className="ab-flex" style={{ gap: 8 }}>
-        <input
+        <FieldControl
           className="ab-input"
           style={{ flex: 1 }}
           placeholder="比如：睡不好、考试、做饭"

@@ -71,7 +71,7 @@ test('私聊提示区分实例、白名单、房间开关和调试模式，不�
     inboundAccess: { limitPrivate: true, privateUsers: [{ platform: 'qq', botId: 'a', id: '2' }], blockedUsers: [] },
   }
   const check = patch => hint({ ...cfg, ...patch }, bot, '2')
-  assert.match(check({}), /无需开启调试/)
+  assert.match(check({}), /已放行，无需重复添加/)
   assert.match(check({ debug: true }), /不向平台发送/)
   assert.match(check({ adapterRanges: { onebot: { private: false } } }), /实例关闭/)
   assert.match(check({ chatRooms: { '["qq","private","2"]': { chat: { triggers: { private: false } } } } }), /关闭了私聊回复/)

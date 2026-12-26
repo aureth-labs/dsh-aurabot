@@ -156,8 +156,22 @@ test('#555 无发言人的后台消息不沿用上轮权限',()=>{
   }
 })
 
-test('#331 图片未回复，跨 7 小时和重启后离线读取，跨群拒绝、撤回与过期清理、哈希去重', async t=>{
+test('默认媒体缓存 6 小时，达到边界后不再可读', async t=>{
   const s=fixture(t)
+  const cache=assetStore(join(s.root,'cache'),s.deps.getConfig,s.deps.botOf,logger,s.deps.now)
+  t.after(()=>cache.dispose())
+  cache.remember({chatId:group,messageId:'msg',userId:friend.user,media:[{type:'image',attrs:{url:'base64://'+png}}]})
+  await t.waitFor(()=>assert.equal(cache.pending(),0))
+  const first=cache.list(group,'msg')[0]
+  s.advance(6*hour-1)
+  assert.ok(await cache.read(group,first.id))
+  s.advance(1)
+  assert.equal(await cache.read(group,first.id),undefined)
+})
+
+test('#331 自定义 12 小时缓存，跨 7 小时和重启后离线读取，跨群拒绝、撤回与过期清理、哈希去重', async t=>{
+  const s=fixture(t)
+  s.cfg.media={...s.cfg.media,cacheHours:12}
   const path=join(s.root,'cache')
   const open=()=>assetStore(path,s.deps.getConfig,s.deps.botOf,logger,s.deps.now)
   let cache=open()

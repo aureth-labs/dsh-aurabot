@@ -1,14 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from '../../core/ui/react.ts'
+import { FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../openaffectui/ui/Button.tsx'
 import { API, panelGet } from '../../core/api/api.ts'
 import { platformLabel } from '../../core/ui/bot-account.ts'
+import { Btn, Pending } from '../../core/ui/ui.ts'
+import { platformSearch } from '../../core/canvas.ts'
 import { messageFeedLimit, type FeedMessage, type FeedAttachment } from '../../../src/types/core/feed-message.ts'
-import { groupMessages, matchingMessages, type FeedBot, type FeedRoom } from './feed-model.ts'
+import { groupMessages, isPlatformConnection, matchingMessages, type FeedBot, type FeedRoom } from './feed-model.ts'
 import { exclusivePlayback, showOriginal } from '../../../packages/adapters/sandbox/web/preview.ts'
 import styles from './message-feed.css'
 
 const pageSize = 50
 
 function useFeed(paused: boolean) {
+  const [loaded, setLoaded] = useState(false)
   const [rows, setRows] = useState([] as FeedMessage[])
   const [error, setError] = useState('')
   const cursor = useRef({ epoch: '', seq: 0, baseline: 0 })
@@ -31,13 +36,14 @@ function useFeed(paused: boolean) {
         }
         if (result.reset || result.rows.length)
           setRows((prev) => result.reset ? result.rows : prev.concat(result.rows).slice(-messageFeedLimit))
+        setLoaded(true)
         setError('')
       } else {
         if (result.code === 'AUTH' || result.code === 'DISABLED') {
           cursor.current = { epoch: '', seq: 0, baseline: 0 }
           setRows([])
         }
-        setError(result.message || '无法读取消息')
+        setError(result.reason || result.message || '无法读取消息')
       }
       if (!document.hidden) timer = setTimeout(refresh, result.ok ? 1500 : 6000)
     }
@@ -50,7 +56,7 @@ function useFeed(paused: boolean) {
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [paused])
-  return { rows, error, ...cursor.current }
+  return { rows, error, loaded, ...cursor.current }
 }
 
 const roomType = { group: '群聊', private: '私聊', channel: '频道' }
@@ -123,12 +129,12 @@ function Attachment({ part }: { part: FeedAttachment }) {
   }
   const Player = part.kind
   return <span ref={ref} className={'feed-asset feed-' + part.kind}>
-    {failed ? <button className="feed-retry" onClick={() => setFailed(false)}>
+    {failed ? <Button variant="plain" className="feed-retry" onClick={() => setFailed(false)}>
       {label}无法加载，点击重试
-    </button> : (visible || playing) && (part.kind === 'image'
-      ? <button aria-label="查看原图" onClick={() => { close.current = showOriginal(url) }}>
+    </Button> : (visible || playing) && (part.kind === 'image'
+      ? <Button variant="plain" aria-label="查看原图" onClick={() => { close.current = showOriginal(url) }}>
           <img alt="图片" decoding="async" src={url + '&thumb=1'} onError={onError} />
-        </button>
+        </Button>
       : <Player aria-label={label} src={url} controls playsInline preload="none" onError={onError}
           onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />)}
   </span>
@@ -161,15 +167,15 @@ function Conversation({ bot, room, matches, paused, pause, back }) {
   }, [last, page, paused])
   return <section className="chat-pan">
     <header>
-      <button className="feed-back" onClick={back} aria-label="返回消息列表">‹</button>
+      <Button variant="plain" className="feed-back" onClick={back} aria-label="返回消息列表">‹</Button>
       <Avatar bot={bot} room={room} />
       <div className="feed-title">
         <strong title={room.name}>{room.name}</strong>
         <small>{roomType[room.type]} · {room.id} · {bot.name}</small>
       </div>
-      <button className="feed-toggle" onClick={() => { setPage(0); pause(!paused) }}>
+      <Button variant="plain" className="feed-toggle" onClick={() => { setPage(0); pause(!paused) }}>
         {paused ? '回到实时' : '暂停刷新'}
-      </button>
+      </Button>
     </header>
     <div className="feed-history" ref={log} onScroll={e => {
       const el = e.currentTarget
@@ -180,17 +186,17 @@ function Conversation({ bot, room, matches, paused, pause, back }) {
     </div>
     <footer>
       <span>{paused ? '已暂停' : '实时'} · 只读</span>
-      <button disabled={start === 0} onClick={() => { pause(true); setPage(page + 1) }}>更早</button>
+      <Button variant="plain" disabled={start === 0} onClick={() => { pause(true); setPage(page + 1) }}>更早</Button>
       <span>{start + 1}–{end} / {matches.length}</span>
-      <button disabled={!page} onClick={() => setPage(page - 1)}>较新</button>
+      <Button variant="plain" disabled={!page} onClick={() => setPage(page - 1)}>较新</Button>
     </footer>
   </section>
 }
 
 // 将 chat-patch 的 Messages / FriendBody / Chat 布局移植到面板的 React 运行时。
-export function MessageFeed({ st }) {
+export function MessageFeed({ st, onAddBot }) {
   const [paused, setPaused] = useState(false)
-  const { rows, error, epoch, baseline } = useFeed(paused)
+  const { rows, error, loaded, epoch, baseline } = useFeed(paused)
   const root = useRef(null)
   const [compact, setCompact] = useState(false)
   React.useLayoutEffect(() => {
@@ -208,7 +214,10 @@ export function MessageFeed({ st }) {
   const [inChat, setInChat] = useState(false)
   const [read, setRead] = useState(new Map<string, number>())
   const query = search.trim().toLowerCase()
-  const bots: Map<string, FeedBot> = useMemo(() => groupMessages(st?.connections || [], rows), [st?.connections, rows])
+  const bots: Map<string, FeedBot> = useMemo(
+    () => groupMessages(st?.connections || [], rows, st?.config),
+    [st?.connections, rows, st?.config],
+  )
   const filtered: Map<string, FeedMessage[]> = useMemo(() => {
     const result = new Map<string, FeedMessage[]>()
     for (const bot of bots.values()) {
@@ -249,23 +258,46 @@ export function MessageFeed({ st }) {
     setPaused(false)
   }
 
+  const addBot = () => onAddBot(platformSearch)
+  const offline = !bots.size && st?.connections?.some(isPlatformConnection)
   return <section ref={root} className="ab-feed" data-compact={compact}>
     <style>{styles}</style>
-    {error && <div role="alert">{error}</div>}
-    <div className="friend-view" data-chat={showing}>
+    {error && <div className="ab-note warn" role="alert">{error}</div>}
+    {!error && !loaded && !bots.size ? <div className="feed-add"><Pending label="正在读取消息" /></div> : !error && !bots.size ? (
+      <section className="feed-add" aria-label="接入平台机器人">
+        <svg viewBox="0 0 112 84" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
+          <g className="feed-envelope">
+            <path d="M58 24H87Q101 24 101 38V53Q101 66 89 66V76L74 66H59Q45 66 45 53V38Q45 24 58 24Z" fill="var(--feed-active)"/>
+            <path d="M81 41h10m-5-5v10" strokeLinecap="round"/>
+          </g>
+          <g className="feed-letter">
+            <path d="M27 7H59Q75 7 75 23V40Q75 55 59 55H38L22 66V55Q10 54 10 41V23Q10 7 27 7Z" fill="var(--surface)"/>
+            {[30,42,54].map(x => <circle key={x} cx={x} cy="31" r="2.8" fill="currentColor" stroke="none"/>)}
+          </g>
+        </svg>
+        <h3>{offline ? '暂无在线的平台机器人' : '还没有接入平台机器人'}</h3>
+        <p>{offline
+          ? '已有机器人配置，上线后会在这里显示收发的消息。'
+          : '接入后，可以在这里查看机器人收发的消息。'}</p>
+        <Btn kind="primary" tourAction="add-bot" onClick={addBot}>添加机器人</Btn>
+      </section>
+    ) : (!error || rows.length > 0) && <div className="friend-view" data-chat={showing}>
       <aside className="friend-list">
         <header>
-          <strong>消息列表</strong>
-          <small>{accounts.length} 个机器人</small>
+          <div>
+            <strong>消息列表</strong>
+            <small>{query ? '匹配 ' + filtered.size + ' 个会话' : accounts.length + ' 个机器人'}</small>
+          </div>
+          <Btn small tourAction="add-bot" onClick={addBot}>添加机器人</Btn>
         </header>
-        <input type="search" aria-label="搜索会话、消息或发送者" placeholder="搜索会话、消息或发送者"
+        <FieldControl type="search" aria-label="搜索会话、消息或发送者" placeholder="搜索会话、消息或发送者"
           value={search} onChange={e => { setSearch(e.target.value); setPaused(false); setInChat(false) }} />
         <div className="robot-accordion-list">
           {accounts.map(bot => {
             const open = bot.key === current?.key
             const unread = (r: FeedRoom) => r.received > (read.get(r.key) ?? baseline)
             return <div key={bot.key} className={'robot-accordion' + (open ? ' expanded' : '')}>
-              <button className="robot-accordion-header" aria-expanded={open} onClick={() => openBot(bot.key)}>
+              <Button variant="plain" className="robot-accordion-header" aria-expanded={open} onClick={() => openBot(bot.key)}>
                 <Avatar bot={bot} />
                 <span className="feed-title">
                   <strong>{bot.name}</strong>
@@ -273,13 +305,13 @@ export function MessageFeed({ st }) {
                 </span>
                 {!open && [...bot.rooms.values()].some(unread) && <i aria-label="有未读消息" />}
                 <span className="feed-chevron" aria-hidden="true" />
-              </button>
+              </Button>
               {open && <div className="robot-accordion-content">
                 {!rooms.length && <div className="feed-empty">暂无会话</div>}
                 {rooms.map(room => {
                   const m = filtered.get(room.key)!.at(-1)!
                   const chosen = showing && active?.key === room.key
-                  return <button key={room.key} className={'friend-body' + (chosen ? ' active' : '')}
+                  return <Button variant="plain" key={room.key} className={'friend-body' + (chosen ? ' active' : '')}
                     title={room.name + ' · ' + roomType[room.type] + ' ' + room.id}
                     aria-current={chosen ? 'true' : undefined} onClick={() => {
                       setSelected(new Map(selected).set(bot.key, room.key))
@@ -296,12 +328,12 @@ export function MessageFeed({ st }) {
                       <time>{clock.format(m.time)}</time>
                       {!chosen && unread(room) && <i aria-label="有未读消息" />}
                     </span>
-                  </button>
+                  </Button>
                 })}
               </div>}
             </div>
           })}
-          {!accounts.length && <div className="feed-empty">{query ? '没有匹配的会话' : '等待机器人上线'}</div>}
+          {!accounts.length && <div className="feed-empty">{query ? '没有匹配的会话' : '等待平台机器人上线。首页私聊记录可在概览中查看。'}</div>}
         </div>
         <footer>内存中保留最近 {messageFeedLimit} 条预览</footer>
       </aside>
@@ -309,6 +341,6 @@ export function MessageFeed({ st }) {
         <Conversation key={JSON.stringify([epoch, active.key, query])} bot={current} room={active}
           matches={filtered.get(active.key)} paused={paused} pause={setPaused} back={() => setInChat(false)} /> :
         <div className="feed-empty">{query ? '没有匹配的消息' : current && !rooms.length ? '等待机器人收发消息' : '请选择会话'}</div>}
-    </div>
+    </div>}
   </section>
 }

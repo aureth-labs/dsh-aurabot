@@ -1,4 +1,5 @@
 import React, { useState } from '../../../../client/core/ui/react.ts'
+import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
 import { post } from '../../../../client/core/api/api.ts'
 import { setPath } from '../../../../client/core/ui/format.ts'
 import { BoundField, Btn, Card, Row, Select, useField } from '../../../../client/core/ui/ui.ts'
@@ -6,7 +7,7 @@ import { VoiceKeyPool, VoiceServiceFields } from './Services.tsx'
 import { ExtPage } from '../../../../client/tabs/system/modules.ts'
 import styles from './panel.css'
 
-function Voice({ st, draft, setDraft, toast, reload, go, extensions = [] }) {
+function Voice({ st, draft, setDraft, toast, reload, go, extensions = [], runtimeHint = '' }) {
   const f = useField(draft, setDraft)
   const voiceDirty =
     Boolean(st && st.config) && JSON.stringify(draft.voice) !== JSON.stringify(st.config.voice)
@@ -85,10 +86,10 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [] }) {
       <Card
         title="说话（文字转语音）"
         right={f.sw('voice.enabled', { title: '允许发送语音' })}
-        desc="选择语音供应商并直接调整参数，可随时试听；保存后用于聊天。"
+        desc="选择供应商并调整音色。保存后，新的设置将用于聊天。"
       >
         {voiceDirty ? <div className="ab-note">有未保存的改动，聊天仍使用之前的声音。</div> : null}
-        <Row label="选择供应商" hint="默认已内置 VoxCPM（大肥鱼音色），开箱即用。">
+        <Row label="选择供应商">
           <BoundField
             path="voice.engine"
             draft={draft}
@@ -143,15 +144,15 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [] }) {
             <VoiceKeyPool key={'pool:' + poolId} id={poolId} draft={draft} setDraft={setDraft} />
           </div>
         ) : null}
-        <Row label="试听" hint="试听当前选择，不用先保存。">
-          <input
+        <Row label="试听" hint={runtimeHint || '试听当前设置，不会发到聊天中。'}>
+          <FieldControl
             className="ab-input"
             aria-label="试听文字"
             value={txt}
             onChange={(e) => setTxt(e.target.value)}
           />
           <Btn
-            disabled={busy}
+            disabled={!!runtimeHint || busy || !txt.trim()}
             small
             onClick={async () => {
               setBusy(true)
@@ -202,7 +203,7 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [] }) {
   )
 }
 
-export function VoiceTab({ st, draft, setDraft, toast, reload, go, extensions = [] }) {
+export function VoiceTab({ st, draft, setDraft, toast, reload, go, extensions = [], runtimeHint = '' }) {
   return (
     <div className="ab-voice-panel">
       <style>{styles}</style>
@@ -214,6 +215,7 @@ export function VoiceTab({ st, draft, setDraft, toast, reload, go, extensions = 
         reload={reload}
         go={go}
         extensions={extensions}
+        runtimeHint={runtimeHint}
       />
     </div>
   )

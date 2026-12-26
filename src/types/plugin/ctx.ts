@@ -11,6 +11,7 @@ import type {
 } from './pipeline.ts'
 import type { SessionLike } from '../core/session.ts'
 import type { Target } from '../core/target.ts'
+import type { PluginTheme } from '../../core/config/plugin-themes.ts'
 
 import type { ModuleSendOptions } from '../../../packages/sdk/types/bot.js'
 export type { ModuleSendOptions }
@@ -287,6 +288,7 @@ export interface ScopeFactory {
 }
 
 export interface PluginContextExtras {
+  inRootGroup?: boolean
   components?: Map<symbol, string>
   record?: import('../../core/module/loader.ts').ModuleRecord
   renderers?: ReturnType<typeof import('../../core/module/context/renderer.ts').createRenderers>
@@ -388,56 +390,20 @@ export interface PluginContext extends ScopeFactory {
   } | null
   readonly database: import('minato').Database | undefined
   readonly model: import('minato').Database
-  readonly python: {
-    ensureUv(options?: { executable?: string; signal?: AbortSignal }): Promise<string>
-    detect(options?: {
-      executable?: string
-      userSite?: boolean
-      modules?: string[]
-      force?: boolean
-    }): { path: string; version: string; modules: Record<string, boolean> } | null
-    prepare(
-      directory: string,
-      options?: {
-        version?: string
-        uv?: string
-        env?: Record<string, string>
-        signal?: AbortSignal
-      },
-    ): Promise<string>
-  } | null
   createPlatformAccountBackend?(): ReturnType<typeof import('../../../packages/modules/bilibili/protocol-client.ts').createPlatformAccountBackend>
   readonly platformAccounts?: import('../../../packages/sdk/types/platform-accounts.js').PlatformAccounts
   readonly bilibili?: import('../../../packages/sdk/types/bilibili.js').BilibiliService
   readonly ffmpeg: FfmpegService | null
   readonly instanceId: string
+  /** 当前配置是否在根作用域内。 */
+  readonly inRootGroup: boolean
   /** 配置实例的持久身份。未挂载到 Canvas 的临时上下文可能没有映射。 */
   readonly instanceUuid?: string
   readonly id: string
   readonly version: string
   readonly apiVersion: number
 
-  theme(
-    id: string,
-    theme: {
-      name: string
-      mode: 'light' | 'dark'
-      colors: string
-      dots: string
-      styles?: Partial<
-        Record<
-          | 'sidebar'
-          | 'sidebarHeader'
-          | 'breadcrumb'
-          | 'card'
-          | 'activeEntry'
-          | 'headerDecoration'
-          | 'breadcrumbDecoration',
-          Record<string, string>
-        >
-      >
-    },
-  ): () => void
+  theme(id: string, theme: PluginTheme): () => void
   readonly baseDir: string
   readonly pluginDir: string
 

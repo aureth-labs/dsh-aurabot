@@ -1,0 +1,16 @@
+/* WorkGallery: big photo or video in a Modal plus a strip of small tiles. Uses .wg-nav / .wg-step from people.css. No borders. */
+:where(.ab-root) .wgal-big {
+  position: relative; display: grid; place-items: center; overflow: hidden; inline-size: 100%; aspect-ratio: 4 / 3; max-block-size: 62vh; border-radius: var(--oa-radius-card); color: hsl(var(--h) 40% 100% / 0.85);
+  background: linear-gradient(145deg, hsl(var(--h) 62% 62%), hsl(calc(var(--h) + 45) 58% 44%));
+}
+:where(.ab-root) .wgal-big img, :where(.ab-root) .wgal-big video { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; background: #000; }
+:where(.ab-root) .wgal-strip { display: flex; gap: var(--oa-s2); overflow-x: auto; padding-block: 2px; }
+:where(.ab-root) .wgal-t {
+  position: relative; flex: none; display: grid; place-items: center; inline-size: 56px; block-size: 56px; padding: 0; overflow: hidden; border: 0; border-radius: 10px; color: hsl(var(--h) 40% 100% / 0.85);
+  background: linear-gradient(145deg, hsl(var(--h) 62% 62%), hsl(calc(var(--h) + 45) 58% 44%)); cursor: pointer; opacity: 0.7; transition: opacity 0.2s var(--oa-ease);
+}
+:where(.ab-root) .wgal-t:hover, :where(.ab-root) .wgal-t[data-on] { opacity: 1; }
+:where(.ab-root) .wgal-t[data-on] { outline: 2px solid var(--oa-text); outline-offset: 1px; }
+:where(.ab-root) .wgal-t:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+:where(.ab-root) .wgal-t img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; }
+:where(.ab-root) .wgal-v { position: absolute; inset-inline: 3px; inset-block-end: 3px; display: inline-flex; align-items: center; gap: 2px; justify-content: center; padding: 1px 4px; border-radius: 999px; font-size: 10px; font-weight: 700; color: #fff; background: rgb(0 0 0 / 0.55); }

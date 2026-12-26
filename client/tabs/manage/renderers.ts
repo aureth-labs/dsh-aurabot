@@ -1,9 +1,22 @@
+/** 按账号提供的服务共用同一后缀时，预览省略绑定信息。混合账号仍展示原名。 */
+export function accountServicePreview(names: string[]) {
+  const suffix = names[0]?.match(/\/\[.+\]$/)?.[0]
+  if (!suffix || !names.every(name => name.endsWith(suffix) && name.length > suffix.length)) return
+  try {
+    const target = JSON.parse(suffix.slice(1))
+    if (!Array.isArray(target) || target.length !== 2 || !target.every(value => typeof value === 'string')) return
+    return names.map(name => name.slice(0, -suffix.length))
+  } catch {
+    return
+  }
+}
+
 export function rendererGroups(row) {
   const info = row?.renderers
   if (!info) return []
   const groups: { title: string; names: string[]; usage: string }[] = []
   function add(title: string, tags: string[] | undefined, usage: string) {
-    if (tags?.length) groups.push({ title, names: tags.map((tag) => '<' + tag + '>'), usage })
+    if (tags?.length) groups.push({ title, names: [...new Set(tags)].map((tag) => '<' + tag + '>'), usage })
   }
   add('XML 渲染器', info.components, '通过 ctx.component 注册')
   add('内置回复元素', info.reply, '由聊天发送流程处理')

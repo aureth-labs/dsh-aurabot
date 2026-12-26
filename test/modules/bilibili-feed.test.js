@@ -56,6 +56,7 @@ function fixture() {
 }
 test('关注流使用服务登录态，首次静默，带基线翻页，按时间去重，退出时停用', async (t) => {
   const { host, events, stop, tasks, run } = fixture()
+  host.root.config.debug = true
   const root = tempV2Dir(join(tmpdir(), 'aura-feed-'))
   host.dataDir = () => root
   writeSession(accountFile('42', root), 'DedeUserID=42; SESSDATA=fake; bili_jct=csrf')

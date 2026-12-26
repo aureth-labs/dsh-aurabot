@@ -218,12 +218,12 @@ export function createOutbound(deps: OutboundDeps) {
       return settleOutboundFailed(verdict)
     }
     const deliveryScope =
-      !sensitive && !cfg.debug ? hooks?.deliveryScope?.(chatId, pnow(), botOf()?.selfId) : null
+      !sensitive ? hooks?.deliveryScope?.(chatId, pnow(), botOf()?.selfId) : null
     try {
       // 网关已开始发送时，普通补充消息排到下一轮。回执仍然是成功的唯一依据。
       const reply = scope?.chatId === chatId && scope.incomingReply ? scope.replyToken : undefined
       if (reply) reply.sending = true
-      const { result: r, elements } = await captureSentContent<any>(botOf(), tgt.id, () =>
+      const { result: r, elements, review } = await captureSentContent<any>(botOf(), tgt.id, () =>
         transmit(
           tgt,
           message,
@@ -234,6 +234,7 @@ export function createOutbound(deps: OutboundDeps) {
       ).finally(() => {
         if (reply) reply.sending = false
       })
+      if (review && scope?.chatId === chatId) scope.review ??= review
       if (!acknowledged(r)) return settleOutboundFailed(verdict)
       if (scope?.chatId === chatId && scope.incomingReply && scope.replyToken)
         scope.replyToken.sent = true
@@ -407,7 +408,11 @@ export function createOutbound(deps: OutboundDeps) {
     if (!renderOnSend && !activeCapture() && typeof hooks?.beforeVoice === 'function') {
       try {
         const reviewed = await hooks.beforeVoice(chatId, body)
-        if (reviewed?.cancelled) return false
+        if (reviewed?.cancelled) {
+          const scope = outputScope.getStore()
+          if (reviewed.review && scope?.chatId === chatId) scope.review ??= reviewed.review
+          return false
+        }
         if (typeof reviewed?.text === 'string') {
           body = cleanOutboundText(reviewed.text, cleaningFor(chatId))
           if (!body.trim()) return false

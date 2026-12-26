@@ -35,7 +35,6 @@ export interface QQOfficialMessageParams {
 export interface QQOfficialBotInit {
   api: QQOpenApi
   voiceData?: (source: string) => Promise<string>
-  markdownEnabled?: boolean
   selfId?: string
   id?: string
   log?: { warn: (...args: any[]) => void }
@@ -57,7 +56,8 @@ function mediaType(type: string, voiceEnabled: boolean) {
 export class QQOfficialBot extends Bot {
   readonly platform = 'qq'
   readonly protocol = 'qq-official'
-  declare readonly replyElements?: ReplyElements
+  // Both of the supported destinations (v2/users and v2/groups) accept custom Markdown.
+  readonly replyElements = markdownElement
   private readonly api: QQOpenApi
   private readonly voiceData?: QQOfficialBotInit['voiceData']
   private readonly key: string
@@ -74,7 +74,6 @@ export class QQOfficialBot extends Bot {
   constructor(init: QQOfficialBotInit) {
     super()
     this.api = init.api
-    if (init.markdownEnabled) this.replyElements = markdownElement
     this.voiceData = init.voiceData
     this.self = init.selfId ?? ''
     this.key = init.id ?? 'qq-official-bot'
@@ -188,7 +187,6 @@ export class QQOfficialBot extends Bot {
       (element) => renderQQText(element, { supports: (cap) => this.supports(cap) }),
       upload,
       this.canSendVoice,
-      this.supports('qq:markdown'),
       this.log,
     )
   }
@@ -230,14 +228,12 @@ class QQOfficialMessageEncoder extends MessageEncoder {
   private readonly renderText: (element: Element) => string
   private readonly upload: (type: 'image' | 'voice', source: string) => Promise<string>
   private readonly voiceEnabled: boolean
-  private readonly markdownEnabled: boolean
 
   constructor(
     submit: (body: QQOfficialMessageParams) => Promise<unknown>,
     renderText: (element: Element) => string,
     upload: (type: 'image' | 'voice', source: string) => Promise<string>,
     voiceEnabled: boolean,
-    markdownEnabled: boolean,
     log?: QQOfficialBotInit['log'],
   ) {
     super()
@@ -245,12 +241,11 @@ class QQOfficialMessageEncoder extends MessageEncoder {
     this.renderText = renderText
     this.upload = upload
     this.voiceEnabled = voiceEnabled
-    this.markdownEnabled = markdownEnabled
     this.log = log
   }
 
   protected async visit(element: Element) {
-    if (element.type === 'qq:markdown' && this.markdownEnabled) {
+    if (element.type === 'qq:markdown') {
       await this.flushText()
       const content = this.renderText(element)
       if (content.trim())
@@ -280,7 +275,7 @@ class QQOfficialMessageEncoder extends MessageEncoder {
         element.children,
         (child) =>
           mediaType(child.type, this.voiceEnabled) != null ||
-          (this.markdownEnabled && child.type === 'qq:markdown'),
+          child.type === 'qq:markdown',
       ).length
     ) {
       await this.render(element.children)

@@ -1,3 +1,4 @@
+import { createPythonRuntime } from '../../../src/core/runtime/python/index.ts'
 import { accountState } from '../../../src/core/module/context/bot-scope.ts'
 import { resolveVoice } from '../../../src/core/message/element/voice-element.ts'
 import { transcribeLastVoice } from './history.ts'
@@ -88,8 +89,9 @@ export const description = '发语音条：把她的话念出来'
 export const tab = 'voice'
 
 export function apply(ctx, config) {
+  const python = createPythonRuntime(ctx)
   const accountResources = accountState(ctx)
-  const edgeInstalled = () => checkEdge(ctx.python)
+  const edgeInstalled = () => checkEdge(python)
   const local = ctx.get('local-scripts')
 
   const isSpeakOptionsBag = (value: unknown): value is SpeakOptions =>
@@ -122,10 +124,10 @@ export function apply(ctx, config) {
       }
       if (voice.engine === 'fish-free' && !voice.fishApiKey) {
         const fishApiKey = await fishPrimary(voice, () => ctx.harness?.get?.('credentials'))
-        return textToSpeech(text, { ...voice, fishApiKey }, ctx.logger, ctx.python, runtime)
+        return textToSpeech(text, { ...voice, fishApiKey }, ctx.logger, python, runtime)
       }
       const http = voice.engine === 'volcano' ? ctx.http : undefined
-      return textToSpeech(text, voice, ctx.logger, ctx.python, {
+      return textToSpeech(text, voice, ctx.logger, python, {
         ...runtime,
         preview: options.preview,
         transport: http?.fetch ? (url, init) => http.fetch(String(url), init) : undefined,
@@ -149,7 +151,7 @@ export function apply(ctx, config) {
     }, ctx.logger),
   )
 
-  registerPanel(ctx, readVoiceConfig, speak, secondary)
+  registerPanel(ctx, readVoiceConfig, speak, secondary, python)
 
   const configured = () => {
     const voice = readVoiceConfig()
@@ -170,7 +172,7 @@ export function apply(ctx, config) {
 }
 
 // 次实例的试听路由由内核挂在 /ext/voice/i/<实例名> 下。
-function registerPanel(ctx, readVoiceConfig, speak, secondary) {
+function registerPanel(ctx, readVoiceConfig, speak, secondary, python) {
   const { server: http } = ctx
   function voiceFromBody(body) {
     const saved = ctx.root.config
@@ -230,7 +232,7 @@ function registerPanel(ctx, readVoiceConfig, speak, secondary) {
     fishBalances(ctx.root.config.voice, () => ctx.harness?.get?.('credentials')),
   )
 
-  ctx.server.post('/voice/install', async () => installEdge(ctx.logger, ctx.python))
+  ctx.server.post('/voice/install', async () => installEdge(ctx.logger, python))
   ctx.server.post(
     '/voice/transcribe-file',
     async (req) => {
@@ -279,7 +281,7 @@ function registerPanel(ctx, readVoiceConfig, speak, secondary) {
         text,
         { engine: process.platform === 'win32' ? 'windows' : 'edge' },
         ctx.logger,
-        ctx.python,
+        python,
       )
       file = r.file
     } catch (error) {
@@ -347,7 +349,7 @@ function registerPanel(ctx, readVoiceConfig, speak, secondary) {
       text,
       system ? { engine: system } : {},
       ctx.logger,
-      ctx.python,
+      python,
     )
     const t = Date.now()
     const spec = s0.resolve({

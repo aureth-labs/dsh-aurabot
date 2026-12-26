@@ -46,7 +46,7 @@ export function registerRevisits(ctx, now = () => Date.now()) {
   function current(plan: Revisit, login?: string) {
     const cfg = ctx.root.config
     const target = targetOfRoom(plan.room)
-    if (!ctx.scope.isActive || !cfg.enabled || cfg.debug || !target || isSandboxBot(target) || ctx.chat.muted(plan.room))
+    if (!ctx.scope.isActive || !cfg.enabled || !target || isSandboxBot(target) || ctx.chat.muted(plan.room))
       return false
     const bot = ctx.bots.get(target.botId, target.platform)
     if (ctx.chat.backgroundScope) {

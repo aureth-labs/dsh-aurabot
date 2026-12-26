@@ -1,0 +1,30 @@
+/* ReviewCard, WorkGrid and the optional price line of ProfileCard. Soft surfaces, no borders. */
+:where(.ab-root) .pfc-price { padding-inline: var(--oa-s1); font-size: var(--oa-fs-md); font-weight: 700; }
+
+:where(.ab-root) .rev { margin: 0; display: flex; flex-direction: column; gap: var(--oa-s3); padding: var(--oa-s4); border-radius: var(--oa-radius-panel); background: var(--oa-soft); }
+:where(.ab-root) .rev-top { display: flex; align-items: center; gap: var(--oa-s3); }
+:where(.ab-root) .rev-who { display: flex; flex-direction: column; flex: 1; min-inline-size: 0; line-height: 1.6; }
+:where(.ab-root) .rev-who strong { font-size: var(--oa-fs-md); font-weight: 700; }
+:where(.ab-root) .rev-who span { font-size: var(--oa-fs-sm); color: var(--oa-muted); }
+:where(.ab-root) .rev-stars { display: inline-flex; gap: 2px; flex: none; }
+:where(.ab-root) .rev-stars svg { color: var(--oa-soft-2); fill: var(--oa-soft-2); }
+:where(.ab-root) .rev-stars svg[data-on] { color: #e0a93d; fill: #e0a93d; }
+:where(.ab-root) .rev-text { margin: 0; line-height: 2; font-size: var(--oa-fs-md); text-wrap: pretty; }
+
+:where(.ab-root) .wg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--oa-s2); }
+:where(.ab-root) .wg-tile, :where(.ab-root) .wg-big {
+  position: relative; display: grid; place-items: center; overflow: hidden; border: 0; padding: 0; color: hsl(var(--h) 40% 100% / 0.85);
+  background: linear-gradient(145deg, hsl(var(--h) 62% 62%), hsl(calc(var(--h) + 45) 58% 44%));
+}
+:where(.ab-root) .wg-tile { aspect-ratio: 1; border-radius: 12px; cursor: pointer; transition: transform 0.35s var(--oa-ease), box-shadow 0.35s var(--oa-ease); }
+:where(.ab-root) .wg-tile:hover { transform: translateY(-2px); box-shadow: 0 10px 24px color-mix(in srgb, var(--oa-text) 16%, transparent); }
+:where(.ab-root) .wg-tile:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+:where(.ab-root) .wg-tile img, :where(.ab-root) .wg-big img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; }
+:where(.ab-root) .wg-cap { position: absolute; inset-inline: 8px; inset-block-end: 8px; padding: 3px 8px; border-radius: 999px; justify-self: start; font-size: var(--oa-fs-sm); font-weight: 600; color: #fff; background: rgb(0 0 0 / 0.28); }
+:where(.ab-root) .wg-big { aspect-ratio: 4 / 3; inline-size: 100%; border-radius: var(--oa-radius-card); }
+:where(.ab-root) .wg-nav { display: flex; align-items: center; justify-content: space-between; inline-size: 100%; color: var(--oa-muted); font-size: var(--oa-fs-md); }
+:where(.ab-root) .wg-step { display: grid; place-items: center; inline-size: 44px; block-size: 44px; border: 0; border-radius: 50%; background: var(--oa-soft); color: var(--oa-text); }
+:where(.ab-root) .wg-step:hover { background: var(--oa-soft-2); }
+:where(.ab-root) .wg-step:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+
+@media (max-width: 640px) { :where(.ab-root) .wg { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

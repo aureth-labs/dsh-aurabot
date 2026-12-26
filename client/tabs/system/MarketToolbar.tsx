@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
 import { navIcon } from '../../core/ui/icons.ts'
+import { useSegmentTrack } from '../../core/ui/ui.ts'
 import React from '../../core/ui/react.ts'
+import { Button } from '../../openaffectui/ui/Button.tsx'
 
 interface ToolbarProps {
-  title: string
-  count: number
   search: ReactNode
   sort?: ReactNode
   refresh: () => void
@@ -14,8 +14,6 @@ interface ToolbarProps {
 }
 
 export function MarketToolbar({
-  title,
-  count,
   search,
   sort,
   refresh,
@@ -25,17 +23,13 @@ export function MarketToolbar({
 }: ToolbarProps) {
   return (
     <div className="ab-market-toolbar">
-      <div className="ab-market-intro">
-        <h2>{title}</h2>
-        <span>共 {count} 项</span>
-      </div>
       <div className="ab-market-tools">
         <div className="ab-market-search">
           {navIcon('M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0ZM16 16l6 6')}
           {search}
         </div>
         {sort}
-        <button
+        <Button variant="plain"
           type="button"
           className="ab-market-refresh"
           title="刷新市场"
@@ -44,11 +38,29 @@ export function MarketToolbar({
           onClick={refresh}
         >
           {loading ? <i className="ab-spin" /> : navIcon('M20 10a8 8 0 1 0-1 7M20 4v6h-6')}
-        </button>
+        </Button>
         {children}
       </div>
     </div>
   )
+}
+
+export function useFileOrder(label: string) {
+  const [sort, setSort] = React.useState('updated')
+  const control = <select aria-label={label + '排序'} value={sort} onChange={e => setSort(e.target.value)}>
+    <option value="updated">最近更新</option>
+    <option value="default">默认排序</option>
+  </select>
+  const timestamp = item => Date.parse(item.updatedAt || '') || 0
+  return { control, order: (rows) => sort === 'updated'
+    ? rows.slice().sort((a, b) => timestamp(b) - timestamp(a)) : rows }
+}
+
+export function MarketDate({ value }: { value?: string }) {
+  if (!value || !Number.isFinite(Date.parse(value))) return null
+  return <time dateTime={value} className="ab-market-meta" title={new Date(value).toLocaleString()}>
+    最后更新于 {new Date(value).toISOString().slice(0, 10)}
+  </time>
 }
 
 interface FilterProps {
@@ -65,20 +77,21 @@ export function MarketFilters({ groups, labels, value, onChange }: FilterProps) 
       if (key) counts.set(key, (counts.get(key) || 0) + 1)
     }
   }
-  if (!counts.size) return null
   const options = [['', groups.length] as const, ...counts]
+  const track = useSegmentTrack(value, !!counts.size, options.map(([key]) => key).join('\n'))
+  if (!counts.size) return null
   const label = (key: string) => {
     if (!key) return '全部'
     return labels && Object.hasOwn(labels, key) ? labels[key] : key
   }
   const name = labels ? '筛选分类' : '筛选标签'
   return (
-    <div className="ab-market-filters" role="group" aria-label={name}>
+    <div ref={track} className="ab-market-filters" role="group" aria-label={name} data-ui="segments" data-sliding>
       {options.map(([key, count]) => (
-        <button type="button" key={key} aria-pressed={value === key} onClick={() => onChange(key)}>
+        <Button variant="plain" type="button" key={key} aria-pressed={value === key} onClick={() => onChange(key)}>
           {label(key)}
           <small>{count}</small>
-        </button>
+        </Button>
       ))}
       <select aria-label={name} value={value} onChange={(e) => onChange(e.target.value)}>
         {options.map(([key, count]) => (

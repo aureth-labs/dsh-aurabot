@@ -1,4 +1,20 @@
+import { instanceSettings, mergePluginSettings } from '../../../src/core/config/plugin-settings.ts'
 import { alternativeConfigured } from '../../../src/core/config/shape/required.ts'
+
+// Use the runtime's snapshot/inheritance rules for both the form and the start guard.
+export function pluginInstanceValues(mod, ext, instance: string) {
+  const fields = mod.settings || []
+  const values = instanceSettings(ext, fields, instance)
+  const row = Array.isArray(ext?.instances)
+    ? ext.instances.find(item => (item?.id ?? item?.name) === instance)
+    : undefined
+  for (const field of fields) {
+    if (field.type !== 'password') continue
+    const flag = field.key + 'Set'
+    if (!Object.hasOwn(row?.config || {}, flag)) delete values[flag]
+  }
+  return mergePluginSettings(mod.defaults || {}, values, fields)
+}
 
 export function fieldVisible(
   field: { when?: Record<string, unknown>; hidden?: boolean; visibleWhen?: string },

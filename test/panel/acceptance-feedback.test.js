@@ -7,7 +7,7 @@ import { cleanupDir } from '../helpers/cleanup.js'
 import { Script } from 'node:vm'
 import { setImmediate as flush } from 'node:timers/promises'
 import { clientBundleText, injectExports } from '../helpers/client-bundle.js'
-import { find, loadPanel, text } from '../helpers/panel-render.js'
+import { find, findAll, loadPanel, text } from '../helpers/panel-render.js'
 import { createBotProfiles } from '../../src/core/store/bot-profiles.ts'
 import { createIdentityDirectory } from '../../src/core/store/identity.ts'
 import { startDatabase } from '../../packages/modules/database/engine.ts'
@@ -144,7 +144,7 @@ test('bot_profile 持久化表：仅在线且资料变化时写库，离线仍�
   assert.deepEqual(await engine2.service.get('bot_profile', { instance: 'adapter-onebot' }), [])
 })
 
-test('概览多机器人轮播支持左右拨动拖拽、滚轮与方向键切换', () => {
+test('首页汇总全部机器人，切换页面不展示单个账号和当前时间', () => {
   const { render, env } = loadPanel(['Overview'])
   env.AbortController = class {
     constructor() {
@@ -186,62 +186,16 @@ test('概览多机器人轮播支持左右拨动拖拽、滚轮与方向键切�
         enabled: true,
       },
     ],
-    stats: {},
+    stats: { received: 12, sent: 8, totalReceived: 625, totalSent: 432 },
     modules: [],
   }
   const draw = () =>
     render('Overview', { st, go() {}, runState: { cls: 'ok', text: '在线' }, toggleRuntime() {} })
       .tree
   const firstTree = draw()
-  const lead = find(firstTree, (node) => node.props?.className === 'ab-stage-lead')
-  assert.equal(lead.props['data-swipeable'], true)
-  assert.match(text(firstTree), /鱼一号/)
-
-  lead.props.onPointerDown({
-    pointerId: 1,
-    pointerType: 'touch',
-    button: 0,
-    clientX: 200,
-    clientY: 50,
-    target: {},
-  })
-  lead.props.onPointerMove({
-    pointerId: 1,
-    clientX: 120,
-    clientY: 52,
-    currentTarget: { setPointerCapture() {} },
-  })
-  lead.props.onPointerUp({
-    pointerId: 1,
-    clientX: 110,
-    clientY: 52,
-    currentTarget: { releasePointerCapture() {} },
-  })
-  const secondTree = draw()
-  assert.match(text(secondTree), /鱼二号/)
-
-  const lead2 = find(secondTree, (node) => node.props?.className === 'ab-stage-lead')
-  lead2.props.onPointerDown({
-    pointerId: 2,
-    pointerType: 'mouse',
-    button: 0,
-    clientX: 100,
-    clientY: 50,
-    target: {},
-  })
-  lead2.props.onPointerMove({
-    pointerId: 2,
-    clientX: 170,
-    clientY: 51,
-    currentTarget: { setPointerCapture() {} },
-  })
-  lead2.props.onPointerUp({
-    pointerId: 2,
-    clientX: 180,
-    clientY: 51,
-    currentTarget: { releasePointerCapture() {} },
-  })
-  assert.match(text(draw()), /鱼一号/)
+  const quote = find(firstTree, node => node.type === 'blockquote')
+  assert.match(text(quote), /共收到.*625.*发出.*432/)
+  assert.doesNotMatch(text(firstTree), /鱼一号|鱼二号|今天|下一个机器人/)
 })
 
 test('平台机器人页面展示机器人头像；侧边栏切页不自动收起且按钮位于左上角', async () => {
@@ -329,9 +283,54 @@ test('平台机器人页面展示机器人头像；侧边栏切页不自动收�
     null,
   )
   const toggleBtn = find(firstNav, (node) => node.props?.className === 'v2-sidebar-toggle')
-  assert.ok(toggleBtn, '左上角应有侧边栏收起/展开按钮')
-  toggleBtn.props.onClick()
-  assert.equal(find(drawNav(tabs[2]), (node) => node.type === 'nav').props['data-collapsed'], true)
+  assert.equal(toggleBtn, null, '桌面导航不再显示收起按钮')
+})
+
+test('配置侧栏按保存的混排顺序渲染，新适配器在末尾且只有独立页面和分组有图标', () => {
+  const { render, env } = loadPanel(['NavBar'])
+  env.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  env.window.addEventListener = () => {}
+  env.window.removeEventListener = () => {}
+  env.ResizeObserver = class { observe() {} disconnect() {} }
+  const tabs = [
+    { id: 'database', label: '数据库' },
+    { id: 'global', label: '全局设置' },
+    { id: 'ext:adapter-qq-official', ext: 'adapter-qq-official', label: 'QQ 官方开放平台' },
+    { id: 'mood', label: '心情' },
+    { id: 'browser', label: '浏览器' },
+    { id: 'ext:ffmpeg', ext: 'ffmpeg', label: 'FFmpeg' },
+    { id: 'voice', label: '语音' },
+    { id: 'market', label: '插件市场' },
+    { id: 'modules', label: '依赖管理' },
+    { id: 'backup', label: '备份' },
+  ]
+  const tree = {
+    rootId: 'root', revision: 1,
+    groups: [
+      { id: 'root', parentId: null, label: '全局设置', enabled: true, order: 0 },
+      { id: 'folder', parentId: 'root', label: '自定义分组', enabled: true, order: 1 },
+    ],
+    instances: [
+      { id: 'last', groupId: 'root', moduleId: 'adapter-qq-official', order: 4 },
+      { id: 'third', groupId: 'root', moduleId: 'mood', order: 3 },
+      { id: 'second', groupId: 'root', moduleId: 'ffmpeg', order: 2 },
+      { id: 'first', groupId: 'root', moduleId: 'browser', order: 0 },
+      { id: 'nested', groupId: 'folder', moduleId: 'voice', order: 0 },
+    ],
+  }
+  const nav = render('NavBar', {
+    tabs, cur: tabs[1], go() {}, mods: [], mark: () => null, canvas: { tree, dirty: new Set() },
+  }).tree
+  const entries = find(nav, n => n.props?.className === 'canvas-entries')
+  const links = findAll(entries, n => n.props?.['data-tab'])
+  const icon = n => find(n, el => el.props?.className === 'v2-symbol')
+  assert.deepEqual(links.map(n => n.props['data-tab']), [
+    'global', 'browser', 'folder:folder', 'voice', 'ext:ffmpeg', 'mood', 'ext:adapter-qq-official',
+  ])
+  assert.deepEqual(links.filter(icon).map(n => n.props['data-tab']), ['folder:folder'])
+  assert.ok(icon(find(nav, n => n.props?.['data-tab'] === 'database')))
+  const menu = findAll(nav, n => ['backup', 'market', 'modules'].includes(n.props?.['data-tab']))
+  assert.deepEqual(menu.map(n => n.props['data-tab']), ['backup', 'market', 'modules'])
 })
 
 test('侧栏等待分组展开，只在当前入口超出视口时滚动导航列表', () => {
@@ -363,7 +362,7 @@ test('侧栏等待分组展开，只在当前入口超出视口时滚动导航�
   assert.ok(scroll.scrollTop <= after - 60)
 })
 
-test('沙盒适配器在前端隐藏、市场页去掉模块市场大标题、保存提示置顶且停用提示在使用说明上方', async () => {
+test('首页对话隐藏内部适配器、市场页去掉模块市场大标题、保存提示置顶且停用提示在使用说明上方', async () => {
   let slots = []
   let cursor = 0
   let runningEffects = false
@@ -422,7 +421,10 @@ test('沙盒适配器在前端隐藏、市场页去掉模块市场大标题、�
     configRevision: 1,
     version: '2.0.0',
     controls: { enabled: true, debug: false, safeMode: false },
-    connections: [],
+    connections: [
+      { instanceId: 'adapter-sandbox', id: 'home', platform: 'sandbox', selfId: 'local', status: 'online' },
+      { instanceId: 'adapter-qq-official', id: 'real', platform: 'qq', selfId: '123', status: 'online' },
+    ],
     modulesReady: true,
     navigationRevision: 1,
     modules: [
@@ -469,7 +471,7 @@ test('沙盒适配器在前端隐藏、市场页去掉模块市场大标题、�
   const statePayload = {
     ok: true,
     config: configPayload.config,
-    connections: [],
+    connections: boot.connections,
     personas: [{ id: 'dafeiyu', name: '大肥鱼', tags: [] }],
     persona: { current: 'dafeiyu', dataOwner: 'dafeiyu' },
     modules: boot.modules,
@@ -497,7 +499,7 @@ test('沙盒适配器在前端隐藏、市场页去掉模块市场大标题、�
           ? statePayload
           : url.includes('/panel/config')
             ? configPayload
-            : { ok: true, list: [], items: [], entries: [], personas: [], connections: [] }
+            : { ok: true, list: [], items: [], entries: [], personas: [], connections: boot.connections }
       return { ok: true, status: 200, json: async () => payload }
     },
     window: {
@@ -580,13 +582,8 @@ test('沙盒适配器在前端隐藏、市场页去掉模块市场大标题、�
   await flush()
   await flush()
   const marketTree = drawPage()
-  const sandboxExtBtn = find(
-    marketTree,
-    (node) => node.props?.['data-tab'] === 'ext:adapter-sandbox',
-  )
-  assert.equal(sandboxExtBtn, null, '前端不应展示 adapter-sandbox 配置入口')
   assert.equal(find(marketTree, node => node.props?.['data-tab'] === 'page:/sandbox'), null)
-  assert.ok(find(marketTree, node => node.props?.['data-tab'] === 'messages'), '实时消息独立显示，沙盒默认收纳')
+  assert.ok(find(marketTree, node => node.props?.['data-tab'] === 'messages'), '实时消息独立显示')
 
   const viewHeading = find(marketTree, (node) => node.props?.className === 'ab-view-heading')
   assert.equal(viewHeading, null, '市场页不应渲染「模块市场」大标题')
@@ -594,23 +591,16 @@ test('沙盒适配器在前端隐藏、市场页去掉模块市场大标题、�
   assert.match(content, /插件市场/)
   assert.match(content, /人格市场/)
 
-  find(marketTree, node => node.props?.['data-tab'] === 'archive').props.onClick()
-  await flush()
-  const archive = drawPage()
-  const sandbox = find(archive, node => node.props?.title === '打开 聊天沙盒')
-  assert.ok(sandbox, '默认收纳的沙盒应能从收纳箱直接打开')
-  sandbox.props.onClick()
-  await flush()
-  assert.ok(find(drawPage(), node => node.props?.['data-page'] === 'ext:adapter-sandbox'))
-  const card = find(archive, node => node.props?.className === 'ab-archive-card' && text(node).includes('聊天沙盒'))
-  find(card, node => node.props?.title?.startsWith('移出收纳箱')).props.onClick()
-  await flush()
-  assert.ok(find(drawPage(), node => node.props?.['data-tab'] === 'ext:adapter-sandbox'), '移出后保留独立入口')
+  assert.equal(find(marketTree, node => node.props?.['data-tab'] === 'archive'), null)
+  assert.equal(find(marketTree, node => node.props?.['data-tab'] === 'ext:adapter-sandbox'), null)
+  assert.doesNotMatch(content, /聊天沙盒|打开独立沙盒/)
   find(marketTree, node => node.props?.['data-tab'] === 'messages').props.onClick()
   await flush()
   const messages = drawPage()
+  assert.equal(find(messages, node => node.props?.['data-page'])?.props['data-page'], 'messages')
   assert.equal(find(messages, node => node.type === 'iframe'), null)
-  assert.match(text(messages), /消息列表/)
+  assert.match(text(find(messages, node => node.props?.className === 'friend-list')), /消息列表.*1 个机器人/s)
+  assert.ok(find(messages, node => node.props?.['data-tour-action'] === 'add-bot'))
 
   assert.equal(find(marketTree, node => node.props?.['data-tab'] === 'ext:group-roles'), null)
   assert.ok(find(marketTree, node => node.props?.['data-tab'] === 'logs'))
@@ -650,14 +640,10 @@ test('沙盒适配器在前端隐藏、市场页去掉模块市场大标题、�
   assert.ok(usageIdx > disabledIdx, '插件已停用提示应位于使用说明上方')
 })
 
-test('概览最近动态高度自适应、关闭机器人总开关弹二级确认、脚本优先定位 Harness Node 运行时', async () => {
+test('概览去除重复卡片、关闭机器人总开关弹二级确认、脚本优先定位 Harness Node 运行时', async () => {
   const { readFileSync } = await import('node:fs')
   const overviewPanel = readFileSync(
     new URL('../../client/tabs/overview/Panel.tsx', import.meta.url),
-    'utf8',
-  )
-  const overviewCss = readFileSync(
-    new URL('../../client/tabs/overview/panel.css', import.meta.url),
     'utf8',
   )
   const shellPanel = readFileSync(new URL('../../client/shell/Panel.tsx', import.meta.url), 'utf8')
@@ -667,13 +653,9 @@ test('概览最近动态高度自适应、关闭机器人总开关弹二级确�
   )
   const pkgJson = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
 
-  assert.doesNotMatch(overviewPanel, /maxHeight:\s*240/, '概览最近动态不应再写死 maxHeight: 240')
-  assert.match(overviewPanel, /ab-ov-logs-card/, '最近动态卡片应带自适应高度类名')
-  assert.match(
-    overviewCss,
-    /\.ab-bento-logs\s*\{[\s\S]*flex-direction:column/,
-    '最近动态网格列应启用纵向伸缩',
-  )
+  assert.doesNotMatch(overviewPanel, /<RecentLogs|<ManageTools|<DebugChat/)
+  assert.match(overviewPanel, /<h3>版本更新<\/h3>[\s\S]*机器人账号与心情/)
+  assert.doesNotMatch(overviewPanel, /compact-accounts|ab-ov-bot-pager/)
   assert.match(shellPanel, /确认关闭机器人总开关吗？/, '关闭机器人总开关前应弹出二级确认框')
   assert.match(shellPanel, /取消定时任务并停止模型调用/)
   assert.match(apiTs, /'@local'/, '内置插件目录软链迁移应兼容旧 @local 映射')

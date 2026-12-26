@@ -1,4 +1,5 @@
 import React from './ui/react.ts'
+import { Button } from '../openaffectui/ui/Button.tsx'
 import { useEffect, useRef, useState } from './ui/react.ts'
 
 export function MoreApps({
@@ -137,10 +138,10 @@ export function MoreApps({
       {entry ? (
         <>
           {entry}
-          <button
+          <Button variant="plain"
             className="v2-more-toggle"
             type="button"
-            ref={trigger}
+            buttonRef={trigger}
             title="更多应用"
             aria-label="更多应用"
             aria-expanded={open}
@@ -159,13 +160,13 @@ export function MoreApps({
             >
               <path d="m6 3.5 4.5 4.5L6 12.5" />
             </svg>
-          </button>
+          </Button>
         </>
       ) : (
         <div className="v2-item">
-          <button
+          <Button variant="plain"
             type="button"
-            ref={trigger}
+            buttonRef={trigger}
             data-tab="more"
             title={label}
             aria-label={label}
@@ -196,7 +197,7 @@ export function MoreApps({
                 <path d="m6 3.5 4.5 4.5L6 12.5" />
               </svg>
             </span>
-          </button>
+          </Button>
         </div>
       )}
       <div

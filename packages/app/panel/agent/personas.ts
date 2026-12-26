@@ -63,6 +63,7 @@ export function registerPersonaRoutes({
     const q = query(req)
     const buf = lookImage(savedLookId(q.id), q.imageId)
     if (!buf) {
+      if (q.avatar === '1') return send(res, 204, '')
       send(res, 404, { ok: false, message: '还没有人设图' })
       return
     }
@@ -327,18 +328,17 @@ export function registerPersonaRoutes({
       }
     }
     bridge.refresh()
-    const extraMsg = lookImport?.imported ? `，已自动下载 ${lookImport.imported} 张人设图` : ''
     return {
       ok: true,
       persona: p,
       look: readLook(p.id),
       ...(lookImport ? { lookImport } : {}),
-      message: `人格已保存${extraMsg}，下一轮起生效`,
+      message: '保存成功',
     }
   })
   route('/persona/delete', async (req, res) => {
     if (!personaPost(req, res)) return
-    const { id, successor } = await readBody(req)
+    const { id } = await readBody(req)
     if (typeof id !== 'string' || !id || safeId(id) !== id || !readPersona(id))
       return { ok: false, message: '没有这个人格' }
     const others = listPersonas().filter(p => p.id !== id)
@@ -346,17 +346,15 @@ export function registerPersonaRoutes({
     const cfg = getConfig()
     const settings = cfg.ext?.persona
     const references = (value: unknown) => typeof value === 'string' && value.trim() === id
+    if (Object.values(cfg.adapterChat ?? {}).some((row: { personaId?: string }) => references(row?.personaId)))
+      return { ok: false, message: '这张卡仍被适配器使用，请先在对应机器人的对话设置中更换人格卡' }
     // 冻结的分组和已关闭的实例也要能在重新启用时找到原来的人格卡。
     if (references(settings?.personaId) || (Array.isArray(settings?.instances) &&
         settings.instances.some(row => references(row?.config?.personaId))))
       return { ok: false, message: '这张卡仍被人格插件使用，请先在对应分组更换人格卡' }
     if (usesPersona(id)) return { ok: false, message: '运行中的分组策略正在使用这张卡，请先更换人格卡' }
+    if (id === safeId(cfg.persona.current)) return { ok: false, message: '默认人格不能删除，请先切换默认人格' }
 
-    if (id === safeId(cfg.persona.current)) {
-      if (!others.some(p => p.id === successor)) return { ok: false, message: '请先选择其他默认人格' }
-      if (hub.busy()) return { ok: false, message: '请等当前回复结束再切换人格' }
-      setConfig({ ...cfg, persona: { ...cfg.persona, current: successor } })
-    }
     deletePersona(id)
     return { ok: true, list: listPersonas(), current: getConfig().persona.current }
   })
@@ -369,7 +367,7 @@ export function registerPersonaRoutes({
       return { ok: false, message: '她正在回复或在忙后台的事，等这一轮结束再切' }
     setConfig({ ...getConfig(), persona: { ...getConfig().persona, current: id } })
     log.info(`切换人格 → ${id}`)
-    return { ok: true, current: id, message: '切换好了，下一轮回复起生效' }
+    return { ok: true, current: id, message: '已切换默认人格' }
   })
 
   route('/persona/polish', async (req) => {

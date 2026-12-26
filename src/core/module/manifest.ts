@@ -4,6 +4,8 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { validDependencies, type Dependencies } from './dependency-declaration.ts'
 import type { SettingsField } from '../config/shape/schema.ts'
 
+import { validPluginLinks } from './market/requirements.ts'
+
 export interface ModuleManifest {
   configSections?: Array<{ title: string; fields: string[] }>
   settings: SettingsField[]
@@ -31,6 +33,7 @@ export interface ModuleManifest {
   inject: Dependencies
   provides?: string[]
   requires: string[]
+  requiredPlugins?: string[]
   panel: string
 
   reloadOnConfig: boolean
@@ -116,6 +119,8 @@ export function readManifest(dir: string, options: { id?: string } = {}): Manife
   const entry = entryOf(dir)
 
   if (pkg && aurabot) {
+    if (!validPluginLinks(aurabot.requiredPlugins))
+      return { manifest: null, invalidDeclaration: true, error: 'aurabot.requiredPlugins 需要 GitHub 仓库或 package.json 的 HTTPS 链接数组' }
     for (const flag of ['reusable', 'scoped']) {
       if (Object.hasOwn(aurabot, flag) && typeof aurabot[flag] !== 'boolean')
         return { manifest: null, invalidDeclaration: true, error: 'aurabot.' + flag + ' 必须为布尔值' }
@@ -147,6 +152,7 @@ export function readManifest(dir: string, options: { id?: string } = {}): Manife
       api: Number(aurabot.api ?? 2) || 2,
       provides: strings(aurabot.provides),
       requires: strings(aurabot.requires),
+      ...(aurabot.requiredPlugins && { requiredPlugins: aurabot.requiredPlugins }),
       inject: validDependencies(aurabot.inject) ? aurabot.inject : strings(aurabot.inject),
       configSections: Array.isArray(aurabot.configSections)
         ? aurabot.configSections.filter(

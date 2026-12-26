@@ -7,7 +7,7 @@ export function createOwnerPairing(
   get: () => AurabotConfig,
   save: (next: AurabotConfig) => unknown,
 ) {
-  const pending = new Map<string, { code: string; expires: number }>()
+  const pending = new Map<string, { code: string; expires: number; platform: string; botId: string }>()
   const scope = (platform: string, bot: string, self: string) =>
     JSON.stringify([platform, bot, self])
   const bound = (platform: string, bot: string) =>
@@ -20,8 +20,11 @@ export function createOwnerPairing(
         code: 'AB-' + randomBytes(10).toString('hex'),
         expires: Date.now() + 5 * 60_000,
       }
-      pending.set(scope(platform, bot, self), entry)
+      pending.set(scope(platform, bot, self), { ...entry, platform, botId: bot })
       return entry
+    },
+    revoke(matches: (account: { platform: string; botId: string }) => boolean) {
+      for (const [key, account] of pending) if (matches(account)) pending.delete(key)
     },
     redeem(platform: string, botId: string, self: string, userId: string, code: string) {
       const key = scope(platform, botId, self)

@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
 import { navIcon } from '../../core/ui/icons.ts'
 import React, { useEffect, useRef, useState } from '../../core/ui/react.ts'
+import { Button } from '../../openaffectui/ui/Button.tsx'
 
-const PAGE_SIZE = 30
+const PAGE_SIZE = 24
 
 function pageNumbers(page: number, total: number) {
   if (total <= 6) return Array.from({ length: total }, (_, i) => i + 1)
@@ -40,13 +41,13 @@ export function PluginGrid<T>({ items, card }: GridProps<T>) {
       ref={above ? top : undefined}
       tabIndex={-1}
     >
-      <button type="button" aria-label="上一页" disabled={page === 1} onClick={() => changePage(page - 1)}>
+      <Button variant="plain" type="button" aria-label="上一页" disabled={page === 1} onClick={() => changePage(page - 1)}>
         {navIcon('M15 5l-7 7 7 7')}
-      </button>
+      </Button>
       {pageNumbers(page, total).map((n, i) => n === null ? (
         <span key={'gap-' + i} aria-hidden="true">…</span>
       ) : (
-        <button
+        <Button variant="plain"
           key={n}
           type="button"
           aria-label={'第 ' + n + ' 页'}
@@ -54,11 +55,11 @@ export function PluginGrid<T>({ items, card }: GridProps<T>) {
           onClick={() => changePage(n)}
         >
           {n}
-        </button>
+        </Button>
       ))}
-      <button type="button" aria-label="下一页" disabled={page === total} onClick={() => changePage(page + 1)}>
+      <Button variant="plain" type="button" aria-label="下一页" disabled={page === total} onClick={() => changePage(page + 1)}>
         {navIcon('M9 5l7 7-7 7')}
-      </button>
+      </Button>
     </nav>
   )
 

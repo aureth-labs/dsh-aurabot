@@ -82,7 +82,7 @@ test('后台思考与主动私聊按调用分组选择账号、聊天、人格�
   }, {})
   const tree = canvasTree({ type: 'add', label: '工作', parentId: canvasTree().rootId }, canvasTree().revision)
   const groupId = tree.groups.find(row => row.label === '工作').id
-  for (const row of tree.instances.filter(row => row.instance === 'work' || ['filter', 'purpose', name].includes(row.moduleId)))
+  for (const row of tree.instances.filter(row => row.instance === 'work' || ['filter', name].includes(row.moduleId)))
     canvasTree({ type: 'move', id: row.id, groupId }, canvasTree().revision)
   const app = (await import('../../packages/app/index.ts')).apply(fake.ctx)
   await app.ready
@@ -128,7 +128,8 @@ test('后台思考与主动私聊按调用分组选择账号、聊天、人格�
   const purpose = app.modules.use('purpose', name)
   const select = () => purpose.select(target)
   const future = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10) + ' 12:00'
-  const reminder = select().addReminder(future, '工作区私聊提醒')
+  // 主动私聊固定在根。子组权限变化不影响根提醒，工作组仍须丢弃迟到的答复。
+  const reminder = select().addReminder(future, '根私聊提醒')
   assert.equal(reminder.ok, true, JSON.stringify(reminder))
   assert.equal(select().reminders()[0].id, reminder.id)
   const late = invoke('draft', '迟到的草稿')
@@ -138,7 +139,7 @@ test('后台思考与主动私聊按调用分组选择账号、聊天、人格�
   resume.resolve()
   const stale = await late
   assert.equal(stale.result?.ok, false, JSON.stringify(stale))
-  assert.equal(select(), undefined)
+  assert.equal(select().reminders()[0].id, reminder.id)
   const before = fake.turns.length
   assert.match((await invoke('think', '已撤权')).error, /分组|范围/)
   assert.equal((await invoke('draft', '已撤权')).result.ok, false)
@@ -146,9 +147,11 @@ test('后台思考与主动私聊按调用分组选择账号、聊天、人格�
   app.setConfig(cfg)
   assert.equal(select().reminders()[0].id, reminder.id)
   app.modules.stop('chat@work')
-  assert.equal(select(), undefined)
+  assert.equal(select().reminders()[0].id, reminder.id)
   assert.equal(app.hub.backgroundScope(target)?.chat, 'chat')
   assert.equal((await invoke('draft', '停用工作聊天')).result.ok, false)
   assert.equal(fake.turns.length, before)
+  app.modules.stop('chat')
+  assert.equal(select(), undefined)
   assert.equal(mock.calls.some(row => row.action === 'send_private_msg'), false)
 })

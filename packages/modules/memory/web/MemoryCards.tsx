@@ -1,4 +1,5 @@
 import React from '../../../../client/core/ui/react.ts'
+import { AreaControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
 import { useState, useEffect } from '../../../../client/core/ui/react.ts'
 import { usePersonApi } from './person-api.ts'
 import { Btn } from '../../../../client/core/ui/ui.ts'
@@ -29,7 +30,7 @@ function StyleEditor({ k, label, list, toast, onSaved }) {
           </Btn>
         ) : null}
       </div>
-      <textarea
+      <AreaControl
         className="ab-textarea"
         style={{ minHeight: 50, fontFamily: 'inherit' }}
         value={text}
@@ -67,7 +68,7 @@ function InsightCard({ p, toast, onSaved, style }) {
           </Btn>
         ) : null}
       </div>
-      <textarea
+      <AreaControl
         className="ab-textarea"
         style={{ minHeight: 70, fontFamily: 'inherit' }}
         value={text}

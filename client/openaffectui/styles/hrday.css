@@ -1,0 +1,26 @@
+:where(.ab-root) .hrday { margin: 0; display: flex; flex-direction: column; gap: var(--oa-s2); inline-size: 100%; }
+:where(.ab-root) .hrday-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--oa-s3); flex-wrap: wrap; }
+:where(.ab-root) .hrday-title { font-weight: 500; }
+:where(.ab-root) .hrday-read { color: var(--oa-muted); font-size: var(--oa-fs-sm); font-variant-numeric: tabular-nums; min-block-size: 1.4em; }
+:where(.ab-root) .hrday-svg { inline-size: 100%; block-size: auto; display: block; touch-action: pan-y; }
+:where(.ab-root) .hrday-night { fill: color-mix(in srgb, var(--oa-text) 7%, transparent); background: color-mix(in srgb, var(--oa-text) 7%, transparent); }
+:where(.ab-root) .hrday-sleep { fill: var(--oa-accent); }
+:where(.ab-root) .hrday-light { opacity: 0.14; }
+:where(.ab-root) .hrday-rem { opacity: 0.22; }
+:where(.ab-root) .hrday-deep { opacity: 0.32; }
+:where(.ab-root) .hrday-grid { stroke: color-mix(in srgb, var(--oa-text) 9%, transparent); stroke-width: 1; }
+:where(.ab-root) .hrday-tick { fill: var(--oa-muted); font-size: 11px; font-family: var(--oa-font); }
+:where(.ab-root) .hrday-line { fill: none; stroke: var(--oa-accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+:where(.ab-root) .hrday-dot { fill: var(--oa-accent); }
+:where(.ab-root) .hrday-raw { fill: var(--oa-accent); opacity: 0.3; }
+:where(.ab-root) .hrday-band { fill: color-mix(in srgb, var(--oa-accent) 10%, transparent); }
+:where(.ab-root) .hrday-note { margin: 0; color: var(--oa-muted); font-size: var(--oa-fs-sm); }
+:where(.ab-root) .hrday-guide { stroke: color-mix(in srgb, var(--oa-text) 25%, transparent); stroke-width: 1; }
+:where(.ab-root) .hrday-mark { fill: var(--oa-panel); stroke: var(--oa-accent); stroke-width: 2.5; }
+:where(.ab-root) .hrday-empty { fill: var(--oa-muted); font-size: 13px; font-family: var(--oa-font); }
+:where(.ab-root) .hrday-legend { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--oa-s4); color: var(--oa-muted); font-size: var(--oa-fs-sm); }
+:where(.ab-root) .hrday-legend li { display: inline-flex; align-items: center; gap: var(--oa-s2); }
+:where(.ab-root) .hrday-sw { display: inline-block; inline-size: 14px; block-size: 14px; border-radius: 4px; }
+:where(.ab-root) .hrday-sw.hrday-night { background: color-mix(in srgb, var(--oa-text) 12%, transparent); }
+:where(.ab-root) .hrday-sw.hrday-sleep { background: var(--oa-accent); opacity: 0.32; }
+:where(.ab-root) .hrday-sw.hrday-band { background: color-mix(in srgb, var(--oa-accent) 22%, transparent); }

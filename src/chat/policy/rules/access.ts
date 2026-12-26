@@ -21,35 +21,17 @@ export function checkAllowed(cfg, msg) {
       userId: String(msg.userId || ''),
     },
   )
-  if (
-    msg.kind !== 'private' &&
-    cfg.group?.disabledGroups?.includes(String(msg.groupId || msg.channelId))
-  )
-    return { allowed: false, reason: '群响应已关闭' }
   return { allowed, reason: allowed ? '允许响应' : '会话限制' }
 }
 
 export function groupResponseMode(cfg, groupId, where?) {
   const id = String(groupId)
   if (!checkAllowed(cfg, { ...where, kind: 'group', groupId: id }).allowed) return 'off'
-  return (cfg.group?.moduleOnlyGroups || []).map(String).includes(id) ? 'modules' : 'chat'
+  return 'chat'
 }
 export const GROUP_RESPONSE_LABELS = {
   off: '不响应群消息',
-  modules: '仅模块',
   chat: '允许 AI 聊天',
-}
-
-export function shouldObserveGroup(cfg, msg) {
-  return (
-    cfg.enabled === true &&
-    !cfg.debug &&
-    cfg.memory?.enabled === true &&
-    msg.kind === 'group' &&
-    !checkAllowed(cfg, msg).allowed &&
-    Array.isArray(cfg.memory.passiveGroups) &&
-    cfg.memory.passiveGroups.includes(String(msg.groupId))
-  )
 }
 
 export const GROUP_OWNER_TOOLS = ['off', 'owner', 'members']
@@ -58,8 +40,6 @@ export function groupOwnerTools(cfg, chat) {
   if (!chat || chat.kind !== 'group') return 'off'
   const mode = cfg?.group?.ownerTools
   if (mode !== 'owner' && mode !== 'members') return 'off'
-  const list = (cfg?.group?.ownerToolsGroups || []).map(String).filter(Boolean)
-  if (list.length && !list.includes(String(chat.groupId || ''))) return 'off'
   return mode
 }
 

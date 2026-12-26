@@ -1,3 +1,4 @@
+import { panelElement } from '../helpers/client-bundle.js'
 import { dialogDocument } from '../helpers/dialog-document.js'
 
 import { test } from 'node:test'
@@ -39,7 +40,7 @@ function loadPanel(routes) {
     useContext: (context) => context.value,
     Component: class {},
     Fragment: 'fragment',
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    createElement: panelElement,
     useState: (initial) => {
       const i = hook++
       if (!(i in state)) state[i] = typeof initial === 'function' ? initial() : initial

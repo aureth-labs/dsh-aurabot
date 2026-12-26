@@ -57,7 +57,10 @@ main { overflow:hidden }
 .ab-feed .friend-view { height: 100%; border: 0; border-radius: 0 }
 .ab-feed .chat-pan > header { padding-block: 8px }
 .ab-feed .message[hidden] { display: none }
-.ab-feed .message { content-visibility: auto; contain-intrinsic-size: auto 84px }
+.ab-feed .friend-body[hidden] { display:none }
+#filter-summary:not([hidden]) { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:4px 10px; color:var(--dim); font-size:12px }
+#filter-summary button { flex:none; min-height:32px; font-size:12px; background:transparent; color:var(--accent) }
+.ab-feed .message:not(:nth-last-child(-n+6)) { content-visibility: auto; contain-intrinsic-size: auto 84px }
 .ab-feed .message .feed-sender { align-items:center }
 .ab-feed .message .quote-action { min-height: 22px; padding: 0 5px }
 .ab-feed .message .bubble img[role=button] { cursor: zoom-in }
@@ -69,15 +72,20 @@ main { overflow:hidden }
 .ab-feed #add-user { min-height: 30px; font-size: 12px; border: 1px solid var(--line) }
 .ab-feed #latest, .ab-feed #earlier { padding: 4px 10px; align-self: center; font-size: 12px; color: var(--accent) }
 #log { overflow-anchor:auto }
+#log:not(:has(.message:not([hidden])))::after { content:"还没有消息"; display:block; padding-block:20px; text-align:center; color:var(--dim); font-size:13px }
+#log[data-filtered=true]:not(:has(.message:not([hidden])))::after { content:"当前会话没有匹配的消息" }
+.ab-feed[data-compact=true] main { padding-inline:10px }
+.ab-feed[data-compact=true] #log { margin-inline:-10px }
 #log .feed-bubble:has(img:only-child) { padding: 4px }
 #log .feed-bubble img { max-width: min(100%, 300px); vertical-align: middle }
 #log .feed-bubble a { overflow-wrap: anywhere }
-#status { white-space: nowrap }
+#status { max-width:45%; text-align:end; overflow-wrap:anywhere }
 .quote-action { min-height:24px; padding:1px 5px; color:var(--accent); background:transparent; font-size:12px }
 .at { color:var(--accent); font-weight:650 }
 blockquote,#reply { margin:0 0 4px; padding:4px 10px; border-inline-start:3px solid var(--accent); background:var(--bg); border-radius:4px; color:var(--dim); font-size:13px }
 blockquote strong { display:block; color:var(--accent) }
 #reply:not([hidden]) { display:flex; align-items:center; justify-content:space-between }
+#reply span { min-width:0; text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
 #reply button { min-height:28px; padding:0 8px; background:transparent; color:var(--fg) }
 #suggestions { max-height:min(28vh,220px); overflow:auto; border:1px solid var(--line); border-radius:12px; padding:6px; background:var(--card) }
 #suggestions button { display:block; width:100%; text-align:start; background:transparent; color:var(--fg) }
@@ -94,6 +102,7 @@ blockquote strong { display:block; color:var(--accent) }
 
 .message-menu { position:fixed; z-index:8; display:grid; min-width:142px; padding:5px; background:var(--ab-card); border:1px solid var(--line); border-radius:12px; box-shadow:0 5px 18px #0003 }
 .message-menu button { text-align:start; background:transparent; color:inherit; padding:7px 14px }
+.message-menu button[data-confirm] { color:var(--ab-err, #e76e7a) }
 .message-menu button:hover,.message-menu button:focus-visible { background:var(--ab-accent-wash); color:var(--accent) }
 .voice-player button::before { content:''; display:inline-block; border:6px solid transparent; border-right:0; border-left:10px solid currentColor; margin-left:2px }
 .voice-player button[data-playing=true]::before { width:4px; height:12px; border:solid currentColor; border-width:0 3px; margin:0 }

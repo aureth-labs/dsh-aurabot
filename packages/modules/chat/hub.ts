@@ -85,6 +85,7 @@ export function createHub({
   contextProviders,
   promptBlocks = (_kind: string): any[] => [],
   onActivity,
+  onThinking,
   memoryScore,
   chatPace,
   clearMute,
@@ -206,7 +207,7 @@ export function createHub({
     if (disposed) throw disposedError()
   }
 
-  const turnGuard = createTurnState({ getConfig, log, map, assertActive })
+  const turnGuard = createTurnState({ getConfig, log, map, assertActive, onThinking })
   const { busy, running, groupChatAllowed, checkTurn, isBusy } = turnGuard
 
   const { setOutboundGuard, wantsOutbound, passOutbound, settleOutbound } = createOutboundGuard({
@@ -599,6 +600,7 @@ export function createHub({
   } = sessions
 
   const deliverMod = createDeliver({
+    recordReview: chatLog.recordReview,
     botOf,
     canRenderVoice: tts?.canRender,
     authorityOf: (scope,message) => services?.('session-authority')?.read(scope,message),
@@ -859,6 +861,7 @@ export function createHub({
       proactiveFromChatLog,
       deliveryKey: chatLog.deliveryKey,
       deliveryCorrection: chatLog.deliveryCorrection,
+      pendingReview: chatLog.pendingReview,
       proactiveLogAt,
       outputSources,
     },

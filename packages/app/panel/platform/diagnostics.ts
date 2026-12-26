@@ -42,7 +42,7 @@ export function registerDiagnostics({ http, getConfig, connections, mods, hub, r
     const { target } = await readBody(req)
     const cfg = getConfig()
     if (!cfg.enabled) return { ok: false, message: '先打开总开关' }
-    if (cfg.debug) return { ok: false, message: '调试模式下不会发送自测消息' }
+    if (cfg.debug) return { ok: false, message: '调试对话仅记录回复，不会向平台发送' }
     const accounts = connections()
     const destination = onlineOwnerTargets(cfg.owners, accounts).find(
       (row) =>

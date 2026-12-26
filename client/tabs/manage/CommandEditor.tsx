@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from '../../core/ui/react.ts'
+import { FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
 import { rankNames } from '../../../src/core/config/permissions.ts'
 import { get } from '../../core/api/api.ts'
 import { pluginSettingsTab } from '../../core/nav.ts'
-import { Btn, Card, Empty, Row, cx } from '../../core/ui/ui.ts'
+import { Btn, Card, Empty, Pending, Row, cx } from '../../core/ui/ui.ts'
 import { ResetValue } from '../../core/ui/Controls.tsx'
 import { settingsEqual } from '../../core/ui/settings-equal.ts'
 import { Schema, schemaToField } from '../../../src/core/config/shape/schema.ts'
@@ -73,7 +74,7 @@ export function CommandEditor({
   if (loading) {
     return (
       <Card title={'指令管理 · ' + name}>
-        <p className="ab-muted">正在加载指令配置…</p>
+        <Pending label="正在加载指令配置" />
       </Card>
     )
   }
@@ -276,7 +277,7 @@ export function CommandEditor({
           })}
         </div>
         <div className="ab-cmd-alias-add">
-          <input
+          <FieldControl
             className="ab-input"
             placeholder="输入新别名（不含空格、无需前缀）"
             value={newAlias}

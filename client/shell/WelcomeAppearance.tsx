@@ -1,4 +1,5 @@
 import React, { useRef } from '../core/ui/react.ts'
+import { DialogSurface } from '../openaffectui/ui/Modal.tsx'
 import { Btn } from '../core/ui/ui.ts'
 import { Appearance } from '../tabs/appearance/Panel.tsx'
 import styles from './welcome-appearance.css'
@@ -6,7 +7,6 @@ import styles from './welcome-appearance.css'
 export function WelcomeAppearance({
   appearance,
   changeAppearance,
-  systemDark,
   extraThemes,
   next,
   close,
@@ -18,8 +18,8 @@ export function WelcomeAppearance({
     return () => dialog.close()
   }, [])
   return (
-    <dialog
-      ref={ref}
+    <DialogSurface
+      elementRef={ref}
       className="ab-welcome-appearance"
       aria-labelledby="ab-welcome-title"
       onCancel={(event) => {
@@ -36,7 +36,6 @@ export function WelcomeAppearance({
         <Appearance
           appearance={appearance}
           changeAppearance={changeAppearance}
-          systemDark={systemDark}
           extraThemes={extraThemes}
           onboarding
         />
@@ -49,6 +48,6 @@ export function WelcomeAppearance({
           开始布局导览
         </Btn>
       </footer>
-    </dialog>
+    </DialogSurface>
   )
 }

@@ -1,115 +1,130 @@
 import styles from './panel.css'
 import React from '../../core/ui/react.ts'
-import { Card, Row, Select, Switch } from '../../core/ui/ui.ts'
-import { useEffect, useState } from '../../core/ui/react.ts'
-import { themes } from '../../../src/core/config/themes.ts'
-import { followsMode, schemeIds } from '../../../src/core/config/appearance-css.ts'
-import { resolvedKey } from '../system/theme-state.ts'
+import { Button } from '../../openaffectui/ui/Button.tsx'
+import { SegmentedControl } from '../../affectui/SegmentedControl.tsx'
+import { followsMode } from '../../../src/core/config/appearance-css.ts'
+import { activeAccent, fontSizeFor, resolvedKey } from '../system/theme-state.ts'
 export { initialAppearance } from '../system/theme-state.ts'
+
+const fonts = [
+  ['maple', 'Maple Mono CN'],
+  ['deng', '清透等线'],
+  ['sans', '思源黑体'],
+]
+const presets = [
+  { name: '哦鲸鲸', accent: 'ocean' },
+  { name: '阿巴龙', accent: 'mono' },
+  { name: '哈基米', accent: 'ink' },
+  { name: '小克', accent: 'coffee' },
+]
+const modes = [
+  { value: 'light', label: '浅色' },
+  { value: 'dark', label: '深色' },
+]
+
 export function Appearance({
   appearance,
   changeAppearance,
-  systemDark,
   extraThemes = {},
   onboarding = false,
 }) {
-  const [preview, setPreview] = useState(appearance)
-  useEffect(() => setPreview(appearance), [appearance])
-  const palettes = { ...themes, ...extraThemes }
-  const key = resolvedKey(preview, systemDark, extraThemes)
-  const supportsModes = followsMode(appearance.scheme)
-  const select = (field, value, event) => {
-    const next = { ...appearance, [field]: value }
-    setPreview(next)
-    changeAppearance(next, event)
-  }
-  const choices = (field, options) => (
-    <Select
-      ariaLabel={{ mode: '明暗模式', accent: '强调色', scheme: '配色方案' }[field]}
-      value={appearance[field]}
-      options={options.map(([value, label]) => ({ value, label }))}
-      onChange={(value) => select(field, value, null)}
-    />
-  )
-  const modes = supportsModes && (
-    <Card title="明暗模式">
-      {choices('mode', [
-        ['system', '跟随系统'],
-        ['light', '浅色'],
-        ['dark', '暗色'],
-      ])}
-      {appearance.scheme === 'default' && (
-        <div>
-          <h4>强调色</h4>
-          {choices('accent', [
-            ['ink', '墨青'],
-            ['rose', '樱粉'],
-            ['mono', '黑白'],
-          ])}
-        </div>
-      )}
-    </Card>
-  )
+  const picker = React.useRef(null)
+  const current = resolvedKey(appearance, extraThemes)
+  const size = appearance.fontSize ?? fontSizeFor(appearance.font)
+  const apply = (patch) => changeAppearance({ ...appearance, ...patch })
   return (
-    <div className="ab-grid">
+    <div className="canvas-appearance" ref={picker}>
       <style>{styles}</style>
-      {onboarding && modes}
-      <Card title="配色方案" desc="默认与简约黑白支持浅色、暗色和跟随系统。">
-        <div className="v2-themes">
-          {[...schemeIds, ...Object.keys(extraThemes)].map((id) => {
-            const theme =
-              palettes[resolvedKey({ ...appearance, scheme: id }, systemDark, extraThemes)]
+      {followsMode(appearance.scheme) && (
+        <section className="window-card canvas-mode">
+          <h3>主题模式</h3>
+          <SegmentedControl aria-label="主题模式" className="ab-appearance-seg" size="lg" fullWidth
+            options={modes} value={appearance.mode}
+            onChange={mode => {
+              const layer = picker.current?.closest('.ab-root')?.querySelector(':scope > .ab-palette-underlay')
+              if (layer?.animate && current.startsWith('default-') && !onboarding) {
+                const color = getComputedStyle(layer.parentElement).backgroundColor
+                layer.getAnimations().forEach(animation => animation.cancel())
+                layer.style.backgroundColor = color
+                layer.animate([{ opacity: .86 }, { opacity: 0 }],
+                  { duration: 245, easing: 'cubic-bezier(.22,.8,.28,1)' })
+              }
+              apply({ mode })
+            }} />
+        </section>
+      )}
+      <section className="window-card canvas-colors">
+        <h3>主题配色</h3>
+        <div className="window-samples">
+          {presets.map(({ name, accent }) => {
+            const chosen = current.startsWith('default-') && activeAccent(appearance.accent, current) === accent
             return (
-              <button
+              <Button variant="plain"
+                key={name}
                 type="button"
-                key={id}
-                aria-pressed={appearance.scheme === id}
-                onClick={(e) => select('scheme', id, e)}
+                aria-pressed={chosen}
+                onClick={() => apply({ scheme: 'default', accent })}
               >
-                <span
-                  className="v2-sample"
-                  data-scheme={resolvedKey({ ...appearance, scheme: id }, systemDark, extraThemes)}
-                >
-                  <i>
-                    {theme.dots.split(' ').map((color, i) => (
-                      <b key={i} style={{ background: color }} />
-                    ))}
-                  </i>
+                <span className="window-mini" data-preview={accent} aria-hidden>
+                  <span className="mini-nav">
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  {chosen && (
+                    <svg viewBox="0 0 24 24">
+                      <path
+                        d="m6 12 4 4 8-8"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  )}
                 </span>
-                <span>{theme.name}</span>
-                {appearance.scheme === id && <em aria-hidden>✓</em>}
-              </button>
+                {name}
+              </Button>
             )
           })}
+          {Object.keys(extraThemes).map(id => (
+            <Button variant="plain" type="button" key={id} aria-pressed={current === id} onClick={() => apply({ scheme: id })}>
+              <span className="window-mini" data-scheme={id} aria-hidden>
+                <span className="mini-nav"><i /><i /><i /><i /></span>
+              </span>
+              {extraThemes[id].name}
+            </Button>
+          ))}
         </div>
-      </Card>
-      {!onboarding && modes}
+      </section>
       {!onboarding && (
-        <Card title="动效与性能">
-          <Row
-            label="精简动效"
-            hint="关闭过渡动画与界面微动效，显著降低集成显卡与移动端的渲染开销。"
-          >
-            <Switch
-              label="精简动效"
-              on={Boolean(appearance.reducedMotion)}
-              onChange={(v) => select('reducedMotion', v, null)}
+        <section className="window-card canvas-effects">
+          <div className="font-setting" role="group" aria-label="界面字体">
+            <span>界面字体</span>
+            <div>
+              {fonts.map(([font, label]) => (
+                <Button variant="plain" key={font} type="button" data-font={font}
+                  aria-pressed={(appearance.font ?? 'maple') === font}
+                  onClick={() => apply({ font })}>{label}</Button>
+              ))}
+            </div>
+          </div>
+          <label>
+            文字大小
+            <input
+              aria-label="文字大小"
+              type="range"
+              min="13"
+              max="18"
+              step="1"
+              value={size}
+              style={{ '--progress': (size - 13) * 20 + '%' } as React.CSSProperties}
+              onChange={(event) => apply({ fontSize: Number(event.currentTarget.value) })}
             />
-          </Row>
-        </Card>
-      )}
-      {!onboarding && (
-        <Card title="实时预览">
-          <section className="v2-preview" data-scheme={key} data-accent={preview.accent}>
-            <b>沙盒机器人</b>
-            <span>✓ 在线</span>
-            <p>
-              接收消息
-              <i className="v2-preview-switch" />
-            </p>
-            <blockquote>收到，我在这里。</blockquote>
-          </section>
-        </Card>
+            <output>{size} px</output>
+          </label>
+        </section>
       )}
     </div>
   )

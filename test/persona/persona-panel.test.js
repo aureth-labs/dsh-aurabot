@@ -465,7 +465,7 @@ test('面板注册人物记忆及四个子页，旧人格页仍可访问', () =>
     tabs.findIndex((tab) => tab.id === 'memory'),
     tabs.findIndex((tab) => tab.id === 'mood') + 1,
   )
-  assert.equal(tabs.find((tab) => tab.id === 'character').label, '人格')
+  assert.equal(tabs.find((tab) => tab.id === 'character').label, '人格管理')
 
   assert.ok(!panel.TAB_MODS.persona, 'TAB_MODS 不能再有 persona 键')
   assert.ok(Array.from(panel.TAB_MODS.memory).includes('persona'), 'persona 模块归到 memory 页')

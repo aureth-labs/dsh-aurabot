@@ -148,7 +148,7 @@ export function apply(ctx: Ctx, config: { reply: string }) {
 
 ### Canvas 分组与服务（开发中）
 
-开发模式下只是发现本地代码不会创建配置、运行 apply 或注册工具。在目标分组点击「＋」，搜索本地插件名，添加后填写配置并保存，最后手动开启。同 ID 的已有市场配置在开发模式使用源码，在正常模式使用安装包。删除配置保留插件包，移入收纳箱只隐藏入口。
+开发模式下只是发现本地代码不会创建配置、运行 apply 或注册工具。在目标分组点击「＋」，搜索本地插件名，添加后填写配置并保存，最后手动开启。同 ID 的已有市场配置在开发模式使用源码，在正常模式使用安装包。删除配置保留插件包。
 
 停用时只读取静态元数据。优先在入口直接导出 `config` 或 `Config`，可使用本文件内的常量和 Schema 链式调用，也可从插件目录内的相对路径重导出一层。函数计算的复杂 Schema 可在构建时把 `schemaToSettings(config)` 输出到发行包的 `aurabot.settings`。自定义面板用 `running` 区分状态，设置表单使用 `draftSettings` 和 `setSettings`，停用时用 `accounts` 读取机器人列表，避免请求只在运行中注册的接口。选择器可使用 `Schema.bot()` 或 `Schema.dynamic('aurabot.onlineBots')`，后者提供平台和账号组成的字符串选项。
 
@@ -237,6 +237,8 @@ export const config = Schema.object({
 ### Canvas 分组过滤
 
 内置的「过滤器」支持多份配置。新环境默认没有实例。启用后，规则作用于所在组和所有后代。每次业务分发都要同时通过根准入、连接所在组和接收插件所在组的限制。多个过滤器取交集。业务事件会分发给所有符合条件的监听器，过滤条件不会提升调用权限。配置更新和卸载清理仍由宿主执行。
+
+`ctx.filter(session)` 会读取根分组「会话限制」的最新平台名单和当前上下文选择条件。只有通过过滤的会话才返回 `true`。放行不会提高用户权限。通过 `ctx.inRootGroup` 可以判断当前插件实例是否直接放在根分组。
 
 Canvas 移除了旧的逐插件过滤表单和表达式生成接口。原有 `pluginFilters` 配置及模块导出的 `filter` 布尔值不再生效。要单独限制某份插件配置，请把该实例和过滤器移到同一子组。其他组中的同名实例不受该过滤器影响。插件声明的 `platforms` 和调用者权限仍单独检查。
 
@@ -957,32 +959,64 @@ try {
 
 控制台可设置浏览器路径与闲置回收时间，默认 10 分钟。页面导航及鼠标、键盘操作会更新活动时间。执行较长的后台任务时可调用 `ctx.puppeteer.touch(page)` 更新活动时间。
 
+插件未启动时，控制台可单独加载 `panel.js`。面板收到 `phase: 'setup'` 和 `running: false`，可以用 `draftSettings`、`setSettings` 编辑配置。启用后切换到 `phase: 'active'`。停用时插件专属接口 `call()` 返回 `{ ok: false, code: 'plugin-disabled' }`，请将联网、登录等操作留到启用后。
+
+如果启动前后使用不同的布局，可在面板入口返回 `{ default: Panel, Setup }`，也可以设置 `Panel.Setup = Setup` 后返回 `Panel`。未定义 `Setup` 时两种状态都渲染 `Panel`。
+
 插件配置页默认继承控制台的主题与表单布局。自定义面板可用 `const ref = ui.usePanelStyle('.preview { padding: 1rem }')`，将 `ref` 传给该面板的根元素。规则仅作用于这个面板，卸载时自动移除。
+
+### 面板使用本地组件
+
+控制台、开发版和 `pnpm demo` 使用随项目构建的组件。页面无需从第三方站点加载 React、脚本、图标或样式。常用控件优先用 `ui.Btn`、`ui.Switch`、`ui.Seg`、`ui.Deck` 和 `ui.Disclosure`，它们会复用控制台的动效、布局和主题。需要更精细的排版时，可直接使用已经随首页加载的 `ui.Affect.Button`、`ui.Affect.Surface`、`ui.Affect.EmptyState` 等基础组件。
+
+需要其他 OpenAffectUI 组件时，在面板组件顶层调用 `ui.useAffect()`，并始终把返回的 `ref` 绑定到一个稳定的外层元素。控件的输入、权限和保存仍由插件负责。例如用下面的面板显示可移除的筛选项。
+
+```js
+return function Panel() {
+  const [filter, setFilter] = React.useState('已安装')
+  const { components, loading, error, retry, ref } = ui.useAffect()
+  return h('div', { ref },
+    loading ? h(ui.Pending, { label: '正在载入界面' })
+    : error ? h(ui.RetryNotice, { message: error, retry })
+    : filter ? h(components.FilterChip, {
+        removeLabel: '移除筛选',
+        onRemove: () => setFilter(''),
+      }, filter)
+    : h(ui.Btn, { onClick: () => setFilter('已安装') }, '只看已安装'))
+}
+```
+
+扩展组件从本机控制台的 `/aurabot/api/modules/affect.js` 加载。多个面板共享加载结果和宿主 React，加载失败时由用户触发重试。附加样式只在绑定的元素内生效，离开面板时移除。组件参数见 `client/openaffectui/ui/index.ts` 中各项导出的源码。请给涉及业务的组件传入本地化文案和真实数据。
 
 ### 控制台外观
 
-在 `apply(ctx)` 中调用 `ctx.theme(id, { name, mode, colors, dots })` 注册一个方案。可选的 styles 按 sidebar、sidebarHeader、breadcrumb、card、activeEntry、headerDecoration、breadcrumbDecoration 分别设置背景、边框、阴影和装饰。样式只在选中本方案时生效，支持纯 CSS 渐变。ID 使用 `ext-` 前缀，mode 为 `light` 或 `dark`。colors 按以下顺序传 20 个空格分隔的六位十六进制颜色，dots 为三个预览色。
+主题可选传入 `artwork` 数组，在选中主题的控制台背景显示 SVG 装饰。每项使用 `{ d: 'M100 0 L1600 0 L1600 500 Z', fill: '#f0d7b6' }`，坐标系为 1600 × 900，居中裁切。最多 16 条路径，每条最多 4096 字符，填色支持六位十六进制颜色或 `currentColor`。用户关闭背景光影时隐藏，切换主题或卸载后随主题移除。面板也可以通过 `h(ui.ThemeArtwork, { artwork })` 在局部复用图形，并用 `ui.usePanelStyle` 设置尺寸。
+
+在 `apply(ctx)` 中调用 `ctx.theme(id, { name, mode, colors, dots })` 注册一个方案。可选的 `styles` 按部件设置背景、边框、阴影和装饰。样式只在选中本方案时生效，支持纯 CSS 渐变。ID 使用 `ext-` 前缀，mode 为 `light` 或 `dark`。colors 按以下顺序传 20 个空格分隔的六位十六进制颜色，dots 为三个预览色。
 
 ```
 canvas panel surface sunk ink sub dim acc accFill accInk accWash eye ok okBg warn warnBg err errBg off offBg
 ```
 
-框架在插件停止时注销方案；重新启用会恢复用户先前选定的配色。参见社区插件「新年配色方案」。
+| 部件名 | 作用范围 |
+| --- | --- |
+| `sidebar`、`sidebarHeader`、`activeEntry`、`breadcrumb` | 导航、标题、选中入口和路径栏 |
+| `headerDecoration`、`breadcrumbDecoration` | 导航和路径栏的装饰 |
+| `card`、`dialog`、`button`、`segments`、`disclosure` | 设置卡、弹窗、按钮、分段选择和折叠区 |
+| `distribution`、`deck`、`feedback`、`pending`、`retry`、`pointerLight` | 用量饼图、卡片轮播、操作反馈、等待提示、重试提示和指针光晕 |
+| `steps`、`value` | 引导进度和数字切换 |
 
-## Python 服务
+自定义面板可使用 `ui.PieBreakdown`、`ui.Deck`、`ui.Disclosure` 与 `ui.Seg`。`ui.motionAllowed(element)` 仅检查目标是否存在且仍连接在文档中。调用 `ui.playMotion(element, keyframes, options)` 添加过渡。目标已卸载或浏览器不支持动画时，后者返回 `undefined`。业务状态更新应独立于动画完成事件。
 
-在「服务 → Python」查看宿主 Python 3 的版本与解释器路径、指定解释器或重新检测。服务停用时，`ctx.python` 为 `null`。插件可以这样读取宿主环境，或为自己的依赖创建独立虚拟环境：
+请求尚未完成时可渲染 `<ui.Pending label="正在读取记录" />`。行内提示可传入 `inline`。请求结束后请切换到内容、空状态或 `<ui.RetryNotice message={error} retry={load} />`。重试由用户发起，组件不会自动重放请求。
 
-~~~ts
-const python = ctx.python
-if (!python) throw Error('请启用 Python 服务')
-const host = python.detect()
-if (host) ctx.logger.info(`Python ${host.version} · ${host.path}`)
-const executable = await python.prepare(ctx.dataDir('venv'))
-const env = python.detect({ executable, modules: ['numpy'], force: true })
-~~~
+多步骤表单可以使用 `<ui.StepProgress label="初始化" step={1} total={3} />`，步骤从 1 开始。动态指标使用 `<ui.ValueSwap value={count} />`，组件在数据变化时立即显示实际值，并播放短暂的数字切换动画。
 
-`detect()` 返回解释器的绝对路径、完整版本和所查顶层模块的可用状态；找不到可用解释器时返回 `null`。指定 `executable` 时只检查该解释器。`force: true` 会立即复查，默认缓存 30 秒。`prepare()` 接收绝对目录，复用或创建虚拟环境，返回环境内的解释器路径。可指定 `version: '3.12'`。宿主解释器无法创建所需环境时，服务会尝试使用 uv 准备对应版本。首次安装可能需要下载工具和解释器。插件要用 uv 安装业务依赖时，可通过 `await python.ensureUv()` 取得命令或路径。创建过程支持 `signal`，并随调用方或服务停用而取消。插件自行安装和维护其业务依赖。处理音视频时可调用 `ctx.ffmpeg.run(args)`，需要流式输出时通过 `ctx.ffmpeg.path()` 取得可执行文件路径。
+框架在插件停止时注销方案，重新启用会恢复用户先前选定的配色。参见社区插件「新年配色方案」。
+
+## Python 环境
+
+需要 Python 的插件按需检测宿主机的 Python 3，独立管理依赖和虚拟环境。框架不提供 Python 服务，也不会在启动时扫描解释器。
 
 ## 平台范围、消息与任务（V2 beta.32 起）
 

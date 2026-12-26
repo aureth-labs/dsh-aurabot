@@ -1,4 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from '../../core/ui/react.ts'
+import { FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
+import { DialogSurface } from '../../openaffectui/ui/Modal.tsx'
+import { Button } from '../../openaffectui/ui/Button.tsx'
 import { API, post } from '../../core/api/api.ts'
 import { Btn } from '../../core/ui/ui.ts'
 
@@ -50,7 +53,7 @@ export function SchemaPath({ field, value, onChange, placeholder = '' }) {
   }
   return (
     <div className="ab-schema-path">
-      <button
+      <Button variant="plain"
         type="button"
         className="ab-btn"
         aria-haspopup="dialog"
@@ -60,7 +63,7 @@ export function SchemaPath({ field, value, onChange, placeholder = '' }) {
         onClick={() => pick(directories && !files)}
       >
         <span>{value || placeholder || (files ? '选择文件' : label)}</span>
-      </button>
+      </Button>
       {directories && files && (
         <Btn small disabled={picking} onClick={() => pick(true)}>
           选择目录
@@ -188,8 +191,8 @@ function PathDialog({ field, label, files, directories, value, onSelect, onCance
     }
   }
   return (
-    <dialog
-      ref={modal}
+    <DialogSurface
+      elementRef={modal}
       className="ab-path-dialog"
       aria-labelledby={title}
       onCancel={(event) => {
@@ -202,7 +205,7 @@ function PathDialog({ field, label, files, directories, value, onSelect, onCance
     >
       <div className="ab-path-body">
         <header className="ab-path-header">
-          <button
+          <Button variant="plain"
             type="button"
             className="ab-btn"
             aria-label="上一级"
@@ -210,18 +213,18 @@ function PathDialog({ field, label, files, directories, value, onSelect, onCance
             onClick={() => navigate(dir.split('/').slice(0, -1).join('/'))}
           >
             ‹
-          </button>
+          </Button>
           <h3 id={title}>
             从 /{dir} {label}
           </h3>
-          <button
+          <Button variant="plain"
             type="button"
             className="ab-btn ab-path-close"
             aria-label="关闭"
             onClick={onCancel}
           >
             ×
-          </button>
+          </Button>
         </header>
         <div className="ab-path-list" aria-label="目录内容">
           {!entries && !error && <p role="status">正在读取目录…</p>}
@@ -229,7 +232,7 @@ function PathDialog({ field, label, files, directories, value, onSelect, onCance
           {entries?.map((entry) => {
             const path = [dir, entry.name].filter(Boolean).join('/')
             return (
-              <button
+              <Button variant="plain"
                 type="button"
                 key={entry.name}
                 disabled={busy}
@@ -240,7 +243,7 @@ function PathDialog({ field, label, files, directories, value, onSelect, onCance
               >
                 <EntryIcon directory={entry.directory} />
                 <span>{entry.name}</span>
-              </button>
+              </Button>
             )
           })}
         </div>
@@ -252,7 +255,7 @@ function PathDialog({ field, label, files, directories, value, onSelect, onCance
         {busy && <p role="status">正在保存…</p>}
         {creating && (
           <div className="ab-path-create">
-            <input
+            <FieldControl
               autoFocus
               className="ab-input"
               placeholder="新目录名称"
@@ -317,6 +320,6 @@ function PathDialog({ field, label, files, directories, value, onSelect, onCance
           </div>
         </footer>
       </div>
-    </dialog>
+    </DialogSurface>
   )
 }

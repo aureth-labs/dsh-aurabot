@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from '../../core/ui/react.ts'
+import { AreaControl } from '../../openaffectui/ui/FieldControl.tsx'
 import { Card, Select, Switch } from '../../core/ui/ui.ts'
 import { overlap, type AdapterRange } from '../../../src/core/bot/adapter-range.ts'
 
@@ -29,7 +30,7 @@ export function AdapterRangeCard({ instance, connections, ranges, onChange }) {
           if (mode === 'all' || mode === 'allow' || mode === 'exclude') update({ mode })
         }} />
         {range.mode !== 'all' && <label>频道 ID（每行一个，在目标频道发送 /inspect 查看「频道 ID」）
-          <textarea className="ab-input" rows={3} style={{ height: 'auto', width: '100%' }}
+          <AreaControl className="ab-input" rows={3} style={{ height: 'auto', width: '100%' }}
             value={text} onChange={e => {
               const value = e.target.value
               setText(value)

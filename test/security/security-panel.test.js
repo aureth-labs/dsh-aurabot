@@ -13,7 +13,7 @@ const config = ['index.ts', 'shape/defaults.ts', 'state/normalize.ts']
 test('安全防护页接上了页签、组件、搜索和 SSRF 模式配置', () => {
   assert.ok(client.includes("{ id: 'security', label: '安全防护' }"), '缺安全防护页签')
   assert.ok(
-    client.includes("tabs: ['connect', 'access', 'security', 'backup']"),
+    client.includes("tabs: ['connect', 'character', 'access', 'security', 'backup']"),
     '安全防护要注册在系统组',
   )
   assert.ok(client.includes('security: Security'), '组件表缺 security → Security')

@@ -625,7 +625,8 @@ test('复制适配器组后保留准入范围，另建机器人身份，启用�
   profile(t)
   const id = 'adapter-test'
   const range = { mode: 'allow', channels: ['777'], private: false }
-  const cfg = { modules: { [id]: { enabled: true } }, adapterRanges: { [id]: range },
+  const chat = { personaId: 'a', waitMode: 'off', timeContext: false }
+  const cfg = { modules: { [id]: { enabled: true } }, adapterRanges: { [id]: range }, adapterChat: { [id]: chat },
     ext: { [id]: { endpoint: 'ws://localhost', access: 'sensitive', privateState: 'old' } } }
   writeSettings(cfg, {})
   const initial = canvasTree()
@@ -640,6 +641,8 @@ test('复制适配器组后保留准入范围，另建机器人身份，启用�
   const saved = readSettings()
   assert.deepEqual(saved.modules[id].instanceBotIds, [key])
   assert.deepEqual(saved.adapterRanges[key], range)
+  assert.deepEqual(saved.adapterChat[key], chat)
+  assert.notEqual(saved.adapterChat[key], saved.adapterChat[id])
   const next = structuredClone(saved)
   next.ext[id].instances[0].enabled = true
   next.ext[id].endpoint = 'changed'
@@ -663,6 +666,93 @@ test('复制适配器组后保留准入范围，另建机器人身份，启用�
     assert.equal(calls.get(key).access, undefined)
     assert.equal(calls.get(key).privateState, undefined)
   } finally { modules.dispose() }
+})
+
+test('根组混排浏览器、分组和多份 QQ 时，保存并重读后每次新增都位于末尾', t => {
+  profile(t)
+  writeSettings({ modules: { browser: { enabled: true }, ffmpeg: { enabled: false } } }, {})
+  const before = canvasTree()
+  const top = before.rootId
+  const siblings = tree => [
+    ...tree.groups.filter(row => row.parentId === top),
+    ...tree.instances.filter(row => row.groupId === top),
+  ].sort((a, b) => a.order - b.order).map(row => row.id)
+  const expected = siblings(before)
+  const addFolder = label => {
+    const next = canvasTree({ type: 'add', label, parentId: top }, canvasTree().revision)
+    expected.push(next.groups.find(row => row.label === label).id)
+  }
+  const addQQ = () => {
+    const { uuid } = addCanvasInstance({
+      groupId: top, moduleId: 'adapter-qq-official', revision: canvasTree().revision, adapter: true,
+    }, () => true)
+    expected.push(uuid)
+    assert.deepEqual(siblings(canvasTree()), expected)
+    return uuid
+  }
+  addFolder('第一组')
+  const first = addQQ()
+  addFolder('第二组')
+  const second = addQQ()
+  const settings = readSettings()
+  writeSettings({ ...settings, debug: !settings.debug }, settings)
+  const reloaded = canvasTree()
+  assert.deepEqual(siblings(reloaded), expected)
+  assert.equal(reloaded.instances.find(row => row.id === first).instance, '')
+  assert.equal(reloaded.instances.find(row => row.id === second).instance, second)
+})
+
+test('先撤销根账号再重读配置，第二份 QQ 保留原位置和撤销资格，过期请求不影响同名新配置', async t => {
+  profile(t)
+  // Only exercise config storage and the cancel handler. No server or adapter is started.
+  const { registerConnectionRoutes } = await import('../../packages/app/panel/platform/connect.ts')
+  const { loadConfig, commitConfig } = await import('../../src/core/config/state/persist.ts')
+  const id = 'adapter-qq-official'
+  const reusable = () => true
+  const routes = new Map()
+  writeSettings({ canvasInitialized: true, modules: { browser: { enabled: false } } }, {})
+  const root = canvasTree().rootId
+  const create = () => {
+    const { uuid } = addCanvasInstance({
+      groupId: root, moduleId: id, revision: canvasTree().revision, adapter: true,
+    }, reusable)
+    const row = canvasTree().instances.find(r => r.id === uuid)
+    return {
+      instance: row.instance ? id + '@' + row.instance : id,
+      requestId: randomUUID().replaceAll('-', ''), reserved: { id: uuid, groupId: root },
+    }
+  }
+  let cfg
+  registerConnectionRoutes({
+    http: { route: (path, handle) => routes.set(path, handle), readBody: req => req.body },
+    qqScans: {}, biliScans: {}, notRainMeow: {},
+    adapterRegistry: { connections: () => assert.fail('未提交的向导不应该读写账号档案') },
+    mods: {
+      adapterCatalog: { list: () => [{ id, fields: [{ key: 'appId' }, { key: 'clientSecret' }] }] },
+      sync: async () => {},
+    },
+    getConfig: () => cfg,
+    setConfig: next => { cfg = commitConfig(next, cfg, reusable) },
+  })
+  const cancel = async body => {
+    cfg = loadConfig(reusable)
+    const reply = await routes.get('/panel/connect/remove')({ method: 'POST', body })
+    assert.ok(reply.ok, reply.message)
+  }
+  const first = create()
+  const second = create()
+  const position = canvasTree().instances.find(r => r.id === second.reserved.id).order
+  await cancel(first)
+  const rows = canvasTree().instances.filter(r => r.moduleId === id)
+  assert.deepEqual(rows.map(r => [r.id, r.order]), [[second.reserved.id, position]])
+  assert.deepEqual(loadConfig(reusable).modules[id].instanceBotIds, [second.instance])
+  await cancel(second)
+  assert.equal(loadConfig(reusable).modules[id], undefined)
+  const fresh = create()
+  assert.equal(fresh.instance, first.instance)
+  assert.notEqual(fresh.reserved.id, first.reserved.id)
+  await cancel(first)
+  assert.deepEqual(canvasTree().instances.filter(r => r.moduleId === id).map(r => r.id), [fresh.reserved.id])
 })
 
 test('目标组内原子新建空配置，首份和副本均关闭，拒绝陈旧目录和不可复用插件', t => {

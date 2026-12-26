@@ -139,6 +139,30 @@ test('分组接入两份 OneBot，拒绝过期回调，备份换机和再次重�
     return result
   }
   const root = canvasTree().rootId
+  // Cancelling a fresh guide removes that slot even when the main configuration
+  // was deleted and an independently stored copy remains. A stale close is safe.
+  const reserve = async () => {
+    const { created } = await change({ type: 'instance', moduleId: name, groupId: root })
+    const row = canvasTree().instances.find(item => item.id === created)
+    return {
+      requestId: 'd'.repeat(32), reserved: { id: created, groupId: root },
+      instance: row.instance ? name + '@' + row.instance : name,
+    }
+  }
+  const cancel = async pending => {
+    const result = await post('/panel/connect/remove', pending)
+    assert.ok(result.ok, result.message)
+    assert.ok(!canvasTree().instances.some(row => row.id === pending.reserved.id))
+  }
+  const first = await reserve()
+  const other = await reserve()
+  await cancel(first)
+  assert.ok(canvasTree().instances.some(row => row.id === other.reserved.id))
+  await cancel(other)
+  const replacement = await reserve()
+  await cancel(first)
+  assert.ok(canvasTree().instances.some(row => row.id === replacement.reserved.id))
+  await cancel(replacement)
   const slots = []
   for (const label of ['工作', '游戏']) {
     const folder = await change({ type: 'add', label, parentId: root })
@@ -146,15 +170,24 @@ test('分组接入两份 OneBot，拒绝过期回调，备份换机和再次重�
     const { created } = await change({ type: 'instance', moduleId: name, groupId })
     slots.push({ id: created, groupId })
   }
-  const connect = (i, reserved = slots[i]) => post('/panel/connect', {
+  const connect = (i, reserved = slots[i], overrides = {}) => post('/panel/connect', {
     adapterId: name, platform: 'qq', phase: 'connect', newAccount: true,
     requestId: String(i + 1).repeat(32), reserved,
     settings: { connectionMode: 'external', selfId: accounts[i], wsUrl: gateways[i].wsUrl,
-      wsToken: gateways[i].token, httpEnabled: false },
+      wsToken: gateways[i].token, httpEnabled: false, ...overrides },
   })
   await change({ type: 'update', id: slots[0].groupId, enabled: false })
   assert.equal((await connect(0)).ok, false)
   await change({ type: 'update', id: slots[0].groupId, enabled: true })
+  const badWs = await connect(0, slots[0], { wsUrl: gateways[0].httpUrl + '?token=not-in-feedback' })
+  assert.equal(badWs.ok, false)
+  assert.match(badWs.message, /WebSocket/)
+  assert.doesNotMatch(badWs.message, /not-in-feedback/)
+  assert.equal(canvasTree().instances.find(row => row.id === slots[0].id).enabled, false)
+  const badHttp = await connect(1, slots[1], { httpEnabled: true, httpUrl: gateways[1].wsUrl })
+  assert.equal(badHttp.ok, false)
+  assert.match(badHttp.message, /HTTP/)
+  assert.equal(canvasTree().instances.find(row => row.id === slots[1].id).enabled, false)
   assert.equal((await connect(0, { ...slots[0], groupId: root })).ok, false)
   for (const index of [1, 0]) {
     const result = await connect(index)

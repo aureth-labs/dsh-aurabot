@@ -1,4 +1,5 @@
 import React from './react.ts'
+import { IconButton } from '../../affectui/IconButton.tsx'
 
 const paths = {
   add: 'M5 12h14M12 5v14',
@@ -14,11 +15,15 @@ const paths = {
   close: 'M6 6l12 12M18 6L6 18',
 }
 
-export function ActionIcon({ icon, label, ...props }: { icon: keyof typeof paths, label: string, [key: string]: any }) {
-  return <button type="button" className="ab-action-icon" title={label} aria-label={label} {...props}>
+export function ActionIcon({ icon, label, title, ...props }: { icon: keyof typeof paths, label: string, [key: string]: any }) {
+  const hint = title && title !== label ? title : undefined
+  return <IconButton label={label} title="" size="sm" className="ab-action-icon" data-action={icon} data-hint={hint ? label + ' · ' + hint : label}
+    aria-description={hint} {...props} icon={
     <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
       strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={paths[icon]} />
-    </svg>
-  </button>
+    </svg>} caption={
+    <span className="ab-action-label" aria-hidden="true">{label}
+      {hint && <small>{hint}</small>}
+    </span>} />
 }

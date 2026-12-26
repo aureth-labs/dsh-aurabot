@@ -168,7 +168,7 @@ export function registerMessageFeed(http: ReturnType<typeof createHttp>, ctx, fe
   http.route('/panel/messages', (req, res) => {
     if (!isHostOwner(ctx, req)) {
       res.statusCode = 403
-      return { ok: false, message: '仅 DSH 所有者可查看消息' }
+      return { ok: false, code: 'PANEL_OWNER', message: '仅 DSH 所有者可查看消息' }
     }
     const { epoch, after } = http.query(req)
     return feed.read(epoch, Number(after))

@@ -130,7 +130,7 @@ test('用户模块（场景 15）：id 合法性 / 必须具名导出 apply / �
 
 function mkApi(
   t,
-  { settings = {}, chatId = 'system:autotelic', submit = null, python = null } = {},
+  { settings = {}, chatId = 'system:autotelic', submit = null, session = {} } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'aurabot-tools-'))
   t.after(() => cleanupDir(root))
@@ -140,7 +140,6 @@ function mkApi(
     dataDir: (...parts) => join(root, 'modules-data', 'autotelic', ...parts),
     settings: () => ({
       enabled: true,
-      allowPython: true,
       allowUserModules: true,
       budgetActionsPerHour: 99,
       scriptTimeoutMs: 60000,
@@ -164,7 +163,6 @@ function mkApi(
       http: { body: async () => ({}) },
     },
     proactive: { submit: submit || (async () => ({ deliveryId: 'd1', state: 'pending' })) },
-    python,
   }
   apply(
     {
@@ -186,7 +184,7 @@ function mkApi(
     },
     {},
   )
-  const tools = toolBuilder ? toolBuilder({ chat: { chatId } }) || [] : []
+  const tools = toolBuilder ? toolBuilder({ chat: { chatId }, session }) || [] : []
   return {
     root,
     api,
@@ -202,7 +200,7 @@ function mkApi(
 
 test('工具面只在她的会话出现；主人的会话一个都拿不到', async (t) => {
   const hers = mkApi(t, {})
-  assert.equal(hers.tools.length >= 6, true, `她的会话拿到 ${hers.tools.length} 个工具`)
+  assert.equal(hers.tools.length >= 5, true, `她的会话拿到 ${hers.tools.length} 个工具`)
   for (const tl of hers.tools)
     assert.equal(tl.name.startsWith('autotelic_'), true, `工具名都带 autotelic_ 前缀（${tl.name}）`)
   for (const bad of ['bash', 'pwsh', 'spawn_teammate', 'send_message', 'fs_write_framework']) {
@@ -226,14 +224,18 @@ test('autotelic_note：写到她自己目录（L1-b 记账）', async (t) => {
   assert.match(file, /裁切最省事/)
 })
 
-test('autotelic_run_python：能力关了就拒；探测不到 Python 也优雅降级（场景 18）', async (t) => {
-  const off = mkApi(t, { settings: { allowPython: false } })
-  const r0 = await off.call('autotelic_run_python', { code: 'print(1)' })
-  assert.match(r0.message, /允许跑 Python/)
-  const none = mkApi(t, { python: { detect: () => null } })
-  const r1 = await none.call('autotelic_run_python', { code: 'print(1)' })
-  assert.equal(r1.ok, false)
-  assert.match(r1.message, /没有可用 Python|这项能力关闭/)
+test('autotelic_run_python 按完整本机权限提供，并在执行前重新鉴权', async (t) => {
+  const session = { authority: 5 }
+  const owner = mkApi(t, { chatId: 'private:123#qq/one', session })
+  assert.deepEqual(owner.tools.map(tool => tool.name), ['autotelic_run_python'])
+  session.authority = 1
+  const result = await owner.call('autotelic_run_python', { code: 'print(1)' })
+  assert.equal(result.ok, false)
+  assert.match(result.message, /没有本机命令权限/)
+  for (const chatId of ['system:autotelic', 'private:123#qq/one']) {
+    const api = mkApi(t, { chatId, session, settings: { allowPython: true } })
+    assert.ok(!api.tools.some(tool => tool.name === 'autotelic_run_python'))
+  }
 })
 
 test('autotelic_propose_say（场景 11）：安静时段只记录观察；平时交治理；unsupported/dropped 都优雅', async (t) => {

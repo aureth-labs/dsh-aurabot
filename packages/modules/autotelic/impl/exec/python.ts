@@ -26,7 +26,7 @@ export function runPython({
   argv = [],
   spawnFn = spawn,
 }: RunPythonOptions = {}) {
-  if (!pythonBin) return { ok: false, error: '没有可用的 Python（请在服务 → Python 检查解释器）' }
+  if (!pythonBin) return { ok: false, error: '没有可用的 Python 3，请确认已安装且可从命令行运行' }
   if (typeof code !== 'string' || !code.trim()) return { ok: false, error: '脚本是空的' }
   if (code.length > 256 * 1024) return { ok: false, error: '脚本太大（>256KB）' }
   const started = Date.now()

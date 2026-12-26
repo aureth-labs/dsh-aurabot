@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from './react.ts'
 import { panelGet, post } from '../api/api.ts'
 import { Btn } from './ui.ts'
 import { copy } from './format.ts'
+import { Meter } from '../../openaffectui/ui/Meter.tsx'
 
 export function SourceUpgrade({ toast }) {
   const command = 'pnpm run upgrade'
@@ -215,28 +216,25 @@ export function FrameworkUpdate({ update, checkingSince = 0 }) {
       : undefined
   const elapsed = Math.max(0, Math.floor(((checking ? now : Date.now()) - task.startedAt) / 1000))
   const label = task.retry ? '正在重试 · 第 ' + task.retry + ' 次' : labels[task.phase]
+  if (checking) return (
+    <div className="ab-release-poll">
+      <div className="ab-update-line">
+        <strong role="status">{label}</strong>
+        <small>{elapsed} 秒</small>
+      </div>
+      <Meter className="ab-update-track" role="progressbar" label={label} />
+    </div>
+  )
   const locked = task.id && !task.cancellable && task.phase !== 'cancelling'
   return (
     <section className="ab-update-progress" aria-label="框架更新">
       <div className="ab-update-line">
         <strong role="status">{label}</strong>
-        {!checking && task.version && (
+        {task.version && (
           <b>{percent === undefined ? 'v' + task.version : percent + '%'}</b>
         )}
       </div>
-      <div
-        className="ab-update-track"
-        role="progressbar"
-        aria-label={label}
-        aria-valuenow={percent}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      >
-        <i
-          className={percent === undefined ? 'pending' : ''}
-          style={percent === undefined ? undefined : { width: percent + '%' }}
-        />
-      </div>
+      <Meter className="ab-update-track" role="progressbar" label={label} value={percent} />
       <div className="ab-update-line ab-small">
         <span>
           {downloading && task.total
@@ -247,8 +245,8 @@ export function FrameworkUpdate({ update, checkingSince = 0 }) {
         </span>
         {downloading && <span>已用时 {elapsed} 秒</span>}
       </div>
-      {!checking && notice && <div role="status">{notice}</div>}
-      {!checking && !locked && (
+      {notice && <div role="status">{notice}</div>}
+      {!locked && (
         <div className="ab-update-actions">
           <Btn small disabled={!task.cancellable || stopping} onClick={cancel}>
             {stopping || task.phase === 'cancelling' ? '正在取消…' : '取消更新'}

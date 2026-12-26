@@ -1,0 +1,29 @@
+/* WorkEditGrid: own works as numbered tiles with move / remove buttons. Tinted surfaces, no borders. */
+:where(.ab-root) .wed { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: var(--oa-s3) var(--oa-s2); }
+:where(.ab-root) .wed-item { display: flex; flex-direction: column; gap: var(--oa-s1); min-inline-size: 0; padding: var(--oa-s1); border-radius: 14px; transition: background-color 0.2s var(--oa-ease); }
+:where(.ab-root) .wed-item[data-marked] { background: color-mix(in srgb, var(--oa-bad) 12%, var(--oa-bg)); }
+:where(.ab-root) .wed-tile {
+  position: relative; display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border-radius: 12px; color: hsl(var(--h) 40% 100% / 0.85);
+  background: linear-gradient(145deg, hsl(var(--h) 62% 62%), hsl(calc(var(--h) + 45) 58% 44%));
+}
+:where(.ab-root) .wed-tile img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; }
+:where(.ab-root) .wed-n { position: absolute; inset-block-start: 6px; inset-inline-start: 6px; display: grid; place-items: center; min-inline-size: 24px; block-size: 24px; padding-inline: 6px; border-radius: 999px; font-size: var(--oa-fs-sm); font-weight: 700; color: #fff; background: rgb(0 0 0 / 0.5); }
+:where(.ab-root) .wed-cap { position: absolute; inset-inline: 6px; inset-block-end: 6px; justify-self: start; padding: 2px 8px; border-radius: 999px; font-size: var(--oa-fs-sm); font-weight: 600; color: #fff; background: rgb(0 0 0 / 0.35); }
+:where(.ab-root) .wed-act { display: flex; align-items: center; justify-content: space-between; gap: var(--oa-s1); }
+:where(.ab-root) .wed-btn { display: grid; place-items: center; flex: 1; block-size: 40px; border: 0; border-radius: 10px; background: var(--oa-soft); color: var(--oa-text); cursor: pointer; transition: background-color 0.2s var(--oa-ease), color 0.2s var(--oa-ease); }
+:where(.ab-root) .wed-btn:hover:not(:disabled) { background: var(--oa-soft-2); }
+:where(.ab-root) .wed-btn:disabled { opacity: 0.35; cursor: default; }
+:where(.ab-root) .wed-btn:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+:where(.ab-root) .wed-del { color: var(--oa-bad); }
+/* video badge, cover mark, processing / failed states */
+:where(.ab-root) .wed-vid { position: absolute; inset-block-start: 6px; inset-inline-end: 6px; display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; border-radius: 999px; font-size: var(--oa-fs-sm); font-weight: 700; color: #fff; background: rgb(0 0 0 / 0.55); }
+:where(.ab-root) .wed-cover { position: absolute; inset-block-end: 6px; inset-inline-end: 6px; display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; border-radius: 999px; font-size: var(--oa-fs-sm); font-weight: 700; color: #1b1b1b; background: #f2c14e; }
+:where(.ab-root) .wed-state { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--oa-s1); padding: var(--oa-s2); text-align: center; font-size: var(--oa-fs-sm); font-weight: 600; line-height: 1.6; color: #fff; background: rgb(0 0 0 / 0.55); }
+:where(.ab-root) .wed-bad { background: color-mix(in srgb, var(--oa-bad) 78%, #000); }
+:where(.ab-root) .wed-spin { inline-size: 18px; block-size: 18px; border-radius: 50%; border: 2px solid currentColor; border-inline-end-color: transparent; animation: ab-oa-btn-spin 0.8s linear infinite; }
+:where(.ab-root) .wed-item[data-state="failed"] { background: color-mix(in srgb, var(--oa-bad) 10%, var(--oa-bg)); }
+/* main-work pick and hidden tiles */
+:where(.ab-root) .wed-feat { position: absolute; inset-block-end: 6px; inset-inline-start: 6px; display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; border-radius: 999px; font-size: var(--oa-fs-sm); font-weight: 700; color: #fff; background: color-mix(in srgb, var(--oa-accent, #2f6bff) 85%, #000); }
+:where(.ab-root) .wed-hid { position: absolute; inset-inline: 6px; inset-block-start: 36px; justify-self: start; padding: 2px 8px; border-radius: 999px; font-size: var(--oa-fs-sm); font-weight: 600; color: #fff; background: rgb(0 0 0 / 0.6); }
+:where(.ab-root) .wed-item[data-hidden] .wed-tile > img, :where(.ab-root) .wed-item[data-hidden] .wed-tile > svg { opacity: 0.4; }
+:where(.ab-root) .wed-btn[data-on] { background: color-mix(in srgb, var(--oa-accent, #2f6bff) 18%, var(--oa-soft)); color: var(--oa-accent, #2f6bff); }

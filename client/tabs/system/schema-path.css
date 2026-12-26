@@ -16,7 +16,6 @@
   border-radius: 14px;
   box-shadow: 0 16px 64px #10162238;
 }
-.ab-path-dialog::backdrop { background: rgb(10 14 22 / 55%); }
 .ab-path-body { display: flex; flex-direction: column; height: 100%; text-align: start; }
 .ab-path-header, .ab-path-footer, .ab-path-create {
   display: flex;

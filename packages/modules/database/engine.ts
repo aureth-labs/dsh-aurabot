@@ -60,6 +60,8 @@ export async function startDatabase(
       )
     }
     async stop() {
+      // 沙盒等实例可能仍在提交最后一笔写入，等待提交或回滚后再关闭连接。
+      await this.transactionEnd
       if (this.db?.isOpen) this.db.close()
     }
     model(table: any) {
@@ -249,7 +251,7 @@ export async function startDatabase(
         this._run('COMMIT')
         directory.publish(this.pendingProfiles)
       } catch (error) {
-        if (this.db.isTransaction) this._run('ROLLBACK')
+        if (this.db.isOpen && this.db.isTransaction) this._run('ROLLBACK')
         throw error
       } finally {
         this.pendingProfiles = null

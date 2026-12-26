@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createSandboxServer } from '../../packages/adapters/sandbox/server.ts'
 import { schemaDefaults } from '../../src/core/config/shape/schema.ts'
-import { PAGE_SIZE } from '../../packages/adapters/sandbox/history.ts'
+import { openHistory, PAGE_SIZE } from '../../packages/adapters/sandbox/history.ts'
 import { startAdapter } from '../../src/core/bot/adapter/contract.ts'
 import { BotRegistry } from '../../src/core/bot/instance/registry.ts'
 import { satoriAdapter } from '../../packages/adapters/satori/src/index.ts'
@@ -17,6 +17,24 @@ import { readAudio } from '../../src/core/message/media/audio-input.ts'
 import { elementBytes } from '../../src/core/net/index.ts'
 import { parseReply } from '../../src/chat/reply/format/parse.ts'
 import { findBrowser } from '../../src/core/runtime/browser.ts'
+test('沙盒跨会话只保留最新 500 条，清除失效附件并保留共享引用', async t => {
+  const db = await testDatabase(t)
+  const history = await openHistory(db, 'limited')
+  const put = () => history.putAsset(Buffer.from('asset'), 'text/plain', 'a.txt')
+  const shared = await put()
+  const old = await put()
+  const save = (id, content) => history.save({ id, channelId: 'dm', direction: 'out', content })
+  await save('first', '<file src="' + shared + '"/><file src="' + old + '"/>')
+  await db.upsert('sandbox_message', Array.from({ length: 499 }, (_, i) => ({
+    scope: 'limited', id: String(i), channel: 'group', seq: i + 2, body: { id: String(i) },
+  })))
+  await save('last', '<file src="' + shared + '"/>')
+  assert.equal((await history.page(501)).messages.length, 500)
+  assert.equal(await history.get('dm', 'first'), undefined)
+  assert.ok(await history.asset(shared))
+  assert.equal(await history.asset(old), undefined)
+  assert.equal((await db.get('sandbox_asset_chunk', { scope: 'limited' })).length, 1)
+})
 
 import * as sandboxModule from '../../packages/adapters/sandbox/index.ts'
 

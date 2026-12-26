@@ -1,3 +1,4 @@
+import { frameworkDefaults } from '../../config/plugin-sections.ts'
 import { sandboxAdapterId } from '../../bot/sandbox.ts'
 import { sep } from 'node:path'
 import { packageName, type ReusablePolicy } from '../../config/canvas/tree.ts'
@@ -41,12 +42,18 @@ export function restorePolicy(builtins: ModuleDef[]): ReusablePolicy {
 }
 
 // 发现包不等于添加配置。只有框架负责在空档案中安装这一组初始能力。
+//
+// 这份清单只包含启动控制台和默认陪伴态确实需要的能力。模型、人格、
+// 聊天、记忆、表情包等作用域覆盖能力必须由用户在插件配置中主动添加，
+// 否则空档案会被悄悄填满一批用户从未选择过的配置。
 const initialPlugins = new Set([
   'hook', 'logger', 'database-sqlite', 'database', 'subscriptions', 'http', 'browser', 'ffmpeg',
-  'python', 'outbound-filter', 'llm', 'persona', 'chat', 'stickers', 'gallery', 'voice', 'asr',
-  'mood', 'memory', 'chat-tools', 'owner-commands', 'purpose', 'meme-wiki', 'module-wish',
-  'autotelic', 'gif-to-grid', 'image-recovery', sandboxAdapterId,
+  'voice', 'imagegen', 'asr', 'outbound-filter', sandboxAdapterId,
 ])
+
+export function frameworkDefault(id: string, builtin?: ModuleDef) {
+  return !!builtin && frameworkDefaults.has(id)
+}
 
 export function defaultSwitch(id: string, builtin?: ModuleDef) {
   return !!builtin && (builtin.kind !== 'adapter' || id === sandboxAdapterId) &&
@@ -54,5 +61,5 @@ export function defaultSwitch(id: string, builtin?: ModuleDef) {
 }
 
 export function initialSwitches(definitions: ModuleDef[]) {
-  return new Map(definitions.filter(def => initialPlugins.has(def.id)).map(def => [def.id, true]))
+  return new Map(definitions.filter(def => initialPlugins.has(def.id)).map(def => [def.id, def.id !== 'imagegen']))
 }

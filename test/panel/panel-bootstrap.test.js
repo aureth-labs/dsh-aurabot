@@ -164,9 +164,10 @@ test('分组只读目录按 UUID 定位持久化配置，不返回插件设置�
   assert.ok(data.groups.some(group => group.id === data.rootId && group.parentId === null))
   assert.equal(data.instances.some(row => row.moduleId === 'filter'), false)
   assert.ok(!data.instances.some(row => row.moduleId === 'server-satori'))
-  for (const [moduleId, value] of [['adapter-sandbox', true], ['chat', true], ['imagegen', false]]) {
+  assert.equal(data.instances.some(row => row.moduleId === 'chat'), false, '隐式聊天能力不主动创建分组配置')
+  for (const [moduleId, value] of [['adapter-sandbox', true], ['voice', true], ['imagegen', false]]) {
     const matches = data.instances.filter(row => row.moduleId === moduleId)
-    assert.equal(matches.length, 1)
+    assert.equal(matches.length, 1, moduleId)
     assert.equal(matches[0].enabled, value)
   }
   for (const instance of data.instances) {
@@ -256,6 +257,9 @@ test('bootstrap：字段齐全，bootId 是 UUID，三条 GET 同一 bootId', as
     assert.ok(Object.hasOwn(c, k), `config 缺字段 ${k}`)
 
   assert.equal(p.bootId, b.bootId, '同一实例三条 GET 的 bootId 一致')
+  assert.equal(typeof p.stats.totalReceived, 'number')
+  assert.equal(typeof p.stats.totalSent, 'number')
+  assert.equal(p.stats.totalReceived, (await jsonOf('/panel/state')).stats.totalReceived)
   assert.equal(c.bootId, b.bootId)
   assert.equal(p.configRevision, b.configRevision)
   assert.equal(p.navigationRevision, b.navigationRevision)
@@ -458,7 +462,7 @@ test('保存回执：校验失败 → committed/unchanged 都是空数组 + 当�
   const revBefore = (await jsonOf('/panel/pulse')).configRevision
   const r = (await fake.call('/save', { memory: { passiveGroups: ['channel/../other'] } })).json()
   assert.equal(r.ok, false)
-  assert.equal(r.code, 'invalid_passive_groups')
+  assert.equal(r.code, 'obsolete_group_settings')
   assert.deepEqual(r.committedPaths, [], '校验失败不能有任何 committedPaths')
   assert.deepEqual(r.unchangedPaths, [], '校验失败也不能有 unchangedPaths')
   assert.equal(r.configRevision, revBefore, '失败的保存不递增版本')

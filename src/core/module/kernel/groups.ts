@@ -3,7 +3,7 @@ import { instanceKey, type ModuleRecord } from '../loader.ts'
 import { dependencyEntries } from '../dependency-declaration.ts'
 import type { ServiceRegistry } from '../../service/registry.ts'
 
-type Placement = { id: string; uuid: string; order: number; path: string; ancestors: string[] }
+type Placement = { id: string; uuid: string; order: number; path: string; folders: string[]; ancestors: string[] }
 export function groupState(tree?: CanvasTree) {
   const placement = new Map<string, Placement>()
   const blocked = new Set<string>()
@@ -12,15 +12,26 @@ export function groupState(tree?: CanvasTree) {
   if (tree) {
     const { active, groups, children } = indexTree(tree)
     for (const [id, items] of children) {
-      branches.set(id === tree.rootId ? '' : id,
-        items.filter(node => 'parentId' in node && active.has(node.id)).map(node => node.id))
+      if (groups.get(id)?.sharedRoot) continue
+      const branch: string[] = []
+      for (const node of items) {
+        if (!('parentId' in node) || !active.has(node.id)) continue
+        if (node.sharedRoot) {
+          for (const child of children.get(node.id)!)
+            if ('parentId' in child && active.has(child.id)) branch.push(child.id)
+        } else branch.push(node.id)
+      }
+      branches.set(id === tree.rootId ? '' : id, branch)
     }
     for (const row of tree.instances) {
       const key = row.instance ? instanceKey(row.moduleId, row.instance) : row.moduleId
       const path = [row.id]
       for (let group = groups.get(row.groupId); group; group = groups.get(group.parentId!))
         path.push(group.id)
-      placement.set(key, { id: row.moduleId, uuid: row.id, order: row.order, path: path.join('/'), ancestors: path.slice(1, -1).reverse() })
+      // 停用、重载、过滤使用物理路径。预置目录只共享原有根服务、聊天策略与渲染范围。
+      const folders = path.slice(1, -1).reverse()
+      const ancestors = folders.filter(id => !groups.get(id)?.sharedRoot)
+      placement.set(key, { id: row.moduleId, uuid: row.id, order: row.order, path: path.join('/'), folders, ancestors })
       if (!active.has(row.id)) blocked.add(key)
     }
   }

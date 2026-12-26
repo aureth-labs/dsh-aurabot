@@ -1,5 +1,6 @@
 import { sandboxAdapterId } from '../../../src/core/bot/sandbox.ts'
 import type { FeedMessage } from '../../../src/types/core/feed-message.ts'
+import { accountName } from '../../core/ui/account-identity.ts'
 
 interface Connection {
   platform: string
@@ -10,6 +11,8 @@ interface Connection {
   nickname?: string
   avatar?: string
 }
+
+export const isPlatformConnection = (row: Connection) => row.instanceId !== sandboxAdapterId
 
 export interface FeedRoom {
   key: string
@@ -32,14 +35,16 @@ export interface FeedBot {
 }
 
 // chat-patch 用 platform/selfId 切换联系人。AuraBot 还需区分同一账号的不同适配器实例。
-export function groupMessages(connections: Connection[], rows: FeedMessage[]) {
+export function groupMessages(connections: Connection[], rows: FeedMessage[], config?: unknown) {
   const bots = new Map<string, FeedBot>()
+  const known = new Map<string, Connection>()
   function account(platform: string, botId: string, selfId: string, row?: Connection) {
     const key = JSON.stringify([platform, botId, selfId])
     let bot = bots.get(key)
     if (!bot) {
+      row ??= known.get(key)
       bot = {
-        key, platform, id: selfId || botId, name: row?.nickname || selfId || botId,
+        key, platform, id: selfId || botId, name: row ? accountName(row, connections, config) : selfId || botId,
         avatar: row?.avatar, online: row?.status === 'online', rooms: new Map(),
       }
       bots.set(key, bot)
@@ -47,7 +52,9 @@ export function groupMessages(connections: Connection[], rows: FeedMessage[]) {
     return bot
   }
   for (const row of connections) {
-    if (row.status === 'online' && row.instanceId !== sandboxAdapterId)
+    if (!isPlatformConnection(row)) continue
+    known.set(JSON.stringify([row.platform, row.id, row.selfId]), row)
+    if (row.status === 'online')
       account(row.platform, row.id, row.selfId, row)
   }
   for (const m of rows) {

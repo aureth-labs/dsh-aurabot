@@ -359,7 +359,7 @@ test('旧人格 mood.json 首次迁移为各 bot 独立快照，同人格多 bot
   assert.ok(!histB.history.some((h) => h.reason === '只夸了机器人 A'))
 })
 
-test('概览页与心情页共用 bot 心情数据源：概览每 bot 一行、操作按钮与禁用逻辑、心情页切换 bot 与同人格提示', async () => {
+test('概览页与心情页共用 bot 心情数据源：账号与心情合并、操作与禁用逻辑、心情隔离与同人格提示', async () => {
   const historyByBot = {
     'bot-a': [{ at: Date.now() - 30_000, from: 60, to: 88, reason: 'A 被夸可爱' }],
     'bot-b': [{ at: Date.now() - 20_000, from: 60, to: 41, reason: 'B 没人理' }],
@@ -498,7 +498,8 @@ test('概览页与心情页共用 bot 心情数据源：概览每 bot 一行、�
     sessions: {},
   }
 
-  const ovTree = render('Overview', {
+  const overviewProps = {
+    overviewMode: 'dashboard',
     st: sharedState,
     boot: { version: '2.0.0' },
     toast() {},
@@ -506,18 +507,19 @@ test('概览页与心情页共用 bot 心情数据源：概览每 bot 一行、�
     reload: async () => {},
     runState: { cls: 'ok', text: '在线' },
     toggleRuntime() {},
-  })
+  }
+  const ovTree = render('Overview', overviewProps)
   const ovText = text(ovTree)
   assert.doesNotMatch(ovText, /给主人发一条自测/, '概览页必须删除“给主人发一条自测”')
   assert.doesNotMatch(ovText, /此刻心情/, '概览页底部不应再有重复的全局“此刻心情”卡')
 
-  const rows = findAll(ovTree, (n) => n.props?.className === 'ab-ov-bot-row')
-  assert.equal(rows.length, 3, '概览页应每个机器人一行（包含离线机器人）')
+  const rows = findAll(ovTree, n => n.props?.className === 'ab-ov-bot-row')
+  assert.equal(rows.length, sharedState.connections.length, '账号与会话同一行，离线账号也可查')
   assert.match(text(rows[0]), /大肥鱼A.*10001.*超开心.*88 \/ 100/)
   assert.match(text(rows[1]), /大肥鱼B.*10002.*有点低落.*41 \/ 100/)
   assert.match(text(rows[2]), /离线小鱼.*tg-999.*平平常常.*62 \/ 100/)
 
-  const scores = findAll(ovTree, (n) => n.props?.className === 'ab-ov-mood-value')
+  const scores = rows.flatMap((row) => findAll(row, (n) => n.props?.className === 'ab-ov-mood-value'))
   assert.deepEqual(
     scores.map((m) => text(m)),
     ['88 / 100', '41 / 100', '62 / 100'],
@@ -530,7 +532,7 @@ test('概览页与心情页共用 bot 心情数据源：概览每 bot 一行、�
   assert.ok(ownerSelect, '多主人时应显示行内选择器')
   assert.match(text(ownerSelect), /主主人|owner-main/, '多主人时默认选中主主人')
 
-  const fireBtnA = findAll(rows[0], (n) => n.type === 'button' && text(n) === '让他现在来找你')[0]
+  const fireBtnA = findAll(rows[0], (n) => n.type === 'button' && text(n) === '主动私聊')[0]
   assert.ok(fireBtnA && !fireBtnA.props.disabled)
   await fireBtnA.props.onClick()
   const fireCall = fetchCalls.find((c) => c.url.includes('/purpose/fire'))
@@ -542,6 +544,8 @@ test('概览页与心情页共用 bot 心情数据源：概览每 bot 一行、�
   assert.ok(resetBtnA && !resetBtnA.props.disabled)
   await resetBtnA.props.onClick()
   assert.equal(dialogs.length, 1, '重新开始会话应弹出确认弹窗')
+  assert.equal(dialogs[0].attrs['aria-label'], '重新开始会话')
+  assert.equal(dialogs[0].children.at(-1).children.find(b => b.className.includes('primary')).textContent, '取消')
   const resetCall = fetchCalls.find((c) => c.url.includes('/sessions/reset'))
   assert.deepEqual(resetCall.body, {
     platform: 'qq',
@@ -553,17 +557,18 @@ test('概览页与心情页共用 bot 心情数据源：概览每 bot 一行、�
   const resetAll = findAll(ovTree, (n) => n.type === 'button' && text(n) === '重新开始所有会话')[0]
   await resetAll.props.onClick()
   assert.equal(dialogs.length, 2)
+  assert.equal(dialogs[1].attrs['aria-label'], '重新开始所有会话')
   const batch = fetchCalls.filter((c) => c.url.includes('/sessions/reset')).slice(1)
   assert.deepEqual(batch.map((c) => c.body), sharedState.connections.map(({ platform, id, selfId }) => ({
     platform, botId: id, selfId, resetUsage: true,
   })))
 
-  const fireBtnB = findAll(rows[1], (n) => n.type === 'button' && text(n) === '让他现在来找你')[0]
+  const fireBtnB = findAll(rows[1], (n) => n.type === 'button' && text(n) === '主动私聊')[0]
   assert.equal(fireBtnB.props.disabled, true)
-  assert.match(text(rows[1]), /没有在线主人私聊/)
+  assert.match(text(rows[1]), /绑定主人后可主动私聊/)
 
   const resetBtnC = findAll(rows[2], (n) => n.type === 'button' && text(n) === '重新开始会话')[0]
-  const fireBtnC = findAll(rows[2], (n) => n.type === 'button' && text(n) === '让他现在来找你')[0]
+  const fireBtnC = findAll(rows[2], (n) => n.type === 'button' && text(n) === '主动私聊')[0]
   assert.equal(resetBtnC.props.disabled, true)
   assert.equal(fireBtnC.props.disabled, true)
   assert.match(text(rows[2]), /机器人当前离线/)

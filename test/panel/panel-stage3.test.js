@@ -42,14 +42,15 @@ const extProps = {
 test('原生页签分别展示人格、心情和记忆，内容插件按安装包注册', () => {
   const { TABS } = load().panelTest
   const labels = Object.fromEntries(TABS.map((t) => [t.id, t.label]))
-  assert.deepEqual([labels.character, labels.mood, labels.memory], ['人格', '心情', '记忆'])
+  assert.deepEqual([labels.character, labels.mood, labels.memory], ['人格管理', '心情', '记忆'])
   for (const old of ['content', 'bili', 'douyin', 'heybox']) assert.equal(labels[old], undefined)
 })
 
 test('模块映射区分人格设置与人物记忆，并能由页签找到所属插件', () => {
   const { pluginTab, pagePlugin, TAB_MODS } = load().panelTest
-  assert.equal(pluginTab('persona'), 'character')
-  assert.equal(pagePlugin('character'), 'persona')
+  assert.equal(pluginTab('persona'), 'ext:persona')
+  assert.equal(pagePlugin('ext:persona'), 'persona')
+  assert.equal(pagePlugin('character'), undefined)
   assert.equal(pagePlugin('memory'), 'memory')
   assert.ok(TAB_MODS.memory.includes('persona'))
   assert.equal(TAB_MODS.content, undefined)
@@ -58,7 +59,8 @@ test('模块映射区分人格设置与人物记忆，并能由页签找到所�
 test('内置分组包含心情、人格和记忆，社区内容插件不占固定位置', () => {
   const { NAV_GROUPS } = load().panelTest
   const builtin = NAV_GROUPS.find((g) => g.id === 'builtin')
-  for (const id of ['character', 'mood', 'memory']) assert.ok(builtin.tabs.includes(id))
+  assert.ok(NAV_GROUPS.find(g => g.id === 'self').tabs.includes('character'))
+  for (const id of ['ext:persona', 'mood', 'memory']) assert.ok(builtin.tabs.includes(id))
   assert.ok(NAV_GROUPS.some((g) => g.id === 'plugins'))
   assert.ok(NAV_GROUPS.every((g) => !g.tabs.includes('content')))
 })
@@ -105,7 +107,7 @@ test('记忆标签支持点击并记住选择，旧星图值回到人物页', ()
   const tabs = findAll(tree, (n) => n.props?.role === 'tab')
   assert.equal(tabs[0].props['aria-selected'], true)
   for (const tab of tabs) tab.props.onClick()
-  assert.deepEqual(seen, ['person', 'chats', 'timeline', 'entries'])
+  assert.deepEqual(seen, ['chats', 'timeline', 'entries'], '点击当前页签不重复切换')
   for (const [old, expected] of [
     ['starmap', 'person'],
     ['sharing', 'person'],

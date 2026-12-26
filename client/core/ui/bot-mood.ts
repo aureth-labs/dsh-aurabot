@@ -1,3 +1,5 @@
+import { isHomeAccount } from '../console-view.ts'
+import { API } from '../api/api.ts'
 import {
   accountName,
   accountNumber,
@@ -105,14 +107,14 @@ export function buildBotMoodRows(st: any, draft?: any, fetchedBots?: any[] | nul
   const personas: Array<{ id: string; name?: string }> = Array.isArray(st?.personas)
     ? st.personas
     : []
-  const connections: any[] = (Array.isArray(st?.connections) ? st.connections : []).filter(Boolean)
+  const connections: any[] = (Array.isArray(st?.connections) ? st.connections : []).filter(row => row && !isHomeAccount(row))
   const moodMap = new Map<string, any>()
   for (const item of Array.isArray(st?.moodBots) ? st.moodBots : []) {
-    if (!item?.platform || !item?.botId) continue
+    if (!item?.platform || !item?.botId || isHomeAccount(item)) continue
     moodMap.set(botMoodKey(item.platform, item.botId), item)
   }
   for (const item of Array.isArray(fetchedBots) ? fetchedBots : []) {
-    if (!item?.platform || !item?.botId) continue
+    if (!item?.platform || !item?.botId || isHomeAccount(item)) continue
     moodMap.set(botMoodKey(item.platform, item.botId), item)
   }
 
@@ -145,8 +147,8 @@ export function buildBotMoodRows(st: any, draft?: any, fetchedBots?: any[] | nul
       enabled: moodRaw?.enabled !== false,
       adapterEnabled: moodRaw?.adapterEnabled !== false,
     }
-    const displayName = accountName(pseudoRow, connList.length ? connList : [pseudoRow])
-    const displayId = String(accountNumber(pseudoRow) || botId)
+    const displayName = accountName(pseudoRow, connList.length ? connList : [pseudoRow], draft || cfg)
+    const displayId = String(accountNumber(pseudoRow) || (botId.startsWith('adapter-') ? '' : botId))
     const isDisabled = !isAccountEnabled(pseudoRow)
     const status = String(pseudoRow.status || (isDisabled ? 'disabled' : 'offline'))
     const stage = String(
@@ -176,7 +178,9 @@ export function buildBotMoodRows(st: any, draft?: any, fetchedBots?: any[] | nul
       appId: String(pseudoRow.appId || ''),
       displayName,
       displayId,
-      avatar: String(pseudoRow.avatar || ''),
+      avatar: String(pseudoRow.avatar || (platform === 'sandbox' && personaId
+        ? API + '/persona/look/image?id=' + encodeURIComponent(personaId) + '&avatar=1'
+        : '')),
       platformText: platformLabel(platform),
       status,
       stage,

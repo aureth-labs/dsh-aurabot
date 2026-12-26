@@ -1,6 +1,8 @@
 import { PasswordInput } from '../../../../client/core/ui/PasswordInput.tsx'
 import { confirmAction } from '../../../../client/core/ui/dialog.ts'
 import React, { useState, useEffect } from '../../../../client/core/ui/react.ts'
+import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../../../client/openaffectui/ui/Button.tsx'
 import { API, get, getCached, post } from '../../../../client/core/api/api.ts'
 import { setPath, timeAgo } from '../../../../client/core/ui/format.ts'
 import { Btn, Card, Empty, Row, useField } from '../../../../client/core/ui/ui.ts'
@@ -86,9 +88,9 @@ function PaintCell({ it, onDelete }) {
       <div className="cap" title={cap}>
         {cap + (when ? '　' + when : '')}
       </div>
-      <button type="button" className="ab-btn sm danger x" title="删除" onClick={onDelete}>
+      <Button variant="plain" type="button" className="ab-btn sm danger x" title="删除" onClick={onDelete}>
         ✕
-      </button>
+      </Button>
     </div>
   )
 }
@@ -225,7 +227,7 @@ function CodexSub({ draft, setDraft, toast }) {
         label="模型"
         hint="常用：gpt-image-2 / gpt-image-2.5-flare / gpt-image-2.5-sunburst；也可直接填服务端支持的自定义模型名"
       >
-        <input
+        <FieldControl
           className="ab-input"
           style={{ width: 260 }}
           value={draft.imageGen?.codex?.model ?? ''}

@@ -288,8 +288,11 @@ test('已确认的 OneBot 送达使用稳定来源 ID，模拟或失败不会产
     simulate: true,
   })
   assert.equal(captured.sent.closed, true, '模拟结束后捕获上下文必须作废')
+  assert.equal(s.deliveries.length, 2)
   s.cfg.debug = true
   await s.hub.sendSegments(CHAT, message, '调试投递')
+  assert.equal(s.deliveries.length, 3, '调试日志不影响真实投递')
+  assert.equal(s.deliveries[2].status, 'confirmed')
   s.cfg.debug = false
   await s.hub.sendSegments(CHAT, message, '敏感', { sensitive: true })
   failed = true
@@ -302,7 +305,7 @@ test('已确认的 OneBot 送达使用稳定来源 ID，模拟或失败不会产
       return before
     },
   })
-  assert.equal(s.deliveries.length, 2)
+  assert.equal(s.deliveries.length, 3)
 })
 
 test('QQ 入站流水通知提供来源 ID，原生日志保留原字段', async (t) => {

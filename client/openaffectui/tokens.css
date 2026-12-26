@@ -1,0 +1,73 @@
+.ab-root {
+  --oa-font: var(--ab-font, inherit);
+  --oa-bg: var(--canvas);
+  --oa-panel: var(--panel);
+  --oa-surface: var(--surface);
+  --oa-sunk: var(--sunk);
+  --oa-sunk-2: color-mix(in srgb, var(--sunk) 94%, var(--ink));
+  --oa-text: var(--ink);
+  --oa-muted: var(--sub);
+  --oa-faint: var(--dim);
+  --oa-primary: var(--acc-fill);
+  --oa-on-primary: var(--acc-ink);
+  --oa-accent: var(--acc);
+  --oa-primary-soft: var(--acc-wash);
+  --oa-soft: color-mix(in srgb, var(--ink) 7%, transparent);
+  --oa-soft-2: color-mix(in srgb, var(--ink) 13%, transparent);
+  --oa-ring: var(--acc);
+  --oa-ok: var(--ok);
+  --oa-busy: var(--warn);
+  --oa-bad: var(--err);
+  --oa-info: var(--acc);
+  --oa-help: var(--acc);
+  --oa-help-soft: var(--acc-wash);
+  --oa-calm: var(--ok);
+  --oa-calm-soft: var(--ok-bg);
+  --oa-attn: var(--warn);
+  --oa-attn-soft: var(--warn-bg);
+  --oa-oxygen: var(--acc);
+  --oa-oxygen-soft: var(--acc-wash);
+  --oa-steps: var(--ok);
+  --oa-steps-soft: var(--ok-bg);
+  --oa-heart: var(--err);
+  --oa-heart-soft: var(--err-bg);
+  --oa-sleep: var(--acc);
+  --oa-sleep-soft: var(--acc-wash);
+  --oa-temp: var(--warn);
+  --oa-temp-soft: var(--warn-bg);
+  --oa-fs-sm: calc(13px * var(--ab-scale, 1));
+  --oa-fs-md: calc(15px * var(--ab-scale, 1));
+  --oa-fs-lg: calc(17px * var(--ab-scale, 1));
+  --oa-fs-xl: calc(21px * var(--ab-scale, 1));
+  --oa-s1: 4px;
+  --oa-s2: 8px;
+  --oa-s3: 12px;
+  --oa-s4: 16px;
+  --oa-s5: 20px;
+  --oa-s6: 24px;
+  --oa-s7: 32px;
+  --oa-radius-small: 8px;
+  --oa-radius-tile: 12px;
+  --oa-radius-card: 16px;
+  --oa-radius-panel: 20px;
+  --oa-shadow-sm: var(--t-shadow-1, var(--ab-lift));
+  --oa-shadow: var(--t-shadow-2, var(--ab-lift));
+  --oa-shadow-lift: 0 12px 34px rgb(0 0 0 / .14);
+  --oa-ease: var(--ab-ease);
+}
+.ab-root .ab-affect-layer {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  pointer-events: none;
+  z-index: 100;
+  overflow: visible;
+}
+.ab-root .ab-affect-layer::backdrop {background: transparent; pointer-events: none}
+.ab-root .ab-affect-layer > * {pointer-events: auto}

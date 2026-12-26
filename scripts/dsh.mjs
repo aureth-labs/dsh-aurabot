@@ -1,3 +1,4 @@
+import { safeLaunch } from '../src/core/runtime/safe-mode.ts'
 import { listenForStop } from './launcher-control.mjs'
 import { formatRuntimeLabel, resolveHarnessRuntime } from './resolve-harness.mjs'
 import { availablePort, launcherNetwork } from './console-network.mjs'
@@ -14,13 +15,15 @@ import {
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createInterface } from 'node:readline'
-import { colorReloadLine } from '../src/core/support/log/dev-reload.ts'
+import { colorReloadLine, shouldDisplayReloadLine } from '../src/core/support/log/dev-reload.ts'
 import { join } from 'node:path'
+import { AFFECT_FILE } from './client-options.mjs'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 
 const mode = process.argv[2] === 'start' ? 'start' : 'dev'
 const dev = mode === 'dev'
+const safe = safeLaunch(process.argv.slice(3))
 const network = launcherNetwork(process.env)
 
 const repository =
@@ -28,6 +31,7 @@ const repository =
   process.argv.find((arg) => arg.startsWith('--plugin-repo='))?.slice('--plugin-repo='.length)
 const env = {
   ...process.env,
+  AURABOT_SAFE_MODE: safe ? '1' : '0',
   AURABOT_DEV: dev ? '1' : '0',
   AURABOT_DEV_REPOSITORY: repository || '',
   AURABOT_DEV_PLUGINS: dev ? join(import.meta.dirname, '..', 'plugins') : '',
@@ -45,13 +49,14 @@ function forwardStream(source, output, file) {
   const useColor = color != null
     ? color !== '0' && color !== 'false'
     : output.isTTY && !process.env.NO_COLOR && process.env.TERM !== 'dumb'
-  if (file) source.pipe(file, { end: false })
-  if (dev && useColor) {
-
+  if (dev) {
     createInterface({ input: source, crlfDelay: Infinity }).on('line', (line) => {
-      output.write(colorReloadLine(line) + '\n')
+      file?.write(line + '\n')
+      if (!shouldDisplayReloadLine(line)) return
+      output.write((useColor ? colorReloadLine(line) : line) + '\n')
     })
   } else {
+    if (file) source.pipe(file, { end: false })
     source.pipe(output, { end: false })
   }
 }
@@ -73,7 +78,7 @@ async function hostArgs(bin) {
   args.unshift('--import', new URL('./builtin-resolution.mjs', import.meta.url).href)
   const root = join(import.meta.dirname, '..')
   const client = join(root, 'dist', 'client.js')
-  if (!existsSync(client)) {
+  if (!existsSync(client) || !existsSync(join(root, 'dist', AFFECT_FILE))) {
     const { bundleClient } = await import('./bundle-client.mjs')
     await bundleClient(client)
   }
@@ -217,6 +222,7 @@ try {
     console.log('[dev] 主框架 ' + process.cwd() + '\n[dev] 社区插件源码 ' + modules)
   }
   releaseLauncher = reserveLauncher()
+  if (safe) console.log('[dsh] 本次以安全模式启动，仅载入内置插件。下次正常启动时恢复原有配置。')
   closeControl = listenForStop(() => {
     stop()
     process.exit(0)

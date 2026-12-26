@@ -23,7 +23,6 @@ export function registerRoutes(deps: Record<string, any>) {
     exec,
     schedule,
     oldSkills,
-    pythonEnv,
     quietNow,
     liveModuleIds,
     takeoverProbe,
@@ -42,17 +41,6 @@ export function registerRoutes(deps: Record<string, any>) {
     } catch {}
     return { ok: true, list }
   })
-  function environment(req) {
-    const env = pythonEnv(req?.method === 'POST')
-    return {
-      ok: true,
-      env,
-      usable: !!env,
-      hint: env ? env.pythonBin + ' · Python ' + env.version : '请在服务 → Python 检查解释器。',
-    }
-  }
-  ctx.server.get('/autotelic/env', environment)
-  ctx.server.post('/autotelic/env', environment)
   async function run() {
     if (!settings().enabled) return { ok: false, message: '自主计划未启用' }
     const result = await schedule.fire('手动回味')
@@ -380,7 +368,6 @@ export function registerRoutes(deps: Record<string, any>) {
       summary: book.summary(),
       tasks: tasks.slice(-20).reverse(),
       heartbeats: book.meta().ticks,
-      env: pythonEnv(),
       skills: oldSkills.list().slice(0, 12),
       proposals: (() => {
         try {

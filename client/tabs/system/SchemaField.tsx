@@ -6,6 +6,8 @@ import { SchemaPath, PickerScope } from './SchemaPath.tsx'
 import { post } from '../../core/api/api.ts'
 import type { DynamicOptions } from '../../../src/core/config/shape/schema.ts'
 import React from '../../core/ui/react.ts'
+import { FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../openaffectui/ui/Button.tsx'
 import { accountName, isAccountEnabled } from '../../core/ui/bot-account.ts'
 import { RegexTools } from '../../../packages/modules/outbound-filter/web/client.ts'
 import { Btn, ResetValue, Row, MultiSelect, Select, Switch } from '../../core/ui/ui.ts'
@@ -134,6 +136,8 @@ export function SchemaField({
       disabled={field.disabled}
       label={field.label || field.key}
       value={value}
+      jsonType={field.dynamic || field.role === 'filter-rule' ? undefined :
+        field.type === 'text' && typeof (field.default ?? savedValue) === 'string' ? 'string' : field.type}
       secret={secretSource && { source: secretSource, saved }}
       onEditJson={(next) => onChange(next)}
       onUndo={undo}
@@ -230,6 +234,7 @@ function DynamicSelect({
         <Select
           ariaLabel={field.label || field.key}
           value={current}
+          placeholder={field.placeholder || (field.dynamic?.source === 'aurabot.onlineBots' ? '请选择机器人' : undefined)}
           options={choices}
           onOpen={!refresh && !loading ? load : undefined}
           onChange={onChange}
@@ -275,14 +280,14 @@ function SchemaTable({ field, accounts, rows, onChange }: Omit<Props, 'value'> &
   return (
     <div className="ab-schema-table">
       {!fixed && (
-        <button
+        <Button variant="plain"
           type="button"
           className="ab-btn sm ab-schema-add"
           disabled={field.max !== undefined && rows.length >= field.max}
           onClick={() => onChange([...rows, initial(item)])}
         >
           添加行
-        </button>
+        </Button>
       )}
       {rows.length > 0 && (
         <div className="ab-schema-scroll">
@@ -341,22 +346,22 @@ function SchemaTable({ field, accounts, rows, onChange }: Omit<Props, 'value'> &
                     )}
                     <td>
                       <div className="ab-schema-actions">
-                        <button type="button" title="上移" aria-label={`上移第 ${index + 1} 行`}
+                        <Button variant="plain" type="button" title="上移" aria-label={`上移第 ${index + 1} 行`}
                           disabled={index === 0} onClick={() => move(index, index - 1)}>
                           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14V2m-5 5 5-5 5 5" /></svg>
-                        </button>
-                        <button type="button" title="下移" aria-label={`下移第 ${index + 1} 行`}
+                        </Button>
+                        <Button variant="plain" type="button" title="下移" aria-label={`下移第 ${index + 1} 行`}
                           disabled={index === rows.length - 1} onClick={() => move(index, index + 1)}>
                           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12m-5-5 5 5 5-5" /></svg>
-                        </button>
+                        </Button>
                         {!fixed && (
-                          <button type="button" className="ab-schema-delete" title="删除" aria-label={`删除第 ${index + 1} 行`}
+                          <Button variant="plain" type="button" className="ab-schema-delete" title="删除" aria-label={`删除第 ${index + 1} 行`}
                             disabled={rows.length <= (field.min ?? 0)}
                             onClick={() => remove(index)}>
                             <svg viewBox="0 0 16 16" aria-hidden="true">
                               <path d="M2 4h12M6 4V2h4v2M4 4l.6 10h6.8L12 4M7 7v4m2-4v4" />
                             </svg>
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </td>
@@ -458,7 +463,7 @@ function FieldInput({
       <div className={field.role === 'table' ? 'ab-schema-dict-table' : 'ab-schema-list'}>
         {pairs.map(([k, v], i) => (
           <div className="ab-flex" key={k}>
-            <input
+            <FieldControl
               className="ab-input"
               aria-label="键"
               defaultValue={k}
@@ -551,7 +556,7 @@ function FieldInput({
                 onChange(rows.map((previous, i) => (i === index ? next : previous)))
               }
             />
-            <button
+            <Button variant="plain"
               type="button"
               className="ab-schema-remove"
               title="移除此项"
@@ -559,7 +564,7 @@ function FieldInput({
               onClick={() => onChange(rows.filter((_, i) => i !== index))}
             >
               ×
-            </button>
+            </Button>
           </div>
         ))}
         <Btn small onClick={() => onChange([...rows, initial(item)])}>

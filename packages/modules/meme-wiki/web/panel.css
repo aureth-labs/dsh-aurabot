@@ -1,0 +1,13 @@
+.ab-root .ab-meme-entry {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  min-width: 0;
+  border: 1px solid var(--rim);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  overflow-wrap: anywhere;
+}
+.ab-root .ab-meme-entry .ab-flex { flex-wrap: wrap; min-width: 0; }
+.ab-root .ab-meme-entry .ab-btn { margin-inline-start: auto; flex: none; }
+.ab-root .ab-meme-entry > div:last-child { color: var(--sub); }

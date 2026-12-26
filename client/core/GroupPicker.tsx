@@ -1,81 +1,102 @@
 import React, { useEffect, useRef, useState } from './ui/react.ts'
-import { ActionIcon } from './ui/ActionIcon.tsx'
-import { groupPlugins, groupView } from './canvas.ts'
+import { FieldControl } from '../openaffectui/ui/FieldControl.tsx'
+import { Dialog } from '../affectui/Dialog.tsx'
+import { Button } from '../openaffectui/ui/Button.tsx'
+import { dismissDialog, hoverRowEvents } from './ui/panel-motion.ts'
+import { groupPlugins, instanceDirectory, pluginQuery } from './canvas.ts'
 
 export function GroupPicker({ canvas, mods, onAdded }) {
   const dialog = useRef(null)
-  const [category, setCategory] = useState('全部插件')
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(canvas.pickerSearch || '')
+  const [activeIndex, setActiveIndex] = useState(0)
   const { tree, picker, pick, busy } = canvas
   const parent = tree.groups.find(group => group.id === picker)
   useEffect(() => {
     if (!parent) return pick('')
-    const box = dialog.current
-    box.showModal()
-    box.querySelector('input[type=search]')?.focus()
-    return () => box.close()
+    setActiveIndex(0)
   }, [picker, !!parent])
+  const dismiss = () => { if (!busy) dismissDialog(dialog.current?.closest('dialog'), () => pick('')) }
+  const matches = React.useMemo(() => groupPlugins(tree, mods, query, picker), [tree, mods, query, picker])
   if (!parent) return null
-  const matches = groupPlugins(tree, mods, query, picker).filter(row =>
-    category === '全部插件' || row.source === category ||
-    (category === '适配器' && row.kind === 'adapter') || (category === '服务' && row.kind === 'service'))
+  const count = matches.filter(row => !row.reason).length
+  const safeIndex = Math.min(activeIndex, count - 1)
   async function create(moduleId: string) {
+    if (dialog.current?.closest('dialog')?.dataset.leaving) return
     const result = await canvas.apply({ type: 'instance', groupId: picker, moduleId })
     if (!result?.created) return
     pick('')
     onAdded(picker, result.instances.find(row => row.id === result.created))
   }
+  const onSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      dismiss()
+      return
+    }
+    if (!count) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const next = (safeIndex + (event.key === 'ArrowDown' ? 1 : -1) + count) % count
+      setActiveIndex(next)
+      dialog.current?.querySelectorAll('.ab-picker-list button')[next]?.scrollIntoView({block: 'nearest'})
+    } else if (event.key === 'Enter') {
+      const target = matches[safeIndex]
+      if (target && !target.reason && !busy) {
+        event.preventDefault()
+        void create(target.id)
+      }
+    }
+  }
   return (
-    <dialog ref={dialog} aria-label="添加配置" className="ab-dialog ab-group-picker"
-      onCancel={event => { event.preventDefault(); if (!busy) pick('') }}>
-      <div className="ab-picker-heading">
-        <h3>添加到「{parent.label}」</h3>
-        <ActionIcon icon="close" label="关闭" disabled={busy} onClick={() => pick('')} />
-      </div>
-      <p>新配置默认关闭，填写好设置后再开启。</p>
-      <input className="ab-input wide" type="search" autoFocus aria-label="搜索插件" placeholder="搜索名称、包名、作者或功能"
-        value={query} onChange={event => setQuery(event.target.value)} />
-      <div className="ab-picker-categories" role="group" aria-label="插件分类">
-        {['全部插件', '适配器', '服务', '内置插件', '社区插件', '本地插件'].map(name =>
-          <button key={name} type="button" aria-pressed={category === name} onClick={() => setCategory(name)}>{name}</button>)}
-      </div>
-      <div className="ab-picker-list">
-        {matches.map(({ id, name, source, reason, description }) =>
-          <button key={id} type="button" data-module={id} disabled={busy || !!reason}
+    <Dialog open data-oa-dialog="" width={560} className="ab-picker-modal" title={`添加到「${parent.label}」`}
+      closeLabel="关闭" closeButton={!busy} onOpenChange={open => { if (!open) dismiss() }}
+      description={pluginQuery(query).platforms ? '选择平台适配器开始接入。取消接入将撤销本次添加。' : '新配置默认关闭，填写好设置后再开启。'}>
+      <div className="ab-group-picker" ref={dialog}>
+      <FieldControl className="ab-input wide" type="search" autoFocus aria-label="搜索插件" placeholder="搜索名称、包名、作者或功能"
+        value={query} onKeyDownCapture={onSearchKeyDown} onChange={event => {
+          setQuery(event.target.value)
+          setActiveIndex(0)
+          dialog.current?.querySelector('.ab-picker-list')?.scrollTo({ top: 0 })
+        }} />
+      <span className="v2-sr" role="status">{count ? `可添加 ${count} 项，当前选择${matches[safeIndex].name}` : '没有可添加的插件'}</span>
+      <div className="ab-picker-list" {...hoverRowEvents}>
+        <i className="ab-hover-track" aria-hidden="true" />
+        {matches.map(({ id, name, reason, description }, idx) =>
+          <Button variant="plain" key={id} type="button" data-module={id} data-active={idx === safeIndex && !reason ? '' : undefined}
+            disabled={busy || !!reason} onPointerMove={event => {
+              if (event.pointerType === 'mouse' && !reason && idx !== safeIndex && (event.movementX || event.movementY)) setActiveIndex(idx)
+            }} onFocus={() => setActiveIndex(idx)}
             onClick={() => create(id)}>
-            <span>{name}<small>{id}</small>{description && <small>{description}</small>}</span>
-            <small>{reason || source}</small>
-          </button>)}
+            <span>{name}{name !== id && <small>{id}</small>}{description && <small>{description}</small>}</span>
+            {reason && <small>{reason}</small>}
+          </Button>)}
         {!matches.length && <p>没有匹配的插件。</p>}
       </div>
-    </dialog>
+      </div>
+    </Dialog>
   )
 }
 
 export function InstanceList({ canvas, select, tabOf }) {
   const dialog = useRef(null)
   const { instanceList, tree, setInstanceList, labelOf } = canvas
-  const close = () => setInstanceList('')
-  useEffect(() => {
-    const box = dialog.current
-    box.showModal()
-    return () => box.close()
-  }, [])
-  return <dialog ref={dialog} aria-label="管理多份配置" className="ab-dialog ab-group-picker" onCancel={close}>
-    <div className="ab-picker-heading">
-      <h3>管理多份配置</h3>
-      <ActionIcon icon="close" label="关闭" onClick={close} />
-    </div>
-    <div className="ab-picker-list">
-      {tree.instances.filter(row => row.moduleId === instanceList).map(row => {
-        const view = groupView(tree, row.groupId)
-        return <button type="button" key={row.id} onClick={() => { close(); select({ id: tabOf(row) }) }}>
+  const rows = React.useMemo(() => instanceDirectory(tree, instanceList), [tree, instanceList])
+  const close = () => dismissDialog(dialog.current?.closest('dialog'), () => setInstanceList(''))
+  return <Dialog open data-oa-dialog="" title="管理多份配置" width={560} className="ab-picker-modal" closeLabel="关闭"
+    onOpenChange={open => { if (!open) close() }}>
+    <div className="ab-group-picker" ref={dialog}>
+    <div className="ab-picker-list" {...hoverRowEvents}>
+      <i className="ab-hover-track" aria-hidden="true" />
+      {rows.map(({ row, path, status }) => (
+        <Button variant="plain" type="button" key={row.id} onClick={() => { setInstanceList(''); select({ id: tabOf(row) }) }}>
           <span>{labelOf(row) || row.label || row.moduleId}
-            <small>{view.breadcrumbs.map(group => group.label).join(' / ')}</small>
+            <small>{path}</small>
           </span>
-          <small>{view.frozen ? '已暂停' : row.enabled === false ? '已停用' : '已启用'}</small>
-        </button>
-      })}
+          <small>{status}</small>
+        </Button>
+      ))}
     </div>
-  </dialog>
+    </div>
+  </Dialog>
 }

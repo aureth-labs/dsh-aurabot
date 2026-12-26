@@ -1,4 +1,7 @@
 import React, { useEffect, useRef, useState } from '../core/ui/react.ts'
+import { AreaControl } from '../openaffectui/ui/FieldControl.tsx'
+import { DialogSurface } from '../openaffectui/ui/Modal.tsx'
+import { Button } from '../openaffectui/ui/Button.tsx'
 import { get } from '../core/api/api.ts'
 import { cx } from '../core/ui/ui.ts'
 import { AccountIdentity, STATUS_DOT, STATUS_TEXT } from '../core/ui/bot-account.ts'
@@ -137,7 +140,7 @@ export function RuntimeStatus({ rows, toast }) {
         if (e.key === 'Escape') setOpen(false)
       }}
     >
-      <button
+      <Button variant="plain"
         type="button"
         title="点击复制运行环境，用于反馈问题"
         aria-label={online + ' 个机器人在线，点击复制运行环境'}
@@ -166,7 +169,7 @@ export function RuntimeStatus({ rows, toast }) {
         <i className={cx('ab-dot', online && 'ok')} />
         <b>{online}</b>
         <span>在线</span>
-      </button>
+      </Button>
       {open && (
         <section className="ab-runtime-pop" ref={pop} popover="manual" aria-label="运行状态">
           <strong>机器人</strong>
@@ -206,15 +209,15 @@ export function RuntimeStatus({ rows, toast }) {
         </section>
       )}
       {manual && (
-        <dialog
-          ref={dialog}
+        <DialogSurface
+          elementRef={dialog}
           className="ab-dialog"
           aria-label="复制运行环境"
           onClose={() => setManual('')}
         >
           <h3>复制运行环境</h3>
           <p>浏览器无法自动写入剪贴板，请手动复制下方内容。</p>
-          <textarea
+          <AreaControl
             className="ab-textarea"
             aria-label="运行环境"
             readOnly
@@ -222,11 +225,11 @@ export function RuntimeStatus({ rows, toast }) {
             value={manual}
           />
           <div className="ab-dialog-actions">
-            <button type="button" className="ab-btn" onClick={() => dialog.current.close()}>
+            <Button variant="plain" type="button" className="ab-btn" onClick={() => dialog.current.close()}>
               关闭
-            </button>
+            </Button>
           </div>
-        </dialog>
+        </DialogSurface>
       )}
     </aside>
   )

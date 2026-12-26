@@ -74,8 +74,12 @@ export function loadPanel(names) {
       })
       return { json: async () => fetchReply }
     },
-    document: { addEventListener() {}, removeEventListener() {} },
+    document: { documentElement: { clientWidth: 1280, style: {} }, addEventListener() {}, removeEventListener() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame() {},
     window: {
+      innerWidth: 1280, setTimeout: () => 0, clearTimeout() {},
       __ModuleLoader__: {
         load(value) {
           env.loader = value
@@ -106,8 +110,16 @@ export function loadPanel(names) {
     }
     if (typeof node.type === 'string' && node.props?.ref && typeof node.props.ref === 'object') {
       node.props.ref.current = Object.assign(new EventTarget(), {
+        style: { setProperty() {} },
+        toggleAttribute() {},
+        contains: () => false,
         querySelector: () => null,
         querySelectorAll: () => [],
+        setAttribute() {},
+        removeAttribute() {},
+        focus() {},
+        closest: () => null,
+        showModal() {},
         hidePopover() {},
         close() {},
       })

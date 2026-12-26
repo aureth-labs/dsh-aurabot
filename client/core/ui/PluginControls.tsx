@@ -1,6 +1,8 @@
 import React from './react.ts'
+import { ActionStrip } from './ActionStrip.tsx'
 import { ActionIcon } from './ActionIcon.tsx'
-import { askText, confirmRemoval } from './dialog.ts'
+import { askSidebarName, confirmRemoval } from './dialog.ts'
+import { displayNameKey } from '../canvas.ts'
 import { pluginTab } from '../nav.ts'
 import { useState } from './react.ts'
 import { Btn, Select } from './ui.ts'
@@ -31,7 +33,6 @@ export function PluginControls({
   onModuleChange,
   reload,
   go,
-  connect,
   copyConfiguration,
   removeConfiguration,
 }: {
@@ -46,13 +47,13 @@ export function PluginControls({
   onModuleChange: any
   reload: any
   go: any
-  connect?: () => void
   copyConfiguration?: any
   removeConfiguration?: any
 }) {
   const [busy, setBusy] = useState(false)
   const [account, setAccount] = useState('')
-  const accounts = (st.connections || []).filter((row) => row.selfId && row.status === 'online')
+  const accounts = (st.connections || []).filter((row) =>
+    row.selfId && row.status === 'online' && (mod.id !== 'stickers' || row.platform !== 'sandbox'))
   const accountKey = (row) => JSON.stringify([row.platform, row.id, row.selfId])
   const chosen =
     accounts.find((row) => accountKey(row) === account) || (accounts.length === 1 && accounts[0])
@@ -82,8 +83,8 @@ export function PluginControls({
     try { await actions.toggle() } finally { setBusy(false) }
   }
   const editName = async () => {
-    const value = await askText('侧栏显示名称', title)
-    if (value !== null) rename(instance ? mod.id + '@' + instance : mod.id, value.trim() || null)
+    const value = await askSidebarName(title)
+    if (value !== null) rename(displayNameKey({ id: mod.id, instance }, mod.id), value || null)
   }
   const canUninstall = !instance && mod.hasUser && !mod.localDevelopment && !mod.locked &&
     !(mod.builtin && mod.kind === 'adapter')
@@ -120,9 +121,9 @@ export function PluginControls({
     }
   }
   return (
-    <div className="ab-plugin-controls ab-action-strip">
-      <ConflictNotice mod={mod} go={go} />
-      {connect && <ActionIcon icon="connect" label="接入机器人" onClick={connect} />}
+    <>
+      <ConflictNotice mod={service || mod} go={go} />
+      <ActionStrip className="ab-plugin-controls" label="插件操作">
       {mod.serviceState && mod.running && mod.id === 'stickers' && accounts.length > 1 && (
         <Select
           ariaLabel="测试表情的账号"
@@ -150,16 +151,19 @@ export function PluginControls({
             service.serviceState === 'testing' ||
             (mod.id === 'stickers' && !chosen)
           }
-          title="调用已保存配置的服务。生成测试内容可能消耗额度。"
+          title={!service.running ? '插件运行时可测试' : mod.id === 'stickers' && !chosen ? '请先选择测试账号'
+            : '使用已保存的配置，可能消耗额度。'}
           onClick={probe}
         />
       )}
       <ScriptTakeover script={scripts.find((item) => item.slot === slot)} />
       {(!mod.locked || instance) && <ActionIcon icon="power" aria-pressed={actions.on}
         label={actions.on ? '停用插件' : '启用插件'} disabled={busy || canvas.busy} onClick={toggle}
-        title={(actions.on ? '停用插件' : '启用插件') + (!actions.on && mod.serviceState ? '，将测试服务，可能消耗额度' : '')} />}
-      {actions.row && !mod.locked && <ActionIcon icon="refresh" label="重载配置"
-        disabled={busy || canvas.busy || !actions.running} onClick={actions.reload} />}
+        title={actions.on ? undefined : actions.frozen ? '所属分组启用后运行'
+          : mod.serviceState ? '启用时会测试服务，可能消耗额度。' : undefined} />}
+      {actions.row && actions.running && !mod.locked && <ActionIcon icon="refresh" label="重载配置"
+        title="释放当前实例的资源，再按已保存的配置启动"
+        disabled={busy || canvas.busy} onClick={actions.reload} />}
       <ActionIcon icon="rename" label="重命名插件" onClick={editName} />
       {canCopy && <ActionIcon icon="copy" label="复制配置" disabled={busy || canvas.busy} onClick={() => edit(copyConfiguration)} />}
       {canCopy && <ActionIcon icon="instances" label="管理多份配置" onClick={actions.manage} />}
@@ -167,6 +171,7 @@ export function PluginControls({
         onClick={() => edit(removeConfiguration)} />}
       {canUninstall && <ActionIcon icon="uninstall" label={mod.builtin ? '卸载副本' : '卸载'}
         disabled={busy || canvas.busy} onClick={uninstall} />}
-    </div>
+      </ActionStrip>
+    </>
   )
 }

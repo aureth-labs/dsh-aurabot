@@ -1,3 +1,4 @@
+import { panelElement } from '../helpers/client-bundle.js'
 import { dialogDocument } from '../helpers/dialog-document.js'
 
 import { test } from 'node:test'
@@ -22,7 +23,7 @@ function mount(component, props, respond) {
     useContext: (context) => context.value,
     Component: class {},
     Fragment: 'fragment',
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    createElement: panelElement,
     useState(initial) {
       const i = cursor++
       if (!(i in cells)) cells[i] = typeof initial === 'function' ? initial() : initial
@@ -114,6 +115,11 @@ const text = (node) =>
       ? text(node.children)
       : String(node ?? '')
 const button = (tree, label) => nodes(tree).find((n) => n.type?.name === 'Btn' && text(n) === label)
+function editCard(tree, id) {
+  const deck = nodes(tree).find(n => n.props?.label === '人格卡').props
+  const card = deck.items.find(item => item.id === id)
+  button(deck.renderActions(card), '编辑人格').props.onClick()
+}
 function lookProps() {
   const props = {
     edit: { id: 'a', appearance: '旧外貌' },
@@ -492,9 +498,7 @@ test('模型列表失败与人格加载失败均可重试', async () => {
   cards.render()
   await flush()
   tree = cards.render()
-  nodes(tree)
-    .find((n) => n.type === 'button' && n.props.key === 'b')
-    .props.onClick()
+  editCard(tree, 'b')
   cards.render()
   await flush()
   tree = cards.render()
@@ -528,6 +532,9 @@ test('Persona 外貌进入 dirty、草稿和保存请求；保存途中继续编
       })
     if (path === '/personas') return { ok: true, list: props.st.personas, current: 'a' }
   })
+  ui.render()
+  await flush()
+  editCard(ui.render(), 'a')
   ui.render()
   await flush()
   let tree = ui.render()

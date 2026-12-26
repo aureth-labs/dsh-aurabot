@@ -1,6 +1,7 @@
-import { groupView } from './canvas.ts'
+import { groupView, isPlatformAdapter } from './canvas.ts'
+import { hoverRowEvents, placeRowLight } from './ui/panel-motion.ts'
 import { GroupPicker, InstanceList } from './GroupPicker.tsx'
-import { groupOrder } from './group-order.ts'
+import { GLOBAL_LINK } from './group-order.ts'
 import { sandboxAdapterId } from '../../src/core/bot/sandbox.ts'
 import { Component, type ReactNode } from 'react'
 import { icon as overviewIcon } from '../../packages/app/client.ts'
@@ -8,29 +9,25 @@ import { icon as databaseIcon } from '../../packages/modules/database/client.ts'
 import { icon as chatIcon } from '../../packages/modules/chat/client.ts'
 import { settingsIcon } from '../../packages/app/client.ts'
 import { icon as logIcon } from '../../packages/modules/logger/client.ts'
-import { LivingEyes } from './ui/brand-mark.ts'
-import {
-  NAV_ARCHIVE_EVENT,
-  SETTINGS_GROUP_NAMES,
-  collapsedFor,
-  ordered,
-  readArchived,
-  readKeptVisible,
-  autoArchived,
-  writeArchived,
-} from './nav-order.ts'
+import { BrandMark } from './ui/brand-mark.ts'
+import { ordered } from './nav-order.ts'
 import { MoreApps } from './nav-more.ts'
 import { attachSidebarResize } from './nav-resize.ts'
 import { useNavOrdering } from './nav-drag.ts'
 import React, { useState, useEffect, useRef } from './ui/react.ts'
+import { FieldControl } from '../openaffectui/ui/FieldControl.tsx'
+import { DialogSurface } from '../openaffectui/ui/Modal.tsx'
+import { Button } from '../openaffectui/ui/Button.tsx'
 import { useNavMenu } from './nav-menu.ts'
-import { WhaleIcon, navIcon } from './ui/icons.ts'
+import { navIcon } from './ui/icons.ts'
 import { Btn, Card, cx } from './ui/ui.ts'
 
 type TabDef = {
   id: string
   label: string
   sidebarLabel?: string
+  compactAccount?: string
+  accountOrder?: number
   flag?: string
   flagFn?: (cfg: any) => boolean
   flagDefault?: any
@@ -42,17 +39,16 @@ type TabDef = {
 const TABS: TabDef[] = [
   { id: 'overview', label: '概览' },
   { id: 'global', label: '全局设置' },
-  { id: 'archive', label: '收纳箱' },
   { id: 'manage', label: '管理功能' },
   { id: 'bots', label: '机器人' },
   { id: 'connect', label: '工作区' },
-  { id: 'character', label: '人格' },
+  { id: 'character', label: '人格管理' },
   { id: 'access', label: '会话限制' },
   { id: 'group', label: '聊天', flag: 'group' },
   { id: 'model', label: '模型' },
   { id: 'voice', label: '语音', flag: 'voice.enabled' },
   { id: 'stickers', label: '表情包', flag: 'stickers.enabled' },
-  { id: 'imagegen', label: '生图', flag: 'imageGen.enabled' },
+  { id: 'imagegen', label: '画图', flag: 'imageGen.enabled' },
   {
     id: 'video',
     label: '视频',
@@ -79,12 +75,6 @@ const TABS: TabDef[] = [
     flagDefault: true,
   },
   {
-    id: 'module-wish',
-    label: '模块心愿单',
-    flag: 'modules.module-wish.enabled',
-    flagDefault: true,
-  },
-  {
     id: 'autotelic',
     label: '自主计划',
     flag: 'modules.autotelic.enabled',
@@ -95,8 +85,8 @@ const TABS: TabDef[] = [
   { id: 'song', label: '翻唱', flag: 'song.enabled' },
   { id: 'browser', label: '浏览器' },
   { id: 'security', label: '安全防护' },
-  { id: 'market', label: '模块市场' },
-  { id: 'modules', label: '已安装' },
+  { id: 'market', label: '模块市场', sidebarLabel: '插件市场' },
+  { id: 'modules', label: '依赖管理' },
   { id: 'backup', label: '备份' },
   { id: 'appearance', label: '外观' },
   { id: 'about', label: '关于' },
@@ -112,7 +102,6 @@ const TAB_MODS = {
   video: ['video'],
   speakup: ['speakup', 'purpose'],
   'meme-wiki': ['meme-wiki'],
-  'module-wish': ['module-wish'],
   mood: ['mood', 'memory'],
   memory: ['memory', 'persona'],
   song: ['song'],
@@ -122,11 +111,9 @@ const TAB_MODS = {
 const BUILTIN_PAGES = {
   browser: 'browser',
   chat: 'group',
-  persona: 'character',
   llm: 'model',
   purpose: 'speakup',
   'meme-wiki': 'meme-wiki',
-  'module-wish': 'module-wish',
   logger: 'logs',
   database: 'database',
   voice: 'voice',
@@ -143,7 +130,7 @@ export function instanceTab({ moduleId, instance }) {
   return instance ? 'ext:' + moduleId + '@' + instance : pluginTab(moduleId)
 }
 export function pluginSettingsTab(id, kind, state) {
-  if (id === sandboxAdapterId) return pluginTab(id)
+  if (id === sandboxAdapterId) return 'overview'
   if (kind !== 'adapter' || state.connections?.some((account) => account.instanceId === id))
     return pluginTab(id)
   const first = state.config?.ext?.[id]?.instances?.[0]
@@ -153,17 +140,6 @@ export const pagePlugin = (tab) =>
   tab.startsWith('ext:')
     ? tab.slice(4)
     : Object.keys(BUILTIN_PAGES).find((id) => BUILTIN_PAGES[id] === tab)
-export function automaticArchive(tabs, mods, kept: string[]) {
-  const visible = new Set(kept)
-  const ready = new Set(mods.filter(autoArchived).map((m) => m.id))
-  return tabs
-    .filter(
-      (t) => !visible.has(t.id) && (
-        t.id === 'page:/sandbox' || (!t.instance && !t.page && ready.has(t.ext || pagePlugin(t.id)))
-      ),
-    )
-    .map((t) => t.id)
-}
 export const pluginEnabled = (mod) => Boolean(mod.enabled)
 export const togglePlugin = (mod, enabled) => ({
   modules: { [mod.id]: { enabled } },
@@ -181,7 +157,7 @@ const NAV_GROUPS = [
     id: 'self',
     label: '控制台设置',
     icon: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M7 9l3 3-3 3 M13 15h4',
-    tabs: ['connect', 'access', 'security', 'backup'],
+    tabs: ['connect', 'character', 'access', 'security', 'backup'],
   },
   {
     id: 'services',
@@ -200,7 +176,7 @@ const NAV_GROUPS = [
     label: '内置插件',
     icon: 'M3 7.5 12 3l9 4.5-9 4.5z M3 12l9 4.5 9-4.5 M3 16.5l9 4.5 9-4.5',
     tabs: [
-      'character',
+      'ext:persona',
       'group',
       'model',
       'stickers',
@@ -209,7 +185,6 @@ const NAV_GROUPS = [
       'mood',
       'speakup',
       'meme-wiki',
-      'module-wish',
       'ext:gif-to-grid',
       'autotelic',
     ],
@@ -238,7 +213,7 @@ const navGroupById = (id) => NAV_GROUPS.find((group) => group.id === id)
 
 export const internalFeatures = new Set(['chat-tools', 'image-recovery'])
 const footer = ['appearance', 'about']
-const PINNED = ['global', 'archive', ...footer]
+const PINNED = ['global', ...footer]
 const navGroupOf = (t) =>
   PINNED.includes(t.id)
     ? undefined
@@ -267,7 +242,6 @@ const navOrder = (g, t) => {
 const NAV_ALIAS = {
   appearance: '外观 主题 配色',
   global: '主人 称呼 指令前缀 指令处理后继续执行中间件 全局设置 重置全部数据 回退到 V1 版本 降级',
-  archive: '收纳箱 归档 隐藏 插件 移出',
   overview: '首页 状态',
   manage: '管理功能 功能管理 聊天命令 指令管理 指令配置 别名 权限 冷却 禁用 AI 工具 调试 XML 渲染器 适配器元素',
   bots: '机器人 适配器 平台 在线 多平台 接入 连接 重连 诊断 主人',
@@ -285,7 +259,6 @@ const NAV_ALIAS = {
   video: '视频 生视频 拍视频',
   speakup: '搭话 主动 目的引擎 目的 素材 立目标 小闹钟 追问',
   'meme-wiki': '梗 知识库 黑话 流行语 萌娘百科 cnmeme 拼音 查梗',
-  'module-wish': '心愿单 脚本 插件 开发 主人私聊 审核 同意 data/modules',
   autotelic: '自驱 自主 后台 账本 审计 做梦 立项',
   mood: '心情',
   memory: '记忆 星图 联想 翻一翻 向量 重排 人物 画像 小档案 群印象 梗概 时间轴 相处经验 说话方式',
@@ -293,26 +266,16 @@ const NAV_ALIAS = {
   local: '本地 接口 sd sovits',
   browser: '浏览器 侧边 侧边栏 ego 共享 独立窗口',
   security: '安全 防护 ssrf 内网 图片 下载',
-  modules: '扩展 自己写 模板 安全模式',
+  modules: '扩展 依赖 自己写 模板',
   market: '模块 市场 插件 社区 下载 安装 群管',
   logs: '日志 报错',
   messages: '实时消息 聊天 收发 私聊 群聊',
-  'page:/sandbox': '聊天沙盒 sandbox 模拟用户 测试',
   about: '关于 关于我们 版本 许可 鸣谢 开源',
   backup: '备份 恢复 换电脑 迁移 导入 导出',
 }
 
-const groupKeys = {
-  内置插件: 'builtin',
-  插件管理: 'market',
-  社区插件: 'plugins',
-  本地插件: 'local-plugins',
-  控制台: 'self',
-  服务: 'services',
-}
-
 const readFolded = (): string[] => {
-  const defaults = ['self']
+  const defaults = ['canvas-root']
   try {
     const saved = JSON.parse(localStorage.getItem('aurabot.nav-folded') || 'null')
     return Array.isArray(saved) ? saved : defaults
@@ -321,9 +284,7 @@ const readFolded = (): string[] => {
   }
 }
 
-function revealNavEntry(scroll: HTMLElement, active: HTMLElement, collapsed: boolean) {
-  const group = active.closest('.v2-group')
-  const row = collapsed && group ? group.querySelector<HTMLElement>('.v2-group-head') : active
+function revealNavEntry(scroll: HTMLElement, row: HTMLElement) {
   if (!row?.offsetHeight || !scroll?.clientHeight) return false
   const target = row.getBoundingClientRect()
   const body = row.closest<HTMLElement>('.v2-group-body')
@@ -335,6 +296,14 @@ function revealNavEntry(scroll: HTMLElement, active: HTMLElement, collapsed: boo
   else if (target.bottom > bounds.bottom)
     scroll.scrollTop += Math.ceil(target.bottom - bounds.bottom) + gap
   return true
+}
+
+// Use the same reveal for the plugin root and its nested folders. As in
+// affectUI Tree View, keep visited rows during a reversal, hidden from focus.
+function NavBranch({ open, children }: { open: boolean; children: ReactNode }) {
+  return <div className="v2-group-body ab-nav-branch" data-open={open || undefined} inert={!open || undefined}>
+    {children}
+  </div>
 }
 
 function SidebarResize({ mobile }: { mobile: boolean }) {
@@ -366,8 +335,6 @@ function NavBar({
   rename,
   add,
   remove,
-  toast,
-  mood = '',
 }: any) {
   const root = useRef(null),
     drawer = useRef(null),
@@ -376,46 +343,13 @@ function NavBar({
     search = useRef(null)
   const [query, setQuery] = useState(''),
     [folded, setFolded] = useState(readFolded)
-  const [archived, setArchivedState] = useState(readArchived)
-  const [kept, setKept] = useState(readKeptVisible)
-  const archivedSet = new Set([...archived, ...automaticArchive(tabs, mods, kept)])
-  useEffect(() => {
-    const syncArchived = () => {
-      setArchivedState(readArchived())
-      setKept(readKeptVisible())
-    }
-    window.addEventListener(NAV_ARCHIVE_EVENT, syncArchived)
-    return () => window.removeEventListener(NAV_ARCHIVE_EVENT, syncArchived)
-  }, [])
-
-  const [manual, setManualState] = useState(() => {
-    try {
-      return localStorage.getItem('aurabot.nav-stowed') === '1' ? true : null
-    } catch {
-      return null
-    }
-  })
-  const setManual = (value: boolean | null) => {
-    setManualState(value)
-    try {
-      if (value === true) localStorage.setItem('aurabot.nav-stowed', '1')
-      else localStorage.removeItem('aurabot.nav-stowed')
-    } catch {}
-  }
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width:640px)').matches)
   const [context, setContext] = useState('')
-  const collapsed = collapsedFor(false, narrow, manual)
   const [openDrawer, setDrawer] = useState(false)
-  const dock = (open: boolean) => {
-    setManual(open ? null : true)
-  }
   React.useLayoutEffect(() => {
     if (!tour) return
-    const showMenu = ['entries', 'global', 'footer'].includes(tour)
-    if (!narrow) {
-      setManualState(false)
-      return
-    }
+    const showMenu = ['global', 'footer'].includes(tour)
+    if (!narrow) return
     if (showMenu) {
       drawer.current?.show()
       setDrawer(true)
@@ -456,8 +390,9 @@ function NavBar({
     setQuery('')
     setContext('')
   }
+  const byModule = React.useMemo(() => new Map<string, any>(mods.map(m => [m.id, m])), [mods])
   const plugin = (t) => {
-    const mod = mods.find((m) => m.id === (t.ext || t.page?.moduleId || pagePlugin(t.id)))
+    const mod = byModule.get(t.ext || t.page?.moduleId || pagePlugin(t.id))
     return (
       mod && {
         ...mod,
@@ -466,118 +401,86 @@ function NavBar({
       }
     )
   }
-  const menu = useNavMenu({ select, rename, add, remove, toast, canvas, archive: id => archiveEntry(id) })
+  const menu = useNavMenu({ select, rename, add, remove, canvas })
   const byId = new Map<string, any>(tabs.map((t) => [t.id, t] as const))
   const tree = canvas?.tree
-  const index = React.useMemo(() => {
-    if (!tree) return
-    const categories = new Map(tabs.map(t => [t.id, settingsGroupOfTab(t)] as const))
-    return groupOrder(tree, new Map<string, string>(tree.instances.map(row =>
-      [row.id, categories.get(instanceTab(row)) || row.id])))
-  }, [tree, tabs])
   const mapped = new Map<string, any>(tree?.instances.map(row => [instanceTab(row), row]) || [])
-  const groups = [...SETTINGS_GROUP_NAMES]
   const pages = tabs.filter((t) => t.page && t.id !== 'page:/sandbox').map((t) => t.id)
-  const primaryWorkbench = ['overview', 'global', 'archive']
+  const primaryWorkbench = ['overview', 'global']
   const moreWorkbench = ['messages', 'database', ...pages]
   const workbench = [...primaryWorkbench, ...moreWorkbench, 'logs'].filter((id) => byId.has(id))
-  const defaults: Record<string, string[]> = { groups, workbench }
-  groups.forEach((g) => (defaults[g] = []))
-  let archivedTotal = 0
+  const defaults: Record<string, string[]> = { workbench, 控制台: [] }
+  const managementTabs: string[] = []
+  const rootTabs = new Set<string>()
   for (const t of tabs) {
     if (t.id === 'bots' || defaults.workbench.includes(t.id) || footer.includes(t.id)) continue
+    // A saved placement wins even when an extension has missing or outdated
+    // navigation metadata. Nested entries are rendered by their own folder.
+    const entry = mapped.get(t.id)
+    if (entry) {
+      if (entry.groupId === tree.rootId) rootTabs.add(t.id)
+      continue
+    }
     const group = settingsGroupOfTab(t)
-    if (!mapped.has(t.id) || mapped.get(t.id).groupId === index.rootId) defaults[group].push(t.id)
-    if (archivedSet.has(t.id)) archivedTotal++
+    if (t.ext || (group !== '控制台' && group !== '插件管理')) rootTabs.add(t.id)
+    else if (group === '插件管理') managementTabs.push(t.id)
+    else defaults['控制台'].push(t.id)
   }
-  const services = defaults['服务']
-  if (services.includes('song') && services.includes('ext:asr')) {
-    services.splice(services.indexOf('ext:asr'), 1)
-    services.splice(services.indexOf('song') + 1, 0, 'ext:asr')
-  }
-  const sorting = useNavOrdering(root, defaults, canvas, index, openGroup)
-  const archiveEntry = (id: string) => {
-    writeArchived([...archived, id])
-  }
+  defaults['控制台'].push(...managementTabs, 'canvas-root')
+  const sorting = useNavOrdering(root, defaults, canvas, openGroup)
+  const { index } = sorting
   const arrange = (scope) => ordered(sorting.order, scope, defaults[scope])
 
-  const displayOrder = (group: string) => {
-    const ids = arrange(group)
-    if (!tree) return ids
-    // 非插件入口保留用户自己的位置，插件之间只采用运行时顺序。
-    const instances = ids.filter(id => mapped.has(id)).sort((a, b) => mapped.get(a).order - mapped.get(b).order)
-    let i = 0
-    return ids.map(id => mapped.has(id) ? instances[i++] : id)
-  }
-  const visibleGroups = arrange('groups')
-    .map((group) => ({ group, ids: displayOrder(group).filter((id) => !archivedSet.has(id)) }))
-    .filter(({ ids }) => ids.length > 0)
-  const activeGroup = visibleGroups.find(({ ids }) => ids.includes(cur.id))?.group
-  const activeKey = activeGroup && groupKeys[activeGroup]
+  const activeConfig = cur.id === 'global' || cur.id.startsWith('folder:') || mapped.has(cur.id) || rootTabs.has(cur.id)
   React.useLayoutEffect(() => {
-    if (activeKey) openGroup(activeKey)
+    if (activeConfig) openGroup('canvas-root')
     const id = canvas?.selected || mapped.get(cur.id)?.id
     if (id && index) for (const parent of index.ancestors(id)) openGroup(parent)
-  }, [cur.id, activeKey, tree?.revision])
+  }, [cur.id, activeConfig, tree?.revision])
   const openPalette = () => {
     setQuery('')
+    setPaletteIndex(0)
     palette.current?.showModal()
     search.current?.focus()
   }
   useEffect(() => {
+    if (tour) return
     const key = (e) => {
       if ((e.ctrlKey || e.metaKey || e.altKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         e.stopImmediatePropagation()
         openPalette()
       }
-      if (e.ctrlKey && e.key === '\\' && !narrow) {
-        e.preventDefault()
-        dock(collapsed)
-      }
     }
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)
-  }, [collapsed, narrow])
-  const [bars, setBars] = useState({})
-
+  }, [tour])
+  const [paletteIndex, setPaletteIndex] = useState(0)
   const revealPending = useRef(false)
   React.useLayoutEffect(() => {
     revealPending.current = (!narrow || openDrawer) && !tour
-  }, [cur.id, activeKey, narrow, collapsed, openDrawer, tour])
+  }, [cur.id, activeConfig, tree?.revision, narrow, openDrawer, tour])
   React.useLayoutEffect(() => {
     const el = root.current
     if (!el) return
     const scroll = el.querySelector('.v2-nav-scroll')
     const update = () => {
-      const next = {}
-      for (const region of ['workbench', 'settings']) {
-        const area = el.querySelector('[data-region="' + region + '"]'),
-          active =
-            area?.querySelector('[data-active-more]') || area?.querySelector('[aria-current=page]')
-        if (revealPending.current && active && revealNavEntry(scroll, active, collapsed))
-          revealPending.current = false
-        if (active && !active.closest('[inert]') && active.offsetHeight)
-          next[region] = {
-            height: active.offsetHeight,
-            transform:
-              'translateY(' +
-              (active.getBoundingClientRect().top - area.getBoundingClientRect().top) +
-              'px)',
-            opacity: 1,
-          }
-      }
-      setBars((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next))
+      if (!scroll) return
+      const active = scroll.querySelector('[data-active-more]') || scroll.querySelector('[aria-current=page]')
+      if (active && revealPending.current && revealNavEntry(scroll, active)) revealPending.current = false
+      const row = active?.closest('.v2-group-head, .canvas-entries .v2-item') || active
+      placeRowLight(scroll, row?.offsetHeight && !row.closest('[inert]') ? row : null, 'v2-indicator')
+      const foot = el.querySelector('.v2-foot-actions')
+      if (foot) placeRowLight(foot, foot.querySelector('[aria-current=page]'), 'v2-indicator')
     }
     update()
     const observer = new ResizeObserver(update)
     observer.observe(el)
-    el.querySelectorAll('.v2-group').forEach((group) => observer.observe(group))
+    el.querySelectorAll('.v2-group,.ab-nav-branch').forEach((group) => observer.observe(group))
     return () => observer.disconnect()
-  }, [cur.id, narrow, collapsed, folded, openDrawer, sorting.order, tabs, archived, tour])
+  }, [cur.id, activeConfig, tree?.revision, narrow, folded, openDrawer, sorting.order, tabs, tour])
   const icons = {
     overview: '◉',
-    'page:/sandbox': '◌',
     'page:/webqq': '◍',
     logs: '≡',
     appearance: '◐',
@@ -589,27 +492,32 @@ function NavBar({
     控制台: '⌘',
   }
   const workbenchIcons = {
-    appearance: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 8h5.5M12 12h7M12 16h5.5',
+    manage:'M9 3h6l.5 3 2 1L20 6l2 5-2 2v2l1 2-4 4-3-2h-4l-3 2-4-4 1-3v-2L2 10l2-4 3 1 2-1zM15 12a3 3 0 1 0-6 0 3 3 0 1 0 6 0',
+    connect:'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
+    access:'M4 4h16v16H4zM7 8h10M7 12h10M7 16h6',
+    security:'M12 2l9 4v6q0 7-9 10-9-3-9-10V6zM9 12l2 2 4-4',
+    backup:'M3 6a9 4 0 1 0 18 0 9 4 0 1 0-18 0v12a9 4 0 1 0 18 0V6M3 12a9 4 0 1 0 18 0',
+    market:'M4 7h5V5a2.5 2.5 0 0 1 5 0v2h4v5h1.5a2.5 2.5 0 0 1 0 5H18v4H4v-5h1.5a2.5 2.5 0 0 0 0-5H4z',
+    modules:'M12 2v13m-5-5 5 5 5-5M3 15v5h18v-5',
+    appearance: 'M12 2a10 10 0 0 0 0 20c4 0 1-4 2-6s8 1 8-5c0-5-5-9-10-9ZM7 10a1 1 0 1 0 0 .1M12 7a1 1 0 1 0 0 .1M17 10a1 1 0 1 0 0 .1',
     about: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5.5M12 7.6v.1',
-    overview: overviewIcon,
+    overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
     global: settingsIcon,
-    archive:
-      'M3.5 4h17a.5.5 0 0 1 .5.5v3H3v-3a.5.5 0 0 1 .5-.5zM4.5 7.5h15l-1 11.5a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19L4.5 7.5zM9.5 12h5',
     group: chatIcon,
     logs: logIcon,
     messages: 'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2zM7 9h10M7 13h6',
     database: databaseIcon,
   }
   const isEntry = (id) =>
-    Boolean(byId.get(id)?.page) || ['messages', 'database', 'logs', 'archive'].includes(id)
+    Boolean(byId.get(id)?.page) || ['messages', 'database', 'logs'].includes(id)
   const grip = (
     <span className="v2-grip" aria-hidden>
-      ⠿
+      <svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor">
+        {[3, 9, 15].map(y => <g key={y}><circle cx="3" cy={y} r="1.45" /><circle cx="9" cy={y} r="1.45" /></g>)}
+      </svg>
     </span>
   )
-  const archiveBoxIcon =
-    'M3.5 4h17a.5.5 0 0 1 .5.5v3H3v-3a.5.5 0 0 1 .5-.5zM4.5 7.5h15l-1 11.5a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19L4.5 7.5zM9.5 12h5'
-  const item = (id, scope?, nested = false) => {
+  const item = (id, scope?) => {
     const t = byId.get(id) as any
     if (!t) return null
     const m = plugin(t),
@@ -619,30 +527,26 @@ function NavBar({
       ? t.page.icon
       : m?.sidebarIcon || workbenchIcons[id] || (!icons[id] && overviewIcon)
     const row = mapped.get(id)
-    const archivable = nested || Boolean(scope && groups.includes(scope))
-    const binding = id === 'global' && tree ? {} : row ? row.moduleId === 'hook' ? {} : sorting.bindings('canvas', row.id)
+    const binding = id === 'global' && tree ? sorting.bindings('canvas', GLOBAL_LINK) : row ? sorting.bindings('canvas', row.id)
       : scope ? sorting.bindings(scope, id) : {}
     return (
       <div
         key={id}
-        className={cx('v2-item', archivable && 'v2-has-archive')}
+        className="v2-item"
         {...binding}
-        data-canvas-list={row ? scope : undefined}
-        data-canvas-id={id === 'global' ? tree?.rootId : row?.id}
-        data-insert={id === 'global' && sorting.drag?.valid && sorting.drag.over === tree?.rootId
-          ? 'inside' : binding['data-insert']}
+        data-canvas-list={row || id === 'global' ? scope : undefined}
       >
-        <button
+        <Button variant="plain"
           type="button"
           data-tab={id}
           title={t.pageTitle || label}
           aria-label={label}
           aria-current={cur.id === id ? 'page' : undefined}
-          onContextMenu={menu.events(id === 'global' && tree ? { ...t, folder: tree.groups.find(g => g.id === tree.rootId) } :
-            { ...t, archivable }, m, Boolean(t.page)).onContextMenu}
+          onContextMenu={menu.contextMenu(id === 'global' && tree ? { ...t, folder: tree.groups.find(g => g.id === tree.rootId) } :
+            t, m, Boolean(t.page))}
           onClick={() => select(t)}
         >
-          {(!scope || scope === 'workbench') && (
+          {(isEntry(id) || (!row && id !== 'global' && !rootTabs.has(id))) && (
             <span className="v2-symbol" aria-hidden>
               {path ? (
                 <svg
@@ -660,38 +564,20 @@ function NavBar({
               )}
             </span>
           )}
-          <span className="v2-label v2-nav-name"><span>{label}</span></span>
-          {id === 'archive' && archivedTotal > 0 && (
-            <small className="v2-archive-count">{archivedTotal}</small>
-          )}
+          <span className="v2-label v2-nav-name"><span>{t.compactAccount || label}</span></span>
+          {t.accountOrder && <small className="v2-instance-index" aria-hidden="true">#{t.accountOrder}</small>}
           {m?.localDevelopment ? (
             <small className="v2-community">开发</small>
           ) : community && <small className="v2-community">社区</small>}
-          {!archivable && !isEntry(id) && mark(t)}
-        </button>
-        {archivable ? (
-          <button
-            type="button"
-            className="v2-archive-grip"
-            title="点击归档到收纳箱，按住上下拖动排序"
-            aria-label={'归档或拖动 ' + label}
-            onClick={(e) => {
-              e.stopPropagation()
-              archiveEntry(id)
-            }}
-          >
-            {navIcon(archiveBoxIcon)}
-          </button>
-        ) : (
-          scope && !(tree && id === 'global') && grip
-        )}
-        {archivable && !isEntry(id) && mark(t)}
+          {!isEntry(id) && mark(t)}
+        </Button>
+        {scope && !row && !(tree && id === 'global') && grip}
       </div>
     )
   }
   const folder = (group, depth: number, paused: boolean) => {
     const key = group.id
-    const open = !folded.includes(key) && !collapsed
+    const open = !folded.includes(key)
     const suspended = paused || !group.enabled
     const children = index.children.get(key)
     const binding = sorting.bindings('canvas', key)
@@ -702,46 +588,43 @@ function NavBar({
         data-paused={suspended || undefined} style={{ paddingLeft: depth && depth < 3 ? 9 : 0 }}>
         <div className="v2-group-head" {...binding} data-canvas-list={group.parentId}
           data-insert={after ? undefined : binding['data-insert']}>
-          <button type="button" className="v2-folder-toggle" data-nosort aria-expanded={open}
+          <Button variant="plain" type="button" className="v2-folder-toggle" data-nosort aria-expanded={open}
             aria-label={(open ? '折叠 ' : '展开 ') + group.label}
-            onClick={() => collapsed ? (dock(true), openGroup(key)) : toggle(key)}>
+            onClick={() => toggle(key)}>
             {navIcon('M9 5l7 7-7 7')}
-          </button>
-          <button type="button" className="v2-folder-link" title={group.label} data-tab={'folder:' + key}
+          </Button>
+          <Button variant="plain" type="button" className="v2-folder-link" title={group.label} data-tab={'folder:' + key}
             aria-current={cur.id === 'folder:' + key ? 'page' : undefined}
-            onContextMenu={menu.events({ id: 'folder:' + key, folder: group }, null).onContextMenu}
+            onContextMenu={menu.contextMenu({ id: 'folder:' + key, folder: group }, null)}
             onClick={() => select({ id: 'folder:' + key })}>
             <span className="v2-symbol" aria-hidden>{navIcon('M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z')}</span>
             <b className="v2-label">{group.label}</b>
             {suspended && <i className="ab-dot v2-status" data-status="off"
               aria-label={group.enabled ? '上级分组已停用' : '分组已停用'} role="img" />}
-          </button>
+          </Button>
         </div>
-        {open && <div className="v2-folder-body">
+        <NavBranch open={open}><div className="v2-folder-body">
           {children.map(row => {
             if ('parentId' in row) return folder(row, depth + 1, suspended)
             const tab = instanceTab(row)
-            if (archivedSet.has(tab)) return null
-            if (byId.has(tab)) return item(tab, key, true)
-            const mod = mods.find(m => m.id === row.moduleId)
-            return <div key={row.id} className="v2-item" {...sorting.bindings('canvas', row.id)} data-canvas-list={key}>
-              <button type="button" onClick={() => canvas.show(key)}><span className="v2-label">
-                {row.label || mod?.name || row.moduleId}
-              </span></button>
-            </div>
+            if (internalFeatures.has(row.moduleId)) return null
+            if (byId.has(tab)) return item(tab, key)
+            return null
           })}
-        </div>}
+        </div></NavBranch>
       </section>
     )
   }
   const orderedApps = arrange('workbench')
-  const topWorkbenchIds = primaryWorkbench.filter((id) => byId.has(id))
-  const moreItems = orderedApps.filter((id) => moreWorkbench.includes(id))
+  const topWorkbenchIds = ['overview','messages'].filter(id => byId.has(id))
+  const rootOpen = !folded.includes('canvas-root')
+  const consoleItems = arrange('控制台')
+  const moreItems = orderedApps.filter((id) => id !== 'messages' && moreWorkbench.includes(id))
   const moreIconPath =
     'M4 5.5A1.5 1.5 0 0 1 5.5 4h4A1.5 1.5 0 0 1 11 5.5v4A1.5 1.5 0 0 1 9.5 11h-4A1.5 1.5 0 0 1 4 9.5zM13 5.5A1.5 1.5 0 0 1 14.5 4h4A1.5 1.5 0 0 1 20 5.5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 13 9.5zM4 14.5A1.5 1.5 0 0 1 5.5 13h4a1.5 1.5 0 0 1 1.5 1.5v4A1.5 1.5 0 0 1 9.5 20h-4A1.5 1.5 0 0 1 4 18.5zM13 14.5a1.5 1.5 0 0 1 1.5-1.5h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5z'
   const resetMenu = (scope) =>
     context === scope && (
-      <button
+      <Button variant="plain"
         type="button"
         data-nosort
         className="v2-reset"
@@ -751,53 +634,37 @@ function NavBar({
         }}
       >
         恢复本组默认顺序
-      </button>
+      </Button>
     )
   const toggleContext = (e, scope) => {
     e.preventDefault()
     setContext(context === scope ? '' : scope)
   }
-  const indicator = (region) => (
-    <i className="v2-indicator" style={bars[region] || { opacity: 0 }} aria-hidden />
-  )
   const contents = (
     <nav
       className="v2-nav"
       aria-label="功能导航"
       ref={root}
-      data-collapsed={collapsed || undefined}
+      data-dragging={sorting.drag ? '' : undefined}
       data-invalid={sorting.drag?.valid === false || undefined}
     >
       <header>
-        <button
+        <Button variant="plain"
           type="button"
           className="v2-brand-btn"
           title={narrow ? '关闭导航' : '返回概览'}
           aria-label={narrow ? '关闭导航' : '返回概览'}
           onClick={() => (narrow ? drawer.current.close() : go('overview'))}
         >
-          <LivingEyes size={34} mood={mood} />
-        </button>
+          <BrandMark size={34} />
+        </Button>
         <b>
           AuraBot
-          {onlineLabel && <small>{onlineLabel}</small>}
+          <small title={onlineLabel}>Canvas</small>
         </b>
-        {!narrow && (
-          <button
-            type="button"
-            className="v2-sidebar-toggle"
-            title={collapsed ? '展开侧边栏（Ctrl \\）' : '收起侧边栏（Ctrl \\）'}
-            aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
-            aria-expanded={!collapsed}
-            onClick={() => dock(collapsed)}
-          >
-            {navIcon(
-              'M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5zM9.5 4v16',
-            )}
-          </button>
-        )}
+        {runtimeStatus}
       </header>
-      <button
+      <Button variant="plain"
         type="button"
         className="v2-search"
         title="查找功能（Ctrl K）"
@@ -807,17 +674,17 @@ function NavBar({
         {navIcon('M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4.8-4.8')}
         <span>查找页面或插件</span>
         <kbd>Ctrl K</kbd>
-      </button>
-      <div className="v2-nav-scroll">
+      </Button>
+      <div className="v2-nav-scroll" {...hoverRowEvents}>
+        <i className="ab-hover-track" aria-hidden="true" />
+        <i className="v2-indicator" aria-hidden="true" />
         <section data-region="workbench">
-          {indicator('workbench')}
-          <h3 onContextMenu={(e) => toggleContext(e, 'workbench')}>工作台</h3>
+          <h3 className="v2-sr" onContextMenu={(e) => toggleContext(e, 'workbench')}>工作台</h3>
           {resetMenu('workbench')}
           {topWorkbenchIds.map((id) => item(id, 'workbench'))}
-          {moreItems.length > 0 && (
+          {moreItems.length === 1 ? item(moreItems[0]) : moreItems.length > 1 && (
             <MoreApps
               label="更多"
-              onExpand={collapsed ? () => dock(true) : undefined}
               icon={navIcon(moreIconPath)}
               active={moreItems.includes(cur.id)}
               route={cur.id}
@@ -827,67 +694,42 @@ function NavBar({
           )}
           {item('logs')}
         </section>
-        <section data-region="settings" hidden={!visibleGroups.length && !(tree?.groups.length > 1)}>
-          {indicator('settings')}
-          <h3>设置</h3>
-          {visibleGroups.map(({ group: g, ids }) => {
-            const key = groupKeys[g]
-            const open = !folded.includes(key)
-            return (
-              <section
-                key={g}
-                className="v2-group"
-                data-group={g}
-                {...sorting.bindings('groups', g)}
-              >
-                <div className="v2-group-head">
-                  <button
-                    type="button"
-                    title={g}
-                    aria-expanded={open}
-                    onContextMenu={(e) => toggleContext(e, g)}
-                    onClick={() => {
-                      if (collapsed) {
-                        dock(true)
-                        openGroup(key)
-                      } else {
-                        toggle(key)
-                      }
-                    }}
-                  >
-                    <span className="v2-symbol" aria-hidden>
-                      {navIcon(NAV_GROUPS.find((group) => group.id === key)?.icon)}
-                    </span>
-                    <b className="v2-label">{g}</b>
-                    <small aria-hidden>{navIcon('M9.5 6.5 15 12l-5.5 5.5')}</small>
-                  </button>
-                  {grip}
-                </div>
-                {resetMenu(g)}
-                <div
-                  className="v2-group-body"
-                  data-open={open || undefined}
-                  ref={(el) => {
-                    if (el) el.inert = !open
-                  }}
-                >
-                  <div>{ids.map((id) => item(id, g))}</div>
-                </div>
-              </section>
-            )
-          })}
-          {tree && index.children.get(tree.rootId).map(row =>
-            'parentId' in row ? folder(row, 0, false) : null)}
+        <section data-region="settings">
+          <hr onContextMenu={(e) => toggleContext(e, '控制台')} />
+          {resetMenu('控制台')}
+          {consoleItems.map(id => id !== 'canvas-root' ? item(id, '控制台') : (
+            <React.Fragment key={id}>
+              <div className="v2-item canvas-root-link" {...sorting.bindings('控制台', id)}>
+                <Button variant="plain" type="button" aria-expanded={rootOpen} title="插件配置"
+                  onClick={() => toggle(id)}>
+                  <span className="v2-symbol" aria-hidden>{navIcon('M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M3 9h18 M8 9v11')}</span>
+                  <span className="v2-label">插件配置</span>
+                  <span className="ab-branch-chevron" data-nosort="" aria-hidden>{navIcon('M6 9l6 6 6-6')}</span>
+                </Button>
+                {grip}
+              </div>
+              <NavBranch open={rootOpen}><div className="canvas-entries">
+                {!tree && item('global')}
+                {[...rootTabs].filter(tab => !mapped.has(tab)).map(tab => item(tab))}
+                {tree && index.children.get(tree.rootId).map(row => {
+                  if (row.id === GLOBAL_LINK) return item('global', tree.rootId)
+                  if ('parentId' in row) return folder(row, 0, false)
+                  const tab = instanceTab(row)
+                  return rootTabs.has(tab) ? item(tab, tree.rootId) : null
+                })}
+              </div></NavBranch>
+            </React.Fragment>
+          ))}
         </section>
       </div>
       <footer>
-        {runtimeStatus}
-        <div className="v2-foot-actions">
+        <div className="v2-foot-actions" {...hoverRowEvents}>
+          <i className="ab-hover-track" aria-hidden="true" />
+          <i className="v2-indicator" aria-hidden="true" />
           {item('appearance')}
           {item('about')}
         </div>
       </footer>
-      {menu.content}
     </nav>
   )
   const needle = query.trim().toLowerCase(),
@@ -913,16 +755,20 @@ function NavBar({
           openGroup(group)
           if (!row) return
           drawer.current?.close()
-          if (!await go(instanceTab(row))) return
-          if (row.moduleId !== sandboxAdapterId && mods.find(m => m.id === row.moduleId)?.kind === 'adapter' &&
-              !groupView(tree, group).frozen) canvas.connect?.(row)
+          const added = mods.find(m => m.id === row.moduleId)
+          if (isPlatformAdapter(added) &&
+              !groupView(tree, group).frozen && canvas.connect) {
+            canvas.connect(row)
+            return
+          }
+          await go(instanceTab(row))
         }} />}
       {narrow ? (
         <React.Fragment>
           <div className="v2-mobilebar">
-            <button
+            <Button variant="plain"
               type="button"
-              ref={launcher}
+              buttonRef={launcher}
               className="v2-launch"
               aria-label="打开导航"
               onClick={() => {
@@ -932,14 +778,14 @@ function NavBar({
               }}
             >
               {navIcon('M4 7h16M4 12h16M4 17h10')}
-            </button>
+            </Button>
             <span className="v2-mobilebar-brand" aria-hidden>
-              <LivingEyes size={26} mood={mood} />
+              <BrandMark size={26} />
             </span>
             <b>AuraBot</b>
           </div>
-          <dialog
-            ref={drawer}
+          <DialogSurface
+            elementRef={drawer}
             className="v2-drawer"
             data-tour-preview={tour || undefined}
             aria-label="功能菜单"
@@ -963,25 +809,28 @@ function NavBar({
               }
             }}
             onClose={() => {
+              menu.close()
               setDrawer(false)
               launcher.current?.focus()
             }}
           >
             {contents}
+            {menu.content}
             <SidebarResize mobile />
-          </dialog>
+          </DialogSurface>
         </React.Fragment>
       ) : (
         <>
           {contents}
-          {!collapsed && <SidebarResize mobile={false} />}
+          {menu.content}
+          <SidebarResize mobile={false} />
         </>
       )}
       <span className="v2-sr" aria-live="polite">
         {sorting.announcement}
       </span>
-      <dialog
-        ref={palette}
+      <DialogSurface
+        elementRef={palette}
         className="v2-palette"
         aria-label="查找功能"
         onClick={(e) => {
@@ -1003,37 +852,53 @@ function NavBar({
           }
         }}
       >
-        <input
+        <FieldControl
           type="search"
-          ref={search}
+          elementRef={search}
           value={query}
           placeholder="查找页面或操作"
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value)
+            setPaletteIndex(0)
+          }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && results[0]) select(results[0])
+            if (e.key === 'ArrowDown' && results.length) {
+              e.preventDefault()
+              setPaletteIndex((i) => (i + 1) % results.length)
+            } else if (e.key === 'ArrowUp' && results.length) {
+              e.preventDefault()
+              setPaletteIndex((i) => (i - 1 + results.length) % results.length)
+            } else if (e.key === 'Enter' && results[paletteIndex]) {
+              e.preventDefault()
+              select(results[paletteIndex])
+            }
           }}
           data-empty={(query ?? '') === '' || undefined}
         />
-        <button type="button" className="v2-cancel-search" onClick={() => palette.current.close()}>
+        <Button variant="plain" type="button" className="v2-cancel-search" onClick={() => palette.current.close()}>
           取消搜索
-        </button>
-        {results.map((t) => (
-          <button key={t.id} onClick={() => select(t)}>
+        </Button>
+        {results.map((t, idx) => (
+          <Button variant="plain"
+            key={t.id}
+            data-active={idx === paletteIndex || undefined}
+            onMouseEnter={() => setPaletteIndex(idx)}
+            onClick={() => select(t)}
+          >
             {t.id === 'about' ? '关于 AuraBot' : t.navLabel || t.label}
-            {archivedSet.has(t.id) && <small className="ab-muted"> · 收纳箱</small>}
-          </button>
+          </Button>
         ))}
         {'恢复侧栏默认顺序'.includes(needle) && (
-          <button
+          <Button variant="plain"
             onClick={() => {
               sorting.reset()
               palette.current.close()
             }}
           >
             恢复侧栏默认顺序
-          </button>
+          </Button>
         )}
-      </dialog>
+      </DialogSurface>
     </React.Fragment>
   )
 }

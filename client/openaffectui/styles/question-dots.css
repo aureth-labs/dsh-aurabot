@@ -1,0 +1,21 @@
+/* QuestionDots: one short bar per question. Tokens only, logical properties only.
+   The hit area is 28px tall; the visible bar is drawn by ::before. */
+:where(.ab-root) .qd { display: flex; align-items: center; gap: 4px; inline-size: 100%; }
+:where(.ab-root) .qd-dot {
+  position: relative; flex: 1 1 0; min-inline-size: 6px; block-size: 28px;
+  margin: 0; padding: 0; border: 0; background: none; cursor: default;
+  transition: flex-grow .35s var(--oa-ease, ease);
+}
+:where(.ab-root) button.qd-dot { cursor: pointer; }
+:where(.ab-root) .qd-dot::before {
+  content: ''; position: absolute; inset-inline: 0; inset-block-start: 50%; block-size: 6px; translate: 0 -50%;
+  border-radius: 999px; background: var(--qd-todo, color-mix(in srgb, var(--oa-text) 14%, transparent));
+  transition: background-color .2s var(--oa-ease, ease);
+}
+:where(.ab-root) .qd-dot[data-state='done']::before { background: var(--qd-done, color-mix(in srgb, var(--oa-text) 45%, transparent)); }
+:where(.ab-root) .qd-dot[data-state='current'] { flex-grow: 2.6; }
+:where(.ab-root) .qd-dot[data-state='current']::before { background: var(--qd-current, var(--oa-text)); }
+:where(.ab-root) button.qd-dot:hover::before { background: color-mix(in srgb, var(--oa-text) 60%, transparent); }
+:where(.ab-root) button.qd-dot[data-state='current']:hover::before { background: var(--qd-current, var(--oa-text)); }
+:where(.ab-root) button.qd-dot:focus-visible { outline: none; }
+:where(.ab-root) button.qd-dot:focus-visible::before { outline: 2px solid var(--oa-ring); outline-offset: 2px; }

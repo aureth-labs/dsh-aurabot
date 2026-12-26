@@ -1,10 +1,14 @@
+import { CATEGORY_LABEL, marketCategories, marketCategory } from './market-categories.ts'
 import { updateFiles } from './update-files.ts'
-import React, { useEffect, useState } from '../../core/ui/react.ts'
-import { get, panelGet, post } from '../../core/api/api.ts'
+import React, { useState } from '../../core/ui/react.ts'
+import { FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../openaffectui/ui/Button.tsx'
+import { get, post } from '../../core/api/api.ts'
 import { confirmRemoval } from '../../core/ui/dialog.ts'
 import { pluginSettingsTab } from '../../core/nav.ts'
-import { MarketToolbar, MarketFilters } from './MarketToolbar.tsx'
+import { MarketDate, useFileOrder, MarketToolbar, MarketFilters } from './MarketToolbar.tsx'
 import { MarketImport } from './MarketImport.tsx'
+import { MarketCard, MarketStatus, useMarketCatalog } from './MarketStatus.tsx'
 import { formatMarketUpdatedAt } from './market-time.ts'
 
 function formatBytes(size: number) {
@@ -14,39 +18,16 @@ function formatBytes(size: number) {
 }
 
 export function ScriptMarket({ st, toast, reload, go }) {
-  const [market, setMarket] = useState(null)
   const [preview, setPreview] = useState(null)
-  const [busy, setBusy] = useState('')
+  const [working, setBusy] = useState('')
   const [search, setSearch] = useState('')
-  const [tag, setTag] = useState('')
+  const [category, setCategory] = useState('')
 
-  async function load(force = false) {
-    setBusy('load')
-    try {
-      const next = await panelGet('/modules/scripts/market' + (force ? '?force=1' : ''), {
-        timeout: 25000,
-      })
-      setMarket(next)
-      if (next.ok) {
-        setTag((value) =>
-          (next.scripts || []).some((item) => item.tags?.includes(value)) ? value : '',
-        )
-      }
-      setPreview(null)
-    } catch (error) {
-      setMarket({
-        ok: false,
-        message: error instanceof Error ? error.message : '请检查网络连接',
-        scripts: [],
-      })
-    } finally {
-      setBusy('')
-    }
-  }
-
-  useEffect(() => {
-    void load()
-  }, [])
+  const { data: market, setData: setMarket, load, loading } = useMarketCatalog('/modules/scripts/market', next => {
+    setCategory(value => (next.scripts || []).some(item => marketCategory(item) === value) ? value : '')
+    setPreview(null)
+  })
+  const busy = working || (loading ? 'load' : '')
 
   async function showPreview(item) {
     setBusy('preview:' + item.id)
@@ -103,13 +84,14 @@ export function ScriptMarket({ st, toast, reload, go }) {
       await load()
     } finally { setBusy('') }
   }
+  const { control, order } = useFileOrder('脚本')
   const term = search.trim().toLowerCase()
   const scripts = market?.scripts || []
   const updatedAtLabel = formatMarketUpdatedAt(market?.generatedAt)
   const visible = scripts.filter(
     (item) =>
-      (!tag || item.tags?.includes(tag)) &&
-      [item.name, item.id, item.description, item.author, ...(item.tags || [])]
+      (!category || marketCategory(item) === category) &&
+      [item.name, item.id, item.description, item.author, CATEGORY_LABEL[marketCategory(item)], ...(item.tags || [])]
         .join(' ')
         .toLowerCase()
         .includes(term),
@@ -119,13 +101,12 @@ export function ScriptMarket({ st, toast, reload, go }) {
     <section className="persona-square">
       <div hidden={Boolean(preview)}>
         <MarketToolbar
-          title="社区脚本"
-          count={scripts.length}
-          loading={busy === 'load'}
+          sort={control}
+          loading={loading}
           disabled={Boolean(busy)}
           refresh={() => load(true)}
           search={
-            <input
+            <FieldControl
               type="search"
               aria-label="搜索脚本"
               placeholder="搜索名称、ID、简介或标签…"
@@ -134,13 +115,12 @@ export function ScriptMarket({ st, toast, reload, go }) {
             />
           }
         >
-          <button type="button" className="ps-button primary" disabled={Boolean(busy) || !updates.length} onClick={updateAll}>
+          <Button variant="plain" type="button" className="ps-button primary" disabled={Boolean(busy) || !updates.length} onClick={updateAll}>
             {busy.startsWith('正在更新') ? busy : `一键更新（${updates.length}）`}
-          </button>
+          </Button>
         </MarketToolbar>
-        <MarketFilters groups={scripts.map((item) => item.tags || [])} value={tag} onChange={setTag} />
-        {!market && <p>正在读取脚本市场…</p>}
-        {market && !market.ok && <p role="alert">{market.message}</p>}
+        <MarketFilters labels={CATEGORY_LABEL} groups={scripts.map(marketCategories)} value={category} onChange={setCategory} />
+        <MarketStatus name="脚本" result={market} loading={loading} retry={() => load(true)} />
         {market?.ok && !scripts.length && <p>当前市场源还没有收录单文件脚本。</p>}
         {scripts.length > 0 && !visible.length && <p>没有匹配的脚本。</p>}
         <div className="ps-grid">
@@ -155,17 +135,17 @@ export function ScriptMarket({ st, toast, reload, go }) {
             } : current)}
             open={(id) => go(pluginSettingsTab(id, 'plugin', st))}
           />
-          {visible.map((item) => (
-            <article key={item.id} className="ps-card">
+          {order(visible).map((item) => (
+            <MarketCard key={item.id}>
               <div className="ab-market-byline">
                 <h3>
-                  <button
+                  <Button variant="plain"
                     className="ps-title"
                     disabled={Boolean(busy)}
                     onClick={() => showPreview(item)}
                   >
                     {item.name}
-                  </button>
+                  </Button>
                 </h3>
                 {item.author && <span className="ab-market-author">@{String(item.author).replace(/^@/, '')}</span>}
               </div>
@@ -174,12 +154,9 @@ export function ScriptMarket({ st, toast, reload, go }) {
                 <code className="ps-tag">{item.id}.js</code>
                 {item.version && <span className="ps-tag">v{item.version}</span>}
                 {item.size > 0 && <span className="ps-tag">{formatBytes(item.size)}</span>}
-                {(item.tags || []).map((t) => (
-                  <span className="ps-tag" key={t}>
-                    {t}
-                  </span>
-                ))}
+                <span className="ps-tag">{CATEGORY_LABEL[marketCategory(item)]}</span>
               </div>
+              <MarketDate value={item.updatedAt} />
               <div className="ps-foot">
                 {item.source ? (
                   <a
@@ -194,59 +171,59 @@ export function ScriptMarket({ st, toast, reload, go }) {
                   <span />
                 )}
                 <div className="ps-actions">
-                  <button
+                  <Button variant="plain"
                     type="button"
                     className="ps-link"
                     disabled={Boolean(busy)}
                     onClick={() => showPreview(item)}
                   >
                     查看源码
-                  </button>
+                  </Button>
                   {item.foreign ? (
                     <span className="ps-status">本机已有同名脚本</span>
                   ) : item.managed ? (
                     <>
                       {item.modified && <span className="ps-status">本地已修改，已跳过更新</span>}
                       {item.update && (
-                        <button
+                        <Button variant="plain"
                           type="button"
                           className="ps-button primary"
                           disabled={Boolean(busy)}
                           onClick={() => install(item)}
                         >
                           {busy === 'install:' + item.id ? '更新中…' : '更新'}
-                        </button>
+                        </Button>
                       )}
-                      <button
+                      <Button variant="plain"
                         type="button"
                         className="ps-button"
                         disabled={Boolean(busy)}
                         onClick={() => go(pluginSettingsTab(item.id, 'plugin', st))}
                       >
                         前往配置
-                      </button>
-                      <button
+                      </Button>
+                      <Button variant="plain"
                         type="button"
                         className="ps-link"
                         disabled={Boolean(busy)}
                         onClick={() => remove(item)}
                       >
                         卸载
-                      </button>
+                      </Button>
                     </>
                   ) : (
-                    <button
+                    <Button variant="plain"
                       type="button"
                       className="ps-button primary"
                       disabled={Boolean(busy)}
                       onClick={() => install(item)}
                     >
                       {busy === 'install:' + item.id ? '安装中…' : '安装脚本'}
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
-            </article>
+            </MarketCard>
           ))}
         </div>
         {updatedAtLabel && <p className="ab-market-info">此数据最后更新于 {updatedAtLabel}</p>}
@@ -255,14 +232,14 @@ export function ScriptMarket({ st, toast, reload, go }) {
       {preview && (
         <section className="ps-detail" aria-labelledby="script-preview-title">
           <div className="ps-detail-bar">
-            <button
+            <Button variant="plain"
               type="button"
               className="ps-button ps-back-btn"
               autoFocus
               onClick={() => setPreview(null)}
             >
               ← 返回脚本市场
-            </button>
+            </Button>
             <div className="ps-actions">
               {preview.foreign ? (
                 <span className="ps-status">本机已有同名脚本</span>
@@ -270,33 +247,33 @@ export function ScriptMarket({ st, toast, reload, go }) {
                 <>
                   {preview.modified && <span className="ps-status">本地已修改，已跳过更新</span>}
                   {preview.update && (
-                    <button
+                    <Button variant="plain"
                       type="button"
                       className="ps-button primary"
                       disabled={Boolean(busy)}
                       onClick={() => install(preview)}
                     >
                       {busy === 'install:' + preview.id ? '更新中…' : '更新脚本'}
-                    </button>
+                    </Button>
                   )}
-                  <button
+                  <Button variant="plain"
                     type="button"
                     className="ps-button"
                     disabled={Boolean(busy)}
                     onClick={() => go(pluginSettingsTab(preview.id, 'plugin', st))}
                   >
                     前往配置
-                  </button>
+                  </Button>
                 </>
               ) : (
-                <button
+                <Button variant="plain"
                   type="button"
                   className="ps-button primary"
                   disabled={Boolean(busy)}
                   onClick={() => install(preview)}
                 >
                   {busy === 'install:' + preview.id ? '安装中…' : '安装脚本'}
-                </button>
+                </Button>
               )}
             </div>
           </div>

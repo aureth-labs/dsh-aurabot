@@ -18,6 +18,10 @@ export function describeChanges(
   function visit(before: unknown, after: unknown, path: string[]) {
     if (changes.size >= 12 || JSON.stringify(before) === JSON.stringify(after)) return
     const [namespace, id, ...fieldPath] = path
+    if (namespace === 'adapterChat' && id) {
+      changes.add((pageName(id.split('@')[0]) || id) + ' › 对话设置 · 已更改')
+      return
+    }
     const scoped = namespace === 'ext' || namespace === 'modules'
     const plugin = plugins.find((p) => p.id === (scoped ? id : namespace))
     const fields = scoped ? fieldPath : path.slice(1)

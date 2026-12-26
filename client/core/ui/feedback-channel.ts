@@ -1,0 +1,31 @@
+export type Notice = { id: number; text: string; kind: 'ok' | 'err' | 'warn' | 'info' }
+
+// 通知队列只属于当前控制台，更新反馈不触发整页表单渲染。
+export function createFeedback() {
+  let serial = 0
+  let list: Notice[] = []
+  const listeners = new Set<(rows: Notice[]) => void>()
+  function update(rows: Notice[]) {
+    list = rows
+    for (const listener of listeners) listener(list)
+  }
+  return {
+    read: () => list,
+    subscribe(listener: (rows: Notice[]) => void) {
+      listeners.add(listener)
+      listener(list)
+      return () => { listeners.delete(listener) }
+    },
+    dismiss(id: number) {
+      if (list.some(item => item.id === id)) update(list.filter(item => item.id !== id))
+    },
+    toast(message: unknown, style?: string) {
+      const text = String(message ?? '').trim()
+      if (!text) return
+      const kind = style === 'err' || style === 'ok' || style === 'warn' ? style
+        : /失败|出错|没成功|不能|读不到|连不上/.test(text) ? 'err' : 'info'
+      const other = list.filter(item => item.text !== text || item.kind !== kind)
+      update([{ id: ++serial, text, kind }, ...other.slice(0, 2)])
+    },
+  }
+}

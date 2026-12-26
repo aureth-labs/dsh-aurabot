@@ -145,12 +145,12 @@ export function createPurposeScheduler(ctx: PluginContext, deps: Dependencies) {
   }
 
   async function tickAppointments() {
-    if (!ctx.scope.isActive || !ctx.root.config.enabled || ctx.root.config.debug) return
+    if (!ctx.scope.isActive || !ctx.root.config.enabled) return
     await Promise.all(entries().map(({ engine }) => engine.tickAppointments()))
   }
 
   async function tick() {
-    if (!ctx.scope.isActive || working || !ctx.root.config.enabled || ctx.root.config.debug) return
+    if (!ctx.scope.isActive || working || !ctx.root.config.enabled) return
     working = true
     try {
       const configured = ctx.root.config.speakUp?.accounts || {}
@@ -181,7 +181,7 @@ export function createPurposeScheduler(ctx: PluginContext, deps: Dependencies) {
   }
 
   async function fire(reason = '手动', target?: Target) {
-    if (!ctx.scope.isActive || !ctx.root.config.enabled || ctx.root.config.debug)
+    if (!ctx.scope.isActive || !ctx.root.config.enabled)
       return { outcome: 'disabled' }
     if (working) return { outcome: 'skipped-busy' }
     const all = entries()

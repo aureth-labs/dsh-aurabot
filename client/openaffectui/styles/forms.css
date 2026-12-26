@@ -1,0 +1,66 @@
+/* Form controls (TextField, Select, Checkbox, TimeField). No borders: tinted surface + focus ring. */
+:where(.ab-root) .fld { display: flex; flex-direction: column; gap: var(--oa-s1); flex: 1 1 160px; min-inline-size: 0; }
+:where(.ab-root) .fld-label { font-size: var(--oa-fs-sm); color: var(--oa-muted); }
+:where(.ab-root) .fld-hint { font-size: var(--oa-fs-sm); color: var(--oa-muted); line-height: 1.7; }
+:where(.ab-root) .fld-hint[data-error] { color: var(--oa-bad); }
+:where(.ab-root) .fld-input {
+  box-sizing: border-box; inline-size: 100%; min-block-size: 40px; padding: var(--oa-s2) var(--oa-s3); border: 0; border-radius: var(--oa-radius-card);
+  background: var(--oa-soft); color: var(--oa-text); font: inherit; font-size: var(--oa-fs-md);
+  transition: background-color 0.2s var(--oa-ease, ease), box-shadow 0.2s var(--oa-ease, ease);
+}
+:where(.ab-root) .fld-input::placeholder { color: var(--oa-muted); opacity: 0.7; }
+:where(.ab-root) .fld-input:hover:not(:disabled) { background: var(--oa-soft-2); }
+:where(.ab-root) .fld-input:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 1px; }
+:where(.ab-root) .fld-input:disabled { opacity: 0.5; }
+:where(.ab-root) .fld-input[data-ltr] { text-align: left; }
+:where(.ab-root) .fld-input[aria-invalid='true'] { background: color-mix(in srgb, var(--oa-bad) 12%, var(--oa-soft)); }
+:where(.ab-root) .fld-time { font-variant-numeric: tabular-nums; max-inline-size: 120px; }
+
+:where(.ab-root) .fld-select { position: relative; display: block; }
+:where(.ab-root) .fld-chev { position: absolute; inset-inline-end: 12px; inset-block-start: 50%; transform: translateY(-50%); color: var(--oa-muted); pointer-events: none; transition: transform 0.2s var(--oa-ease, ease); }
+
+/* Select: the button shows the value; the list is a popover (portal, fixed) so dialogs never clip it. */
+:where(.ab-root) .sel-btn { display: flex; align-items: center; padding-inline-end: 34px; text-align: start; cursor: pointer; line-height: 1.5; }
+:where(.ab-root) .sel-btn:disabled { cursor: default; }
+:where(.ab-root) .fld-select .sel-btn[data-open] { background: var(--oa-soft-2); }
+:where(.ab-root) .sel-btn[data-open] + .fld-chev { transform: translateY(-50%) rotate(180deg); }
+:where(.ab-root) .sel-value { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.ab-root) .sel-value[data-empty] { color: var(--oa-muted); }
+:where(.ab-root) .sel-pop {
+  position: fixed; z-index: 70; box-sizing: border-box; margin: 0; padding: var(--oa-s1); list-style: none; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 2px; border-radius: var(--oa-radius-card); background: var(--oa-panel); color: var(--oa-text);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18), 0 2px 6px rgb(0 0 0 / 0.06); font-size: var(--oa-fs-md);
+  animation: ab-oa-sel-in 0.16s var(--oa-ease, ease) both; scrollbar-width: thin;
+}
+:where(.ab-root) .sel-pop[data-up] { animation-name: ab-oa-sel-in-up; }
+:where(.ab-root) .sel-pop:focus { outline: none; }
+:where(.ab-root) .sel-opt {
+  flex: none; display: flex; align-items: center; gap: var(--oa-s2); min-block-size: 38px; padding: var(--oa-s1) var(--oa-s3); border-radius: 8px;
+  line-height: 1.6; cursor: pointer; user-select: none; transition: background-color 0.12s var(--oa-ease, ease);
+}
+:where(.ab-root) .sel-opt-t { flex: 1 1 auto; min-inline-size: 0; overflow-wrap: anywhere; }
+:where(.ab-root) .sel-opt[data-active] { background: var(--oa-soft); }
+:where(.ab-root) .sel-opt:active { background: var(--oa-soft-2); }
+:where(.ab-root) .sel-opt[aria-selected='true'] { font-weight: 600; }
+:where(.ab-root) .sel-opt[data-empty] { color: var(--oa-muted); }
+:where(.ab-root) .sel-check { flex: none; color: var(--oa-text); }
+:where(.ab-root)[data-oa-dark] .sel-pop { background: var(--oa-soft); box-shadow: 0 16px 40px rgb(0 0 0 / 0.55); }
+:where(.ab-root)[data-oa-dark] .sel-opt[data-active] { background: var(--oa-soft-2); }
+@keyframes ab-oa-sel-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@keyframes ab-oa-sel-in-up { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+:where(.ab-root) .chk { position: relative; display: inline-flex; align-items: flex-start; gap: var(--oa-s2); cursor: pointer; line-height: 1.7; }
+:where(.ab-root) .chk[data-disabled] { opacity: 0.5; cursor: default; }
+:where(.ab-root) .chk-input { position: absolute; opacity: 0; inline-size: 20px; block-size: 20px; margin: 0; cursor: inherit; }
+:where(.ab-root) .chk-box {
+  flex: none; display: grid; place-items: center; inline-size: 20px; block-size: 20px; margin-block-start: 2px; border-radius: 6px;
+  background: var(--oa-soft-2); color: transparent; transition: background-color 0.18s var(--oa-ease, ease), color 0.18s var(--oa-ease, ease), transform 0.18s var(--oa-ease, ease);
+}
+:where(.ab-root) .chk:hover .chk-box { background: color-mix(in srgb, var(--oa-text) 16%, var(--oa-soft)); }
+:where(.ab-root) .chk-input:checked + .chk-box { background: var(--oa-primary); color: var(--oa-on-primary); }
+:where(.ab-root) .chk-input:active + .chk-box { transform: scale(0.92); }
+:where(.ab-root) .chk-input:focus-visible + .chk-box { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+:where(.ab-root) .chk-text { display: flex; flex-direction: column; }
+/* Inside a tinted Surface the default --soft field vanishes; lift it to the panel tone. */
+:where(.ab-root) .surface .fld-input { background: var(--oa-panel, var(--oa-bg)); }
+:where(.ab-root) .surface .fld-input:hover:not(:disabled) { background: color-mix(in srgb, var(--oa-panel, var(--oa-bg)) 70%, var(--oa-soft-2)); }

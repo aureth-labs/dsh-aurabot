@@ -27,6 +27,16 @@ function Security({ st, draft, setDraft }) {
           </Row>
         </Card>
       )}
+      <Card title="群管理与本机工具">
+        <Row label="群里的本机工具" hint="仅对通过会话限制的群生效。">
+          {f.choices('group.ownerTools', [
+            { value: 'off', label: '关闭' },
+            { value: 'owner', label: '管理员及主人（权限 ≥ 4）' },
+            { value: 'members', label: '允许群成员读取本群上传的文件',
+              desc: '本机命令和文件工具仍限管理员及主人使用。' },
+          ])}
+        </Row>
+      </Card>
       <Card
         title="危险命令确认"
         right={f.sw('security.dangerConfirm')}

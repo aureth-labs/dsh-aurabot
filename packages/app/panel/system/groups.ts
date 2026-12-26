@@ -56,7 +56,7 @@ export function registerGroupRoutes({ route, readBody }, mods) {
         await mods.reloadBranch(uuid(change.id), revision, pending)
       } else if (change?.type === 'instance') {
         if (typeof change.moduleId !== 'string' || !change.moduleId) throw Error('插件名称无效')
-        created = mods.addGroupInstance(change.moduleId, uuid(change.groupId), revision)
+        created = await mods.addGroupInstance(change.moduleId, uuid(change.groupId), revision)
       } else if (change?.type === 'copy') {
         if (change.preview !== undefined && typeof change.preview !== 'boolean')
           throw Error('复制选项无效')

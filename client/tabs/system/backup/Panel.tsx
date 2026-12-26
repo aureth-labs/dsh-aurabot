@@ -1,14 +1,19 @@
 import { PasswordInput } from '../../../core/ui/PasswordInput.tsx'
 import React from '../../../core/ui/react.ts'
+import { FieldControl } from '../../../openaffectui/ui/FieldControl.tsx'
 import { confirmAction } from '../../../core/ui/dialog.ts'
 import { useState, useEffect, useRef } from '../../../core/ui/react.ts'
 import { API, get, post } from '../../../core/api/api.ts'
-import { copy, setPath } from '../../../core/ui/format.ts'
-import { Btn, Card, Seg, cx } from '../../../core/ui/ui.ts'
+import { backupForm, backupPatch, methods } from './method.ts'
+import { Btn, Card, Pending, RetryNotice, Row, Select, Switch, cx } from '../../../core/ui/ui.ts'
+import { LoadSkeleton } from '../../../core/ui/Pending.tsx'
 import styles from './panel.css'
-function RemoteBackup({ toast, st, onRestored }) {
-  const [s, setS] = useState(null)
-  const [form, setForm] = useState(null)
+function RemoteBackup({ toast, localGit, onMethod, onRestored, packing, preview, onReady }) {
+  const [loadError, setLoadError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const request = useRef(0)
+  const [s, setS] = useState(() => preview.remoteState)
+  const [form, setForm] = useState(() => preview.remoteState ? backupForm(preview.remoteState.remote) : null)
   const [remoteFiles, setRemoteFiles] = useState(null)
   const [remoteBusy, setRemoteBusy] = useState(false)
   const [restoring, setRestoring] = useState(false)
@@ -25,39 +30,38 @@ function RemoteBackup({ toast, st, onRestored }) {
             ? e.target.checked
             : e.target.value,
     })
-  const load = () =>
-    get('/backup/remote/state').then((state) => {
-      setS(state)
-      const v = state.remote || {}
-      const saved = (st && st.config && st.config.backup && st.config.backup.remote) || {}
-      setForm({
-        provider:
-          v.provider === 'webdav' || (!v.provider && saved.provider === 'webdav')
-            ? 'webdav'
-            : 'gitee',
-        enabled: !!v.enabled,
-        owner: v.owner || '',
-        repo: v.repo || '',
-        token: '',
-        branch: v.branch || 'master',
-        time: v.time || '03:30',
-        keep: v.keep || 7,
-        autoCreate: v.autoCreate !== false,
-        forceOverwrite: !!v.forceOverwrite,
-        webdavUrl: v.webdav?.url || '',
-        webdavUsername: v.webdav?.username || '',
-        webdavPassword: '',
-        webdavConfigOnly:
-          (v.webdav?.configOnly ?? v.configOnly ?? saved.webdav?.configOnly) !== false,
-      })
-    })
+  const load = async (hydrate = false) => {
+    const token = ++request.current
+    const state = await get('/backup/remote/state').catch(error => ({ ok: false, message: error.message }))
+    if (token !== request.current) return
+    if (hydrate) onReady(true)
+    if (!state?.ok) {
+      if (hydrate) {
+        // Do not reuse an unverified provider when retrying a failed initial refresh.
+        setForm(null)
+        onMethod('')
+      }
+      return setLoadError(state?.message || '无法读取备份设置。')
+    }
+    // Only the server's masked view goes into the session preview, never the draft.
+    preview.remoteState = state
+    setLoadError('')
+    setS(state)
+    if (hydrate) {
+      const saved = backupForm(state.remote)
+      setForm(saved)
+      onMethod(saved.provider)
+      setRemoteFiles(null)
+    }
+  }
   useEffect(() => {
-    load()
+    void load(true)
+    return () => { request.current++ }
   }, [])
-  const running = Boolean(s && s.job && s.job.running)
+  const running = !packing && !!s?.job?.running
   useEffect(() => {
     if (!running) return
-    const t = setInterval(load, 1000)
+    const t = setInterval(() => load(), 1500)
     return () => clearInterval(t)
   }, [running])
   const call = (p, body = {}) =>
@@ -70,7 +74,23 @@ function RemoteBackup({ toast, st, onRestored }) {
     toast(r2.ok ? r2.message || '好了' : r2.message, r2.ok ? 'ok' : 'err')
     load()
   }
-  if (!form) return null
+  if (!form || loadError) return <Card title="备份方式">{loadError
+    ? <RetryNotice message={loadError} retry={() => load(!form)} />
+    : <Pending label="正在读取备份设置" />}</Card>
+  const local = form.provider === 'local'
+  const changed = JSON.stringify(backupPatch(form)) !== JSON.stringify(backupPatch(backupForm(s.remote)))
+  const blocked = saving || running || packing || restoring || remoteBusy
+  const save = async () => {
+    setSaving(true)
+    try {
+      const result = await call('/backup/remote/config', backupPatch(form))
+      if (!result?.ok) return toast(result?.message || '保存失败，请重试。', 'err')
+      await load(true)
+      toast('备份设置已保存', 'ok')
+    } catch (error) {
+      toast(error.message || '保存失败，请重试。', 'err')
+    } finally { setSaving(false) }
+  }
   const job = s && s.job
   const webdav = form.provider === 'webdav'
   const Input = (k, placeholder, type) =>
@@ -85,7 +105,7 @@ function RemoteBackup({ toast, st, onRestored }) {
         onValue={(v) => setForm((current) => ({ ...current, [k]: v }))}
       />
     ) : (
-      <input
+      <FieldControl
         className="ab-input ab-backup-input"
         type={type || 'text'}
         placeholder={placeholder}
@@ -96,38 +116,12 @@ function RemoteBackup({ toast, st, onRestored }) {
     )
   const Field = (label, k, placeholder, type?) => (
     <label className="ab-backup-field">
-      <div className="ab-small ab-muted" style={{ marginBottom: 2 }}>
+      <span className="ab-small ab-muted">
         {label}
-      </div>
+      </span>
       {Input(k, placeholder, type)}
     </label>
   )
-  const saveBody = () => {
-    const b: any = {
-      provider: form.provider,
-      enabled: form.enabled,
-      time: form.time,
-      keep: form.keep,
-    }
-    if (webdav) {
-      b.webdav = {
-        url: form.webdavUrl.trim(),
-        username: form.webdavUsername.trim(),
-        configOnly: form.webdavConfigOnly,
-        ...(form.webdavPassword !== '' ? { password: form.webdavPassword } : {}),
-      }
-    } else {
-      Object.assign(b, {
-        owner: form.owner.trim(),
-        repo: form.repo.trim(),
-        branch: form.branch.trim() || 'master',
-        autoCreate: form.autoCreate,
-        forceOverwrite: form.forceOverwrite,
-      })
-      if (form.token !== '') b.token = form.token
-    }
-    return b
-  }
   const loadRemote = async () => {
     setRemoteBusy(true)
     try {
@@ -160,52 +154,38 @@ function RemoteBackup({ toast, st, onRestored }) {
     }
   }
   return (
-    <Card
-      title="云备份（Gitee / WebDAV）"
-      className="ab-backup-form"
-      desc="每天到点自动打包一份备份，推到你的私有仓库或 WebDAV，换电脑或坏盘时也能找回来。"
-    >
-      <Seg
-        value={form.provider}
-        onChange={(v) => setForm({ ...form, provider: v })}
-        options={[
-          { value: 'webdav', label: 'WebDAV' },
-          { value: 'gitee', label: 'Gitee 私有仓库' },
-        ]}
-      />
-      {webdav ? (
-        <div className="ab-note warn" style={{ margin: '10px 0' }}>
-          ⚠️ 备份里有全部聊天记录、记忆和账号凭证。WebDAV 请用自己可控的私有网盘，并尽量走
-          HTTPS；插件会自动创建 aurabot-backups 文件夹，只把 zip 上传到你的服务器，不会传给第三方。
-        </div>
+    <Card title="备份方式" className="ab-backup-form">
+      <Row label="存储方式">
+        <Select ariaLabel="备份方式" value={form.provider} options={methods} disabled={blocked}
+          onChange={provider => {
+            setForm({ ...form, provider })
+            setRemoteFiles(null)
+            onMethod(provider)
+          }} />
+      </Row>
+      {local ? (
+        <p className="ab-muted ab-small" role="status">
+          {localGit == null ? '正在检测本机 Git…' : localGit
+            ? '已检测到 Git。打包后自动在本地记录版本，不会上传。'
+            : '未检测到 Git。备份将以 ZIP 文件保存在本机。'}
+        </p>
       ) : (
         <div className="ab-note warn" style={{ margin: '10px 0' }}>
-          ⚠️
-          仓库必须是「私有」的！备份里有你全部的聊天记录、记忆和账号凭证，推到公开仓库等于把它们挂到网上。推送前会先向
-          Gitee 核实仓库确实是私有的，公开仓库一律拒绝推。
+          {webdav
+            ? '请使用个人可控的 HTTPS 网盘。备份会保存在 aurabot-backups 文件夹。'
+            : '备份包含聊天记录和账号凭证。推送前会核实 Gitee 仓库为私有，公开仓库将被拒绝。'}
         </div>
       )}
-      <div className="ab-flex" style={{ alignItems: 'center' }}>
-        <label
-          className="ab-small"
-          style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}
-        >
-          <input type="checkbox" checked={form.enabled} onChange={set('enabled')} />
-          每天自动备份并推送
-        </label>
-        {form.enabled ? (
-          <span className="ab-small ab-muted">
-            {'下次：' +
-              (s && s.nextAt ? String(s.nextAt).slice(0, 16).replace('T', ' ') : '到点就跑')}
-          </span>
-        ) : null}
-      </div>
-      {webdav ? (
+      <Row label={local ? '每天自动打包 ZIP' : '每天自动备份并推送'}
+        hint={!changed && form.enabled && s?.nextAt ? '下次执行 ' + new Date(s.nextAt).toLocaleString('zh-CN') : undefined}>
+        <Switch on={form.enabled} disabled={blocked} onChange={enabled => setForm({ ...form, enabled })} />
+      </Row>
+      {!local && (webdav ? (
         <div>
-          <div className="ab-flex" style={{ marginTop: 10 }}>
+          <div className="ab-backup-fields">
             {Field('服务器地址', 'webdavUrl', 'https://dav.jianguoyun.com/dav/')}
           </div>
-          <div className="ab-flex" style={{ marginTop: 8 }}>
+          <div className="ab-backup-fields">
             {Field('用户名', 'webdavUsername', '坚果云账号邮箱 / WebDAV 用户名')}
             {Field(
               '密码/应用授权码',
@@ -243,12 +223,12 @@ function RemoteBackup({ toast, st, onRestored }) {
         </div>
       ) : (
         <div>
-          <div className="ab-flex" style={{ marginTop: 10 }}>
+          <div className="ab-backup-fields">
             {Field('Gitee 用户名', 'owner', '如 gitee.com/小鱼 里的「小鱼」')}
             {Field('仓库名（私有）', 'repo', '如 aurabot-backup，没有会自动建')}
             {Field('分支（一般不用改）', 'branch', 'master')}
           </div>
-          <div className="ab-flex" style={{ marginTop: 8 }}>
+          <div className="ab-backup-fields">
             {Field('Gitee 私人令牌', 'token', '下面第 2 步生成的那串', 'password')}
           </div>
           <div className="ab-flex" style={{ marginTop: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -272,46 +252,26 @@ function RemoteBackup({ toast, st, onRestored }) {
             </label>
           </div>
         </div>
-      )}
-      <div className="ab-flex" style={{ marginTop: 8 }}>
-        {Field('每天几点备份', 'time', '如 03:30')}
-        {Field('远端留几份', 'keep', '如 7')}
-      </div>
+      ))}
+      {(form.enabled || !local) && <div className="ab-backup-fields">
+        {form.enabled && Field('执行时间（服务器时间）', 'time', '03:30', 'time')}
+        {!local && Field('远端保留份数', 'keep', '7', 'number')}
+      </div>}
+      {changed && <p className="ab-muted ab-small" role="status">保存后生效。切换备份方式将替换现有的定时任务。</p>}
       <div className="ab-flex" style={{ marginTop: 10, alignItems: 'center' }}>
-        <span className="ab-flex">
-          <Btn
-            small
-            kind="primary"
-            disabled={running}
-            onClick={async () => after(await call('/backup/remote/config', saveBody()))}
-          >
-            保存设置
-          </Btn>
-          <Btn
-            small
-            disabled={running}
-            onClick={async () => {
-              if (
-                !(await confirmAction(
-                  '现在就把最新备份推到 ' +
-                    (webdav ? 'WebDAV' : 'Gitee') +
-                    '？（不会重新打包，推 backups 里最新的一份）',
-                ))
-              )
-                return
-              after(await call('/backup/push'))
-            }}
-          >
-            {running ? '推送中…' : '立即推送'}
-          </Btn>
-        </span>
+        <Btn small kind="primary" disabled={blocked || !changed} onClick={save}>保存设置</Btn>
+        {!local && <Btn small disabled={blocked || changed} onClick={async () => {
+          const destination = webdav ? 'WebDAV' : 'Gitee'
+          if (await confirmAction('现在创建 ZIP 备份并推送到 ' + destination + '？'))
+            after(await call('/backup/push', { provider: form.provider, pack: true }))
+        }}>{running ? '推送中…' : '立即备份并推送'}</Btn>}
       </div>
-      {job && job.error ? (
+      {!local && !changed && job && job.error ? (
         <div className="ab-note err" style={{ marginTop: 10 }}>
           {'推送失败：' + job.error}
         </div>
       ) : null}
-      {job && job.result ? (
+      {!local && !changed && job && job.result ? (
         <div className="ab-small ab-muted" style={{ marginTop: 10 }}>
           {'上次推送：' + job.result.message}
         </div>
@@ -320,7 +280,7 @@ function RemoteBackup({ toast, st, onRestored }) {
         <div style={{ marginTop: 14 }}>
           <div className="ab-section-title">从 WebDAV 恢复</div>
           <div className="ab-flex">
-            <Btn small disabled={remoteBusy || restoring} onClick={loadRemote}>
+            <Btn small disabled={changed || blocked} onClick={loadRemote}>
               {remoteBusy ? '读取中…' : '拉取备份列表'}
             </Btn>
           </div>
@@ -350,7 +310,7 @@ function RemoteBackup({ toast, st, onRestored }) {
                   >
                     {(name.startsWith('aurabot-config-') ? '仅配置 · ' : '') + name}
                   </span>
-                  <Btn small disabled={restoring} onClick={() => restoreRemote(name)}>
+                  <Btn small disabled={changed || blocked} onClick={() => restoreRemote(name)}>
                     {restoring ? '拉取中…' : '拉回并恢复'}
                   </Btn>
                 </div>
@@ -359,7 +319,7 @@ function RemoteBackup({ toast, st, onRestored }) {
           )}
         </div>
       ) : null}
-      <details
+      {!local && <details
         open={
           webdav
             ? !(s && s.remote && s.remote.webdav && s.remote.webdav.hasPassword)
@@ -383,7 +343,7 @@ function RemoteBackup({ toast, st, onRestored }) {
             </div>
             <div>
               <b>第 3 步 · 保存并试推：</b>
-              点「保存设置」，再点「立即推送」。成功后每天按设置时间自动上传，远端按「留几份」清理旧
+              点「保存设置」，再点「立即备份并推送」。成功后每天按设置时间自动上传，远端按「留几份」清理旧
               zip。
             </div>
             <div style={{ marginTop: 6 }}>
@@ -439,24 +399,47 @@ function RemoteBackup({ toast, st, onRestored }) {
             ? 'WebDAV 密码只存在本机配置里，不会展示；推送由插件直接上传，不经过第三方。'
             : '令牌只存在本机配置里，不会上传；推送走电脑上装的 git。有报错看上面的红字，一般都是令牌权限没勾对或 git 没装。'}
         </div>
-      </details>
+      </details>}
     </Card>
   )
 }
 
-function Backup({ toast, st }) {
-  const [s, setS] = useState(null)
+function Backup({ toast, backupPreview }) {
+  const fallback = useRef({})
+  const preview = (backupPreview ?? fallback).current
+  const [method, setMethod] = useState(() => preview.remoteState ? backupForm(preview.remoteState.remote).provider : '')
+  const [s, setS] = useState(() => preview.localState)
+  const [localReady, setLocalReady] = useState(false)
+  const [remoteReady, setRemoteReady] = useState(false)
+  const [localError, setLocalError] = useState('')
+  // Reuse only this console session’s last confirmed view while both requests revalidate.
+  const [hasPreview] = useState(() => !!(preview.localState && preview.remoteState))
+  const ready = localReady && remoteReady
+  const request = useRef(0)
   const [path, setPath] = useState('')
   const [busy, setBusy] = useState(false)
   const [rollbackBusyId, setRollbackBusyId] = useState('')
   const [restarting, setRestarting] = useState(false)
   const [over, setOver] = useState(false)
   const fileRef = useRef(null)
-  const load = () => get('/backup/state').then(setS)
+  const load = async () => {
+    const token = ++request.current
+    const state = await get('/backup/state')
+    if (token !== request.current) return
+    if (!state?.ok) {
+      setLocalError(state?.message || '无法读取本地备份状态。')
+      return
+    }
+    preview.localState = state
+    setLocalError('')
+    setS(state)
+    setLocalReady(true)
+  }
   useEffect(() => {
-    load()
+    void load()
+    return () => { request.current++ }
   }, [])
-  const running = Boolean((s && s.job && s.job.running) || (s && s.zipJob && s.zipJob.running))
+  const running = localReady && Boolean((s && s.job && s.job.running) || (s && s.zipJob && s.zipJob.running))
   useEffect(() => {
     if (!running) return
     const t = setInterval(load, 1000)
@@ -538,11 +521,17 @@ function Backup({ toast, st }) {
   const zipJob = s && s.zipJob
   const snapshots = Array.isArray(s?.snapshots) ? s.snapshots : []
   return (
-    <div className="ab-grid">
+    <>
       <style>{styles}</style>
-      <Card
+      {localError && <RetryNotice message={localError} retry={load} />}
+      {!ready && !hasPreview && !localError && <LoadSkeleton layout="cards" label="正在读取备份设置" />}
+      <div className="ab-grid ab-load-result" style={{ display: !hasPreview && !ready ? 'none' : undefined }}
+        aria-busy={!ready} inert={!ready || !!localError}>
+      <RemoteBackup toast={toast} localGit={s?.localGit} onMethod={setMethod} onRestored={load}
+        preview={preview} onReady={setRemoteReady} packing={running || !ready} />
+      {method === 'local' && <Card
         title="完整数据备份"
-        desc="与「全局设置」重置前保留备份共用同一套完整目录快照逻辑，完整保留配置、数据库、记忆、人格、表情、模块与全部数据。"
+        desc="创建完整目录快照，并在完成后自动生成用于迁移的 ZIP。打开备份文件夹即可复制 ZIP 文件。"
       >
         <div className="ab-note warn" style={{ marginBottom: 10 }}>
           备份目录里包含账号凭证和聊天记录，请妥善保管，切勿上传到公开位置。
@@ -551,35 +540,23 @@ function Backup({ toast, st }) {
           <Btn
             small
             kind="primary"
-            disabled={Boolean(job?.running) || restarting}
+            disabled={running || restarting}
             onClick={async () => {
               after(await call('/backup/create'))
             }}
           >
             {job?.running
               ? '备份中 ' + (job.done || 0) + ' / ' + (job.total || '…')
-              : '立即完整备份'}
+              : zipJob?.running ? '正在打包 ZIP…' : '立即完成备份'}
           </Btn>
           <Btn
             small
             onClick={async () => {
-              const r = await call('/backup/open')
+              const r = await call('/backup/open', { target: 'zip' })
               toast(r.message, r.ok ? 'ok' : 'err')
             }}
           >
             打开备份文件夹
-          </Btn>
-          <Btn
-            small
-            kind="ghost"
-            disabled={Boolean(zipJob?.running)}
-            onClick={async () => {
-              after(await call('/backup/create-zip'))
-            }}
-          >
-            {zipJob?.running
-              ? '打包 ZIP ' + (zipJob.done || 0) + ' / ' + (zipJob.total || '…')
-              : '导出 ZIP（换机迁移）'}
           </Btn>
         </div>
         {job && job.error ? (
@@ -611,6 +588,8 @@ function Backup({ toast, st }) {
             {'已导出 ZIP：' + zipJob.result.name + '，' + zipJob.result.files + ' 个文件'}
           </div>
         ) : null}
+        {zipJob?.revision && <p className="ab-muted ab-small">本地 Git 版本 <code>{zipJob.revision}</code></p>}
+        {zipJob?.gitError && <p className="ab-note warn">ZIP 已保存，Git 记录失败。{zipJob.gitError}</p>}
         {s?.rollbackPending ? (
           <div className="ab-note warn" style={{ marginTop: 10 }}>
             {restarting
@@ -661,7 +640,7 @@ function Backup({ toast, st }) {
           </div>
         ) : (
           <div className="ab-small ab-muted" style={{ marginTop: 10 }}>
-            还没有完整备份。点击上方「立即完整备份」即可创建一份与重置前备份完全一致的数据目录快照。
+            还没有完整备份。点击「立即完成备份」后，系统会先创建目录快照，再自动打包迁移 ZIP。打开备份文件夹即可复制 ZIP 文件。
           </div>
         )}
         {s && s.list.length ? (
@@ -676,8 +655,7 @@ function Backup({ toast, st }) {
             ))}
           </div>
         ) : null}
-      </Card>
-      <RemoteBackup toast={toast} st={st} onRestored={load} />
+      </Card>}
       <Card
         title="恢复"
         desc="在新电脑上先装好 DSH 和 Aurabot，再把备份拖进来。重启 DSH 后自动换上设置和数据、重新下载市场模块、放回聊天会话，原来的文件留在 .backup 文件夹。"
@@ -739,7 +717,7 @@ function Backup({ toast, st }) {
               {busy ? '导入中…' : '把备份 zip 拖到这里，或点这里选择文件'}
             </div>,
             <div key="p" className="ab-flex" style={{ marginTop: 10 }}>
-              <input
+              <FieldControl
                 className="ab-input"
                 placeholder="文件很大时填完整路径，如 D:\aurabot-backup.zip"
                 value={path}
@@ -766,14 +744,16 @@ function Backup({ toast, st }) {
           ]
         )}
       </Card>
-      <Card title="不会带过去的" desc="这些要在新电脑上重新弄一下。">
-        <div className="ab-small ab-muted">
-          DSH 自己的设置和模型密钥、各平台协议端的登录、聊天工作区以外的 DSH
-          会话；模块里的浏览器登录要重新扫码。ZIP 中的本地插件源码仅保存在 .backup/zips/imported-时间戳/modules，核对后请手动接入。日志和缓存不备份，翻唱环境
-          要重新安装；数据目录以外的路径（比如 ffmpeg、本地图片文件夹）在新电脑上要重新填。
-        </div>
+      <Card className="ab-backup-exclusions" title="不会带过去的内容" desc="迁移后需要在新电脑上重新配置。">
+        <ul>
+          <li>DSH 设置、模型密钥和聊天工作区以外的 DSH 会话</li>
+          <li>各平台及插件浏览器的登录状态、运行日志和缓存</li>
+          <li>翻唱环境和数据目录以外的路径，例如 FFmpeg、本地图片文件夹</li>
+        </ul>
+        <p>ZIP 中的本地插件源码只会放到 <code>.backup/zips/imported-时间戳/modules</code>，请核对后手动接入。</p>
       </Card>
-    </div>
+      </div>
+    </>
   )
 }
 

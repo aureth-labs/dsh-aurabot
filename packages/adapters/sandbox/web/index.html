@@ -11,7 +11,11 @@
     <div class="friend-view" data-chat="true">
       <aside class="friend-list">
         <header><strong>消息列表</strong><button id="add-user" type="button">＋ 添加用户</button></header>
-        <input id="filter" type="search" placeholder="搜索消息或发送者" aria-label="搜索消息或发送者">
+        <input id="filter" type="search" placeholder="搜索会话或当前消息" aria-label="搜索会话或当前消息" aria-controls="conversations log">
+        <div id="filter-summary" hidden>
+          <span role="status"></span>
+          <button type="button">清除搜索</button>
+        </div>
         <div class="robot-accordion-list">
           <div class="robot-accordion expanded">
             <button class="robot-accordion-header" aria-expanded="true" aria-controls="conversations">

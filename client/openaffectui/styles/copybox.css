@@ -1,0 +1,12 @@
+:where(.ab-root) .copybox { display: flex; flex-direction: column; gap: var(--oa-s1); }
+:where(.ab-root) .copybox-label { font-size: var(--oa-fs-sm); color: var(--oa-muted); }
+:where(.ab-root) .copybox-row { display: flex; align-items: stretch; gap: var(--oa-s2); }
+:where(.ab-root) .copybox-text {
+  flex: 1; min-inline-size: 0; display: block; padding: var(--oa-s3); border-radius: var(--oa-radius-card); background: var(--oa-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--oa-fs-md); line-height: 1.6; word-break: break-all; text-align: left; user-select: all;
+}
+:where(.ab-root) .copybox-btn { flex: none; align-self: center; min-inline-size: 76px; }
+:where(.ab-root) .copybox[data-state='copied'] .copybox-btn { background: color-mix(in srgb, var(--oa-ok) 20%, var(--oa-soft)); }
+:where(.ab-root) .copybox-live { min-block-size: 1.4em; font-size: var(--oa-fs-sm); color: var(--oa-muted); }
+:where(.ab-root) .copybox[data-state='failed'] .copybox-live { color: var(--oa-bad); }
+:where(.ab-root) .copybox[data-state='idle'] .copybox-live { display: none; }

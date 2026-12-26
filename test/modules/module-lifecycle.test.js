@@ -110,6 +110,34 @@ function gate(t) {
   return { state, entered, release, source: 'globalThis[' + JSON.stringify(key) + ']' }
 }
 
+test('demo save 只跳过本次进程的本地插件，不改变已有开关或执行插件入口', async (t) => {
+  const { safeLaunch } = await import('../../src/core/runtime/safe-mode.ts')
+  assert.equal(safeLaunch(['save'], {}), true)
+  assert.equal(safeLaunch(['--safe'], {}), true)
+  assert.equal(safeLaunch(['--plugin-repo=save'], {}), false)
+  const old = process.env.AURABOT_SAFE_MODE
+  t.after(() => {
+    if (old == null) delete process.env.AURABOT_SAFE_MODE
+    else process.env.AURABOT_SAFE_MODE = old
+  })
+  process.env.AURABOT_SAFE_MODE = '1'
+  const f = fixture(t)
+  const g = gate(t)
+  f.write('local-startup', `const gate = ${g.source}
+    gate.events++
+    export function apply() { gate.setups++ }`)
+  await f.modules.boot()
+  const status = () => f.modules.status().find(item => item.id === 'local-startup')
+  assert.equal(status().safeSkipped, true)
+  assert.equal(f.config().modules['local-startup'].enabled, true)
+  assert.equal(f.config().safeMode, false)
+  assert.equal(g.state.events, 0)
+  process.env.AURABOT_SAFE_MODE = '0'
+  await f.modules.sync()
+  assert.equal(status().safeSkipped, false)
+  assert.equal(g.state.setups, 1)
+})
+
 test('未启用的社区模块不会执行入口，启停再启后路由恢复', async (t) => {
   const f = fixture(t)
   const g = gate(t)

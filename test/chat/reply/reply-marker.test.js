@@ -25,7 +25,7 @@ test('思考写在标记外：只取标记内', () => {
   assert.equal(r.text, '美服这局也太热闹了')
 })
 
-test('完全没有标记：found=false，交给调用方重写', () => {
+test('完全没有标记：found=false，不再要求重写', () => {
   const r = extractMarkedReply('NSFW image + 筹集 joke. Not addressed to me. Silence.')
   assert.equal(r.found, false)
   assert.equal(r.text, '')
@@ -81,7 +81,7 @@ test('注入的格式要求里带标记', () => {
   const text = markerInstruction()
   assert.ok(text.includes(REPLY_OPEN))
   assert.ok(text.includes(REPLY_CLOSE))
-  assert.ok(text.includes('重写'))
+  assert.doesNotMatch(text, /重写/)
 })
 
 test('markerApplies：真人会话要标记，system: 会话不要', () => {

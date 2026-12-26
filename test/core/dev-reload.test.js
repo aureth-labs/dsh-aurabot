@@ -1,7 +1,36 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { stripVTControlCharacters } from 'node:util'
-import { changedInputs, colorReloadLine, reloadLine, reloadLines } from '../../src/core/support/log/dev-reload.ts'
+import {
+  changedInputs,
+  colorReloadLine,
+  isReloadLogLine,
+  reloadLine,
+  reloadLines,
+  shouldDisplayReloadLine,
+  shouldLogReload,
+} from '../../src/core/support/log/dev-reload.ts'
+
+test('HMR 日志默认静默，显式启用后可用于诊断', () => {
+  const previous = process.env.AURABOT_HMR_LOG
+  try {
+    delete process.env.AURABOT_HMR_LOG
+    assert.equal(shouldLogReload(), false)
+    assert.equal(isReloadLogLine(reloadLine('文件重打包', 'client.ts')), true)
+    assert.equal(isReloadLogLine(reloadLine('编译失败', 'client.ts', { failed: true })), true)
+    assert.equal(isReloadLogLine('[dev] 后台编译已启动'), false)
+    assert.equal(shouldDisplayReloadLine(reloadLine('文件重打包', 'client.ts')), false)
+    assert.equal(shouldDisplayReloadLine(reloadLine('编译失败', 'client.ts', { failed: true })), true)
+    assert.equal(shouldDisplayReloadLine(reloadLine('文件重打包', 'client.ts')), false)
+    assert.equal(shouldDisplayReloadLine('[dev] 后台编译已启动'), true)
+    process.env.AURABOT_HMR_LOG = '1'
+    assert.equal(shouldLogReload(), true)
+    assert.equal(shouldDisplayReloadLine(reloadLine('文件重打包', 'client.ts')), true)
+  } finally {
+    if (previous === undefined) delete process.env.AURABOT_HMR_LOG
+    else process.env.AURABOT_HMR_LOG = previous
+  }
+})
 
 test('开发终端用本地时间，红色仅标记 hmr 和路径，日志文件保留纯文本', () => {
   const now = new Date(2026, 0, 2, 3, 4, 5)

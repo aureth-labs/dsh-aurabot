@@ -4,13 +4,13 @@ import { normalize } from '../../../../src/core/config/state/normalize.ts'
 import { deepMerge } from '../../../../src/core/config/state/shared.ts'
 import { DEFAULTS } from '../../../../src/core/config/shape/defaults.ts'
 
-import { sectionsByPlugin } from '../../../../src/core/config/plugin-sections.ts'
+import { instanceSections } from '../../../../src/core/config/plugin-sections.ts'
 
 const featureSwitches = new Set(['voice', 'imageGen', 'stickers', 'song', 'mood', 'memory'])
 
 export function moduleDefaults(mod, cfg) {
   const sections: Record<string, any> = {}
-  for (const key of mod.builtin ? sectionsByPlugin[mod.id] || [] : []) {
+  for (const key of mod.builtin ? instanceSections(mod.id, cfg.canvasInitialized) : []) {
     sections[key] = structuredClone(DEFAULTS[key])
     if (featureSwitches.has(key) && typeof cfg[key]?.enabled === 'boolean')
       sections[key].enabled = cfg[key].enabled
@@ -38,7 +38,7 @@ export function resetModuleBase(cfg, mod) {
 
 export function resetPreview(mod, cfg, fields) {
   const reset = normalize(resetModuleBase(cfg, mod))
-  const keys = mod.builtin ? sectionsByPlugin[mod.id] || [] : []
+  const keys = mod.builtin ? instanceSections(mod.id, cfg.canvasInitialized) : []
   const effective = deepMerge(mod.defaults || {}, cfg.ext[mod.id] || {})
   const { shared } = moduleDefaults(mod, cfg)
   const sharedChanged = Object.entries(shared).some(([group, values]) =>

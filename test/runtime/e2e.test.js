@@ -2088,7 +2088,7 @@ test('#52 发文件：target 不在白名单里就拒绝', async () => {
   assert.equal(fileUploadCount(), before)
 })
 
-test('#52 发文件：面板关掉「发文件」后，她就没这个工具了', async () => {
+test('#52 发文件：旧档案显式禁用本机文件发送后不提供工具', async () => {
   await fake.call('/save', { files: { enabled: false } })
   try {
     const before = fileUploadCount()

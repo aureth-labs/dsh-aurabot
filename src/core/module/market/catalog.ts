@@ -1,4 +1,5 @@
 import { ID_RE } from '../loader.ts'
+import { validPluginLinks } from './requirements.ts'
 
 export const LOCAL_REGISTRY = 'aurabot:local-market'
 export const REGISTRY_URL =
@@ -20,10 +21,13 @@ export interface CommunityModuleEntry {
   api: number
   provides?: string[]
   requires?: string[]
+  requiredPlugins?: string[]
   artifact: { url: string; size: number; sha256: string; mirror?: string }
 }
 
 export interface CommunityScriptEntry {
+  updatedAt?: string
+  category?: string
   id: string
   name: string
   description?: string
@@ -39,6 +43,7 @@ export interface CommunityScriptEntry {
 
 export interface CommunityIndex {
   personas?: {
+    updatedAt?: string
     id: string
     name: string
     description?: string
@@ -123,6 +128,7 @@ export function parseCatalog(value: unknown): CommunityIndex {
       (script.description !== undefined && typeof script.description !== 'string') ||
       (script.version !== undefined && typeof script.version !== 'string') ||
       (script.author !== undefined && typeof script.author !== 'string') ||
+      (script.category !== undefined && typeof script.category !== 'string') ||
       (script.tags !== undefined &&
         (!Array.isArray(script.tags) || !script.tags.every((tag) => typeof tag === 'string'))) ||
       typeof script.source !== 'string' ||
@@ -153,6 +159,7 @@ export function parseCatalog(value: unknown): CommunityIndex {
       typeof entry.version !== 'string' ||
       typeof entry.minPluginVersion !== 'string' ||
       !Number.isInteger(entry.api) ||
+      !validPluginLinks(entry.requiredPlugins) ||
       (entry.provides !== undefined &&
         (!Array.isArray(entry.provides) || !entry.provides.every((id) => typeof id === 'string'))) ||
       (entry.requires !== undefined &&

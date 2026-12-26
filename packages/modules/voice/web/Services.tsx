@@ -1,5 +1,6 @@
 import { PasswordInput } from '../../../../client/core/ui/PasswordInput.tsx'
 import React, { useState, useEffect, useRef, Fragment } from '../../../../client/core/ui/react.ts'
+import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
 import { get, post } from '../../../../client/core/api/api.ts'
 import { getPath, setPath } from '../../../../client/core/ui/format.ts'
 import {
@@ -129,7 +130,7 @@ export function VoiceKeyPool({ id, draft, setDraft }) {
           label={'附加账号 ' + (i + 1)}
           hint={id === 'http' && row.origin !== origin ? '服务地址已更换，请重新填写密钥。' : ''}
         >
-          <input
+          <FieldControl
             className="ab-input"
             aria-label={'账号备注 ' + (i + 1)}
             placeholder="账号备注（可选）"

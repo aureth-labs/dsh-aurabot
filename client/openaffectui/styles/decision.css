@@ -1,0 +1,193 @@
+/* Decision Inbox – ported from affectui.com (MIT). Sizes, timings and curves are the original's. */
+:where(.ab-root) .ui-di {
+  --ui-di-tray: var(--oa-soft);
+  --ui-di-card: var(--oa-panel);
+  --ui-di-line: var(--oa-soft);
+  --ui-di-ink: var(--oa-text);
+  --ui-di-muted: var(--oa-muted);
+  --ui-di-faint: color-mix(in srgb, var(--oa-muted) 62%, var(--oa-panel));
+  --ui-di-alert: var(--oa-busy);
+  --ui-di-ok: var(--oa-ok);
+  --ui-di-glyph: #fff;
+  --ui-di-btn-bg: var(--oa-panel);
+  --ui-di-btn-hover: color-mix(in srgb, var(--oa-text) 4%, var(--oa-panel));
+  --ui-di-btn-ring: color-mix(in srgb, var(--oa-text) 10%, transparent);
+  --ui-di-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 440px;
+  /* Like the Chat Composer: a gray tray with the heading, the white card sits on top of it */
+  background: var(--ui-di-tray);
+  /* The gray tray frames the white card on every side */
+  padding: 6px;
+  border-radius: 22px;
+  font-family: inherit;
+  color: var(--ui-di-ink);
+  -webkit-font-smoothing: antialiased;
+}
+:where(.ab-root) .ui-di *, :where(.ab-root) .ui-di *::before, :where(.ab-root) .ui-di *::after { box-sizing: border-box; }
+:where(.ab-root) .ui-di button { margin: 0; font: inherit; cursor: pointer; }
+:where(.ab-root) .ui-di button:focus-visible, :where(.ab-root) .ui-di [tabindex='-1']:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+:where(.ab-root) .ui-di__head:focus { outline: none; }
+:where(.ab-root) .ui-di__head:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: -2px; border-radius: 16px; }
+
+:where(.ab-root) .ui-di__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 18px 10px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--ui-di-alert);
+  transition: color 300ms ease;
+}
+:where(.ab-root) .ui-di[data-clear] .ui-di__head { color: var(--ui-di-ok); }
+
+:where(.ab-root) .ui-di__card {
+  overflow: hidden;
+  background: var(--ui-di-card);
+  border-radius: 16px;
+  box-shadow: var(--oa-shadow-sm), 0 0 0 1px color-mix(in srgb, var(--oa-text) 5%, transparent);
+}
+
+/* Rows fold away with a height transition once answered */
+:where(.ab-root) .ui-di__row {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 460ms var(--ui-di-ease), opacity 300ms ease;
+}
+:where(.ab-root) .ui-di__row[data-gone] { grid-template-rows: 0fr; opacity: 0; }
+:where(.ab-root) .ui-di__row-inner { min-height: 0; overflow: hidden; }
+:where(.ab-root) .ui-di__row + .ui-di__row .ui-di__item { box-shadow: inset 0 1px 0 var(--ui-di-line); transition: box-shadow 300ms ease; }
+:where(.ab-root) .ui-di__row[data-gone] + .ui-di__row .ui-di__item { box-shadow: inset 0 1px 0 transparent; }
+
+:where(.ab-root) .ui-di__item { padding: 16px 20px 14px; }
+:where(.ab-root) .ui-di__item:not([data-open]) { padding-bottom: 16px; }
+:where(.ab-root) .ui-di__title {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  text-align: start;
+  color: var(--ui-di-ink);
+  overflow-wrap: anywhere;
+}
+:where(.ab-root) .ui-di__title--folded {
+  /* Still one line however long the title – it opens in full on click */
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ui-di-faint);
+  transition: color 160ms ease;
+}
+:where(.ab-root) .ui-di__title--folded:hover { color: var(--ui-di-muted); }
+
+:where(.ab-root) .ui-di__body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 420ms var(--ui-di-ease);
+}
+:where(.ab-root) .ui-di__body[data-open] { grid-template-rows: 1fr; }
+/* Room around the buttons so the clipping for the fold never cuts their ring and shadow */
+:where(.ab-root) .ui-di__body-inner {
+  min-height: 0;
+  overflow: hidden;
+  margin-block: 0 -4px;
+  margin-inline: -4px;
+  padding-block: 0 4px;
+  padding-inline: 4px;
+}
+:where(.ab-root) .ui-di__detail {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ui-di-muted);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+:where(.ab-root) .ui-di__actions {
+  display: flex;
+  align-items: center;
+  /* Long or translated answers go on a second line instead of out of the card */
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 30px;
+  margin-block-start: 12px;
+}
+
+:where(.ab-root) .ui-di__btn {
+  max-width: 100%;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--ui-di-btn-bg);
+  box-shadow: 0 0 0 1px var(--ui-di-btn-ring), 0 1px 2px rgba(0, 0, 0, 0.04);
+  font-size: 13px !important;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--ui-di-ink);
+  overflow-wrap: anywhere;
+  transition: background-color 160ms ease, transform 160ms ease;
+}
+:where(.ab-root) .ui-di__btn:hover { background: var(--ui-di-btn-hover); }
+:where(.ab-root) .ui-di__btn:active { transform: scale(0.98); }
+:where(.ab-root) .ui-di__btn--primary {
+  background: linear-gradient(color-mix(in srgb, var(--oa-primary) 88%, #fff), var(--oa-primary));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--oa-primary) 70%, #000), 0 2px 4px rgba(0, 0, 0, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: var(--oa-on-primary);
+}
+:where(.ab-root) .ui-di__btn--primary:hover { background: linear-gradient(color-mix(in srgb, var(--oa-primary) 80%, #fff), color-mix(in srgb, var(--oa-primary) 94%, #fff)); }
+
+:where(.ab-root) .ui-di__done {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  max-width: 100%;
+  color: var(--ui-di-ok);
+  overflow-wrap: anywhere;
+  animation: ab-oa-ui-di-in 360ms var(--ui-di-ease);
+}
+:where(.ab-root) .ui-di__done > span { min-width: 0; }
+
+:where(.ab-root) .ui-di__empty {
+  display: none;
+  margin: 0;
+  padding: 18px 20px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ui-di-muted);
+}
+:where(.ab-root) .ui-di[data-clear] .ui-di__empty { display: block; animation: ab-oa-ui-di-in 420ms var(--ui-di-ease) 300ms both; }
+
+@keyframes ab-oa-ui-di-in {
+  from { opacity: 0; transform: translateY(3px); }
+}
+
+
+/* Dark mode: the card lifts above the tray, the primary button inverts like on the original */
+:where(.ab-root)[data-oa-dark] .ui-di {
+  --ui-di-tray: color-mix(in srgb, var(--oa-panel) 78%, #000);
+  --ui-di-card: var(--oa-soft);
+  --ui-di-line: rgba(255, 255, 255, 0.08);
+  --ui-di-faint: color-mix(in srgb, var(--oa-muted) 62%, var(--oa-soft));
+  --ui-di-btn-bg: var(--oa-soft-2);
+  --ui-di-btn-hover: color-mix(in srgb, #fff 5%, var(--oa-soft-2));
+  --ui-di-btn-ring: rgba(255, 255, 255, 0.1);
+}
+:where(.ab-root)[data-oa-dark] .ui-di__card { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4); }
+:where(.ab-root)[data-oa-dark] .ui-di__btn { box-shadow: 0 0 0 1px var(--ui-di-btn-ring), 0 1px 2px rgba(0, 0, 0, 0.4); }
+:where(.ab-root)[data-oa-dark] .ui-di__btn--primary {
+  background: linear-gradient(color-mix(in srgb, var(--oa-primary) 100%, #fff), color-mix(in srgb, var(--oa-primary) 92%, #000));
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 2px 4px rgba(0, 0, 0, 0.3), inset 0 1px 0 #fff;
+}
+:where(.ab-root)[data-oa-dark] .ui-di__btn--primary:hover { background: linear-gradient(#fff, color-mix(in srgb, var(--oa-primary) 96%, #fff)); }

@@ -5,6 +5,18 @@ export const themeParts = {
   sidebarHeader: '.v2-nav>header',
   breadcrumb: '.ab-crumbs',
   card: '.ab-card',
+  dialog: 'dialog:is(.ab-dialog,.ab-add-bot,.ab-path-dialog,.ab-welcome-appearance,.v2-palette)',
+  distribution: '[data-ui="breakdown"]',
+  feedback: '[data-ui="toast"]',
+  pending: '[data-ui="pending"]',
+  retry: '[data-ui="retry"]',
+  steps: '[data-ui="steps"]',
+  value: '[data-ui="value"]',
+  pointerLight: '[data-ui="pointer-light"]',
+  button: '[data-ui="button"]',
+  segments: '[data-ui="segments"]',
+  deck: '[data-ui="deck"]',
+  disclosure: '[data-ui="disclosure"]',
   activeEntry: '.v2-item button[aria-current=page]',
   headerDecoration: '.v2-nav>header::after',
   breadcrumbDecoration: '.ab-crumbs::after',
@@ -57,11 +69,23 @@ export function validStyles(styles: ThemeStyles) {
     )
   )
 }
+export type ThemeArtwork = { d: string; fill: string }[]
+
+export function validArtwork(paths: unknown): paths is ThemeArtwork {
+  return Array.isArray(paths) && paths.length > 0 && paths.length <= 16 &&
+    paths.every(path =>
+      typeof path?.d === 'string' && path.d.length <= 4096 &&
+      /^[Mm][MmZzLlHhVvCcSsQqTtAa0-9eE+., -]+$/.test(path.d) &&
+      typeof path.fill === 'string' && /^(#[0-9a-f]{6}|currentColor)$/i.test(path.fill),
+    )
+}
+
 export interface PluginTheme {
   name: string
   mode: 'light' | 'dark'
   colors: string
   dots: string
+  artwork?: ThemeArtwork
   styles?: ThemeStyles
 }
 const prefix = 'appearance-theme:'
@@ -79,6 +103,7 @@ export function validTheme(id: string, value: PluginTheme) {
     ['light', 'dark'].includes(value.mode) &&
     palette(value.colors, tokens.split(' ').length) &&
     palette(value.dots, 3) &&
+    (value.artwork === undefined || validArtwork(value.artwork)) &&
     (value.styles === undefined || validStyles(value.styles))
   )
 }

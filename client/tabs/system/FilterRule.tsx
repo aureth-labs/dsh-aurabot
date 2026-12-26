@@ -1,4 +1,5 @@
 import React from '../../core/ui/react.ts'
+import { FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
 import { Btn, Select } from '../../core/ui/ui.ts'
 import { compileCondition } from '../../../src/core/config/shape/condition.ts'
 import { TargetPicker } from './TargetPicker.tsx'
@@ -20,7 +21,7 @@ function Operand({ field, value, onChange }: Edit & { field: string }) {
     options={options({ private: '私聊', group: '群聊', channel: '频道' })} onChange={onChange} />
   if (field === 'authority') return <Select ariaLabel="权限等级" value={value}
     options={[0, 1, 2, 3, 4, 5].map(value => ({ value, label: String(value) }))} onChange={onChange} />
-  return <input className="ab-input" aria-label={fields[field]} value={typeof value === 'string' ? value : ''}
+  return <FieldControl className="ab-input" aria-label={fields[field]} value={typeof value === 'string' ? value : ''}
     placeholder={field === 'platform' ? '如 qq' : '输入用户 ID'} onChange={event => onChange(event.target.value.trim())} />
 }
 

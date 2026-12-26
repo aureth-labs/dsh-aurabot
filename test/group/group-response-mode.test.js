@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { normalize } from '../../src/core/config/index.ts'
+import { createInboundFilter } from '../../src/chat/inbound/filter/global-access.ts'
 import { groupResponseMode } from '../../src/chat/policy/rules/access.ts'
 import {
   planGroupSettings,
@@ -88,29 +89,24 @@ function setup(t, { patch = {}, brain = async () => '收到', hooks = {} } = {})
   return { cfg, fake, hub, calls, logs }
 }
 
-test('群默认响应；明确关闭和仅模块独立于全局名单', () => {
+test('根过滤器动态读取会话限制，旧模式不再干预入站或接话', () => {
   const bot = { platform: 'qq', botId: 'bot' }
-  let cfg = normalize({ inboundAccess: { groups: [{ ...bot, id: H }] } })
-  const mode = (id) => groupResponseMode(cfg, id, bot)
-  assert.equal(mode(H), 'chat')
-  assert.equal(mode(G), 'off')
-  cfg = planGroupSettings(cfg, { action: 'set', group_id: G, mode: 'modules' }, 'qq').next
-  assert.equal(mode(G), 'off')
+  const cfg = normalize({ enabled: true, inboundAccess: { groups: [{ ...bot, id: H }] }, group: { disabledGroups: [H], moduleOnlyGroups: [G] } })
+  const filter = createInboundFilter(() => cfg.inboundAccess)
+  const session = { ...bot, type: 'group', channelId: G, userId: OWNER }
+  assert.equal(groupResponseMode(cfg, H, bot), 'chat')
+  assert.equal(groupResponseMode(cfg, G, bot), 'off')
+  assert.equal(filter(session), false)
   cfg.inboundAccess = changeChatList(cfg.inboundAccess, bot, false, 'group', G, true)
-  assert.equal(mode(G), 'modules')
-  cfg = planGroupSettings(cfg, { action: 'reset', group_id: G }, 'qq').next
-  assert.equal(mode(G), 'modules')
-  cfg = planGroupSettings(cfg, { action: 'set', group_id: G, mode: 'off' }, 'qq').next
-  assert.equal(mode(G), 'off')
-  assert.equal(readSettings(cfg, G, 'qq', undefined, 'bot').state.can_reply_by_settings, false)
-  cfg = planGroupSettings(cfg, { action: 'set', group_id: G, mode: 'chat' }, 'qq').next
-  assert.equal(mode(G), 'chat')
-  assert.equal(mode(H), 'chat')
-  for (const mode of [null, [], ['chat'], {}, true, 'constructor', 'auto'])
+  assert.equal(filter(session), true)
+  assert.equal(filter({ ...session, authority: 0 }), false)
+  assert.equal(groupResponseMode(cfg, G, bot), 'chat')
+  assert.equal(readSettings(cfg, G, 'qq', undefined, 'bot').state.can_reply_by_settings, true)
+  for (const mode of ['off', 'modules', 'chat', null, [], ['chat'], {}, true, 'constructor', 'auto'])
     assert.equal(planGroupSettings(cfg, { action: 'set', group_id: G, mode }, 'qq').ok, false)
 })
 
-test('仅模块：普通消息、@、引用、唤醒词和戳一戳不进入 AI；模块命令仍可发送', async (t) => {
+test('旧模块名单不再拦截 @ 和戳一戳，模块也可独立处理命令', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const received = []
   const s = setup(t, {
@@ -138,18 +134,25 @@ test('仅模块：普通消息、@、引用、唤醒词和戳一戳不进入 AI�
   }
   await s.hub.onPoke({ self_id: +BOT, target_id: +BOT, group_id: +G, user_id: +OWNER })
   await settle()
-  assert.equal(received.length, 6)
-  assert.equal(s.fake.agents.size, 0)
+  assert.ok(received.includes('普通聊天'))
+  assert.ok(received.includes('#表情列表'))
+  t.mock.timers.tick(10000)
+  await settle()
+  assert.ok(s.fake.turns.length > 0)
+  const previous = s.fake.turns.length
   const sends = s.calls.filter((x) => x.action === 'send_group_msg')
-  assert.equal(sends.length, 1)
+  assert.ok(sends.length >= 1)
   assert.match(JSON.stringify(sends), /表情菜单/)
   assert.doesNotMatch(JSON.stringify(sends), /internal|secret|private\/host/)
-  await s.hub.onMessage(event('你好', H, [at]))
+  await s.hub.onMessage(event('第二个群的新消息', H, [at]))
   await settle()
   await s.hub.onMessage(event('私聊', ''))
   t.mock.timers.tick(10000)
   await settle()
-  assert.equal(s.fake.turns.length, 2, '其他群和主人私聊保持可用')
+  const later = s.fake.turns.slice(previous)
+  for (const query of ['第二个群的新消息', '私聊']) {
+    assert.equal(later.filter(turn => turn.userText?.includes(query)).length, 1, query)
+  }
 })
 
 test('未加白群仍不调用消息模块；仅模块不会绕过白名单', async (t) => {
@@ -171,7 +174,7 @@ test('未加白群仍不调用消息模块；仅模块不会绕过白名单', as
   assert.equal(s.fake.turns.length, 0)
 })
 
-test('模块等待期间改为仅模块，不会继续 AI；改回后新消息正常工作', async (t) => {
+test('模块等待期间撤销会话放行，不会继续 AI；改回后新消息正常工作', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const entered = deferred(),
     gate = deferred()
@@ -187,28 +190,30 @@ test('模块等待期间改为仅模块，不会继续 AI；改回后新消息�
   })
   const work = s.hub.onMessage(event('你好', G, [at]))
   await entered.promise
-  s.cfg.group.moduleOnlyGroups = [G]
+  const allowed = s.cfg.inboundAccess.groups
+  s.cfg.inboundAccess.groups = []
   gate.resolve(false)
   await work
   assert.equal(s.fake.turns.length, 0)
-  s.cfg.group.moduleOnlyGroups = []
+  s.cfg.inboundAccess.groups = allowed
   await s.hub.onMessage(event('新消息', G, [at]))
   t.mock.timers.tick(10000)
   await settle()
   assert.equal(s.fake.turns.length, 1)
 })
 
-test('合并等待中的消息切换模式后丢弃，不会迟到启动 AI', async (t) => {
+test('合并等待中的消息撤销放行后丢弃，不会迟到启动 AI', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const s = setup(t, {
     patch: { group: {}, merge: { enabled: true, groupWaitSec: 1, groupMaxSec: 3 } },
   })
   await s.hub.onMessage(event('等一会', G, [at]))
-  s.cfg.group.moduleOnlyGroups = [G]
+  const allowed = s.cfg.inboundAccess.groups
+  s.cfg.inboundAccess.groups = []
   t.mock.timers.tick(10000)
   await settle()
   assert.equal(s.fake.turns.length, 0)
-  s.cfg.group.moduleOnlyGroups = []
+  s.cfg.inboundAccess.groups = allowed
   await s.hub.onMessage(event('新的一轮', G, [at]))
   t.mock.timers.tick(10000)
   await settle()
@@ -250,7 +255,7 @@ for (const stage of ['prompt', 'brain', 'send'])
     await s.hub.onMessage(event('开始', G, [at]))
     t.mock.timers.tick(15001)
     await entered.promise
-    s.cfg.group.moduleOnlyGroups = [G]
+    s.cfg.inboundAccess.groups = []
     gate.resolve()
     await settle()
     assert.equal(s.calls.filter((x) => x.action === 'send_group_msg').length, 0)

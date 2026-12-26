@@ -7,16 +7,14 @@ import { themes, tokens } from '../../../src/core/config/themes.ts'
 export function PluginPageFrame({
   page,
   appearance,
-  systemDark,
   extraThemes = {},
 }: {
   page: { moduleId: string; name: string; path: string; url: string }
   appearance: Appearance
-  systemDark: boolean
   extraThemes?: Record<string, { mode: string }>
 }) {
   const frame = useRef(null as HTMLIFrameElement | null)
-  const key = resolvedKey(appearance, systemDark, extraThemes)
+  const key = resolvedKey(appearance, extraThemes)
   const mode = (extraThemes[key] || themes[key]).mode
   const params = { scheme: appearance.scheme, mode, accent: appearance.accent }
   const sandboxPage = isLocalSandboxPage(page)
@@ -61,12 +59,8 @@ export function PluginPageFrame({
       src={url.href}
       onLoad={send}
       allow={sandboxPage ? 'microphone' : undefined}
-      style={sandboxPage ? {
-        display: 'block', width: '100%', height: 'clamp(420px, calc(100dvh - 160px), 1100px)',
-        border: '1px solid var(--t-line)', borderRadius: 14,
-      } : undefined}
       title={page.name}
-      className={sandboxPage ? 'ab-sandbox-frame' : 'v2-frame'}
+      className={sandboxPage ? 'v2-frame ab-sandbox-frame' : 'v2-frame'}
     />
   )
 }

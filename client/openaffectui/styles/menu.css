@@ -1,0 +1,28 @@
+/* Menu: a button that opens a short list of actions. Same family as the Select list: tinted panel, shadow, no borders. */
+:where(.ab-root) .menu { position: relative; display: inline-flex; }
+:where(.ab-root) .menu-btn { max-inline-size: 150px; }
+:where(.ab-root) .menu-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.ab-root) .menu-btn[aria-expanded='true'] { background: var(--oa-soft-2); }
+:where(.ab-root) .menu-btn svg { transition: transform 0.2s var(--oa-ease, ease); }
+:where(.ab-root) .menu-btn[aria-expanded='true'] svg { transform: rotate(180deg); }
+:where(.ab-root) .menu-pop {
+  position: absolute; inset-block-start: calc(100% + var(--oa-s2)); inset-inline-end: 0; z-index: 30;
+  display: flex; flex-direction: column; gap: var(--oa-s1); min-inline-size: 160px; padding: var(--oa-s1);
+  border-radius: var(--oa-radius-card); background: var(--oa-panel); color: var(--oa-text);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18), 0 2px 6px rgb(0 0 0 / 0.06);
+  animation: ab-oa-menu-in 0.16s var(--oa-ease, ease) both;
+}
+:where(.ab-root) .menu-top { display: flex; flex-direction: column; gap: var(--oa-s2); padding: var(--oa-s2) var(--oa-s2) var(--oa-s1); }
+:where(.ab-root) .menu-top + .menu-list { padding-block-start: var(--oa-s1); }
+:where(.ab-root) .menu-list { display: flex; flex-direction: column; gap: 2px; }
+:where(.ab-root) .menu-item {
+  display: flex; align-items: center; gap: var(--oa-s2); min-block-size: 38px; padding: var(--oa-s1) var(--oa-s3); border: 0; border-radius: 8px;
+  background: transparent; color: inherit; font: inherit; font-size: var(--oa-fs-md); line-height: 1.6; text-align: start; cursor: pointer;
+  transition: background-color 0.12s var(--oa-ease, ease);
+}
+:where(.ab-root) .menu-item:hover, :where(.ab-root) .menu-item:focus-visible { background: var(--oa-soft); }
+:where(.ab-root) .menu-item:active { background: var(--oa-soft-2); }
+:where(.ab-root) .menu-item:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: -2px; }
+:where(.ab-root)[data-oa-dark] .menu-pop { background: var(--oa-soft); box-shadow: 0 16px 40px rgb(0 0 0 / 0.55); }
+:where(.ab-root)[data-oa-dark] .menu-item:hover, :where(.ab-root)[data-oa-dark] .menu-item:focus-visible { background: var(--oa-soft-2); }
+@keyframes ab-oa-menu-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }

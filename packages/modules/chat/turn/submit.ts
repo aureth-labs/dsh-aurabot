@@ -297,6 +297,8 @@ export function createTurnSubmission({
       imageReview?.needsReview &&
       origins.some((index) => index >= 0) &&
       content.filter((block) => block.type === 'image').length === imageReview.count
+    const review = !switched && !opts.suppressDelivery && memory.pendingReview?.(chat.chatId)
+    if (review) turnNotes.push(review.text)
     if (classify) turnNotes.push(classifyImages)
     const notice = senderId && taskNotice?.(chat.chatId, senderId)
     if (notice) turnNotes.push(notice)
@@ -306,7 +308,7 @@ export function createTurnSubmission({
     }
 
     if (turnToken && !groupChatAllowed(chat.chatId))
-      throw new Error('群响应模式已切换，取消旧群消息提交')
+      throw new Error('会话限制已变更，取消旧群消息提交')
     assertActive()
     opts.assertAuthorized?.()
     assertMemoryCurrent()
@@ -501,6 +503,7 @@ export function createTurnSubmission({
     }
     for (const row of sent) shownIn.set(row, key)
     correction?.acknowledge?.()
+    review?.acknowledge?.()
     try {
       if (dsh.sessions && typeof dsh.sessions.flush === 'function')
         await dsh.sessions.flush(agent.session)

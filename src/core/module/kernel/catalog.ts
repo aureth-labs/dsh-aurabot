@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { rootSingleton } from '../../config/canvas/placement.ts'
 import { join } from 'node:path'
 import { dependencyEntries } from '../dependency-declaration.ts'
 import { withAuraToolPrefix } from '../../../tools/index.ts'
@@ -133,7 +134,7 @@ export function createModuleCatalog({
           sidebarIcon: def.sidebarIcon || u?.manifest?.sidebarIcon,
           navigationKind: (b ? def.kind : u?.manifest?.kind) || 'plugin',
           ...health(id, def.kind),
-          reusable: def.reusable === true,
+          reusable: !rootSingleton(id) && def.reusable === true,
           scoped: def.scoped === true,
           databaseBackend:
             typeof def.openDatabaseBackend === 'function' || id === 'shangxueink/database-jsonl',
@@ -314,7 +315,7 @@ export function createModuleCatalog({
           sidebarIcon: def.sidebarIcon || u?.manifest?.sidebarIcon,
           navigationKind: (b ? def.kind : u?.manifest?.kind) || 'plugin',
           ...health(id, def.kind),
-          reusable: def.reusable === true,
+          reusable: !rootSingleton(id) && def.reusable === true,
           scoped: def.scoped === true,
           databaseBackend:
             typeof def.openDatabaseBackend === 'function' || id === 'shangxueink/database-jsonl',

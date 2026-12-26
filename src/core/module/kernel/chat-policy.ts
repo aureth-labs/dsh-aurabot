@@ -10,6 +10,12 @@ type State = ReturnType<typeof groupState>
 type Access = Pick<ReturnType<typeof createGroupAccess>, 'allows' | 'filtered'>
 type Policy = Omit<ChatPolicy, 'signature'>
 
+// 主配置被放入子组时，根服务继续使用框架默认值，不占用任何配置 UUID。
+export const rootPolicies = new Map([
+  ['aurabot-default-persona', 'persona'],
+  ['aurabot-default-llm', 'llm'],
+])
+
 // 只保留启动时校验过的值。每条消息查询时不执行插件代码，也不持有插件传入的对象。
 export function provideChatPolicy(rec: ModuleRecord | undefined, defaults: ChatPolicyDefaults,
   accepts?: (input: any) => boolean) {
@@ -39,6 +45,9 @@ export function provideChatPolicy(rec: ModuleRecord | undefined, defaults: ChatP
 // 只有当轮选中的策略实例可以贡献相应工具和提示词。旧回合不能引用热重载后的同名实例。
 export function policyContributor(rec: ModuleRecord, where: any) {
   if (rec.moduleId === 'chat') return rec.key === (where?.chatInstance ?? 'chat')
+  // 人格编辑和工具由主实现统一提供，分组实例只贡献选择，不重复注册。
+  if ((rootPolicies.get(rec.moduleId) ?? rec.moduleId) === 'persona' && rec.source === 'builtin' && !rec.instance)
+    return where?.personaInstance !== null
   const policy = rec.chatDefaults
   if (!policy) return true
   if (where?.personaInstance === undefined && where?.modelInstance === undefined)
@@ -62,6 +71,9 @@ export function indexChatPolicies(tree: State, isAdapter: (id: string) => boolea
 
   for (const keys of providers.values())
     keys.sort((a, b) => tree.placement.get(a)!.order - tree.placement.get(b)!.order)
+  const defaults = ['llm', 'persona', ...rootPolicies.keys()].filter(id =>
+    !tree.placement.has(id) && live.get(id)?.source === 'builtin' && live.get(id)?.chatDefaults)
+  if (defaults.length) providers.set('', [...providers.get('') ?? [], ...defaults])
 
   return function select(chat: string, input: unknown, access: Access,
     preference?: (key: string) => unknown): ChatPolicy {
@@ -81,7 +93,8 @@ export function indexChatPolicies(tree: State, isAdapter: (id: string) => boolea
             : personaId === null && !rec.instance && !result.personaInstance)
           result = { ...result, personaInstance: key, personaGeneration: entry.generation, personaId: personaId ?? undefined }
         if (model ? (!result.model || result.modelInstance === base.modelInstance)
-            : model === null && !rec.instance && !result.modelInstance)
+            : model === null && !result.modelInstance && (!rec.instance ||
+              (!group && rec.source === 'builtin' && rec.moduleId === 'llm')))
           result = { ...result, modelInstance: key, modelGeneration: entry.generation, model: model ?? undefined }
       }
       return result

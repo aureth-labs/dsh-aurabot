@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from '../../core/ui/react.ts'
-import { Btn, Card, Select } from '../../core/ui/ui.ts'
+import { AreaControl, FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
+import { Btn, Card, Pending, Select } from '../../core/ui/ui.ts'
 import { get, post } from '../../core/api/api.ts'
 import { askDialog } from '../../core/ui/dialog.ts'
 import { toolInputError } from '../../../src/tools/input-check.ts'
@@ -78,14 +79,14 @@ function ArgumentField({ name, field, required, value, change }) {
           onChange={change}
         />
       ) : structured(field) ? (
-        <textarea
+        <AreaControl
           {...input}
           rows={4}
           spellCheck={false}
           placeholder={field.type === 'array' ? '[]' : field.type === 'object' ? '{}' : 'JSON 值'}
         />
       ) : (
-        <input
+        <FieldControl
           {...input}
           type={field.type === 'string' ? 'text' : 'number'}
           step={field.type === 'integer' ? 1 : 'any'}
@@ -199,7 +200,7 @@ function ToolArguments({ tool, context, available, busy, setBusy }) {
       >
         <fieldset disabled={busy} className="ab-debug-fields">
           {json ? (
-            <textarea
+            <AreaControl
               className="ab-input"
               aria-label="参数 JSON"
               rows={10}
@@ -343,7 +344,7 @@ export function ToolDebug({ debugRoute, go }) {
         </Btn>
       </div>
       {!catalog ? (
-        <p role="status">正在读取工具…</p>
+        <Pending label="正在读取工具" />
       ) : !declared ? (
         <p role="alert">{catalog.message || '找不到该工具，请检查插件是否已启用。'}</p>
       ) : (
@@ -398,7 +399,7 @@ export function ToolDebug({ debugRoute, go }) {
               {kind === 'group' && (
                 <div>
                   群 ID
-                  <input
+                  <FieldControl
                     className="ab-input"
                     aria-label="群 ID"
                     value={groupId}

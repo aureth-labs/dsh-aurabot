@@ -1,0 +1,184 @@
+/* Toaster: a stack that fans out on hover/focus/tap. Colours come from the panel tokens;
+   light/dark follow :root[data-theme='dark'] like the other kit css. No borders: edges are shadow and tint. */
+
+:where(.ab-root) .tsc {
+  --tsc-w: 356px;
+  --tsc-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --tsc-dur: 0.5s;
+  --tsc-enter: -36px;
+  --tsc-edge: var(--tsc-offset, 24px);
+  --tsc-bg: var(--oa-panel);
+  --tsc-shadow:
+    0 1px 2px rgb(0 0 0 / 0.06),
+    0 4px 12px rgb(0 0 0 / 0.06),
+    0 14px 32px rgb(0 0 0 / 0.07);
+  position: fixed; z-index: 1000;
+  inline-size: min(var(--tsc-w), calc(100vw - 24px));
+  pointer-events: none;
+  font-family: var(--oa-font);
+}
+:where(.ab-root) .tsc[data-inline='true'] { position: absolute; }
+
+/* placement */
+:where(.ab-root) .tsc[data-y='top'] { inset-block-start: var(--tsc-edge); }
+:where(.ab-root) .tsc[data-y='bottom'] { inset-block-end: calc(var(--tsc-edge) + env(safe-area-inset-bottom)); }
+:where(.ab-root) .tsc[data-x='start'] { inset-inline-start: var(--tsc-edge); }
+:where(.ab-root) .tsc[data-x='end'] { inset-inline-end: var(--tsc-edge); }
+:where(.ab-root) .tsc[data-x='left'] { left: var(--tsc-edge); }
+:where(.ab-root) .tsc[data-x='right'] { right: var(--tsc-edge); }
+:where(.ab-root) .tsc[data-x='center'] { left: 50%; translate: -50% 0; }
+:where(.ab-root) .tsc[data-inline='true'][data-x='center'] { inset-inline: 0; margin-inline: auto; left: 0; right: 0; translate: none; }
+
+:where(.ab-root) .tsc-list { position: relative; list-style: none; margin: 0; padding: 0; pointer-events: auto; transition: height var(--tsc-dur) var(--tsc-ease); }
+
+/* one toast: positioned by transform only, so the stack reflows without layout work */
+:where(.ab-root) .tsc-toast {
+  position: absolute; inset-inline: 0;
+  outline: none;
+  opacity: 1;
+  transform: translate3d(0, var(--ty, 0px), 0) scale(var(--sc, 1));
+  transition:
+    transform var(--tsc-dur) var(--tsc-ease) calc(var(--i, 0) * 22ms),
+    opacity 0.32s var(--tsc-ease) calc(var(--i, 0) * 22ms);
+  will-change: transform, opacity;
+}
+:where(.ab-root) .tsc[data-y='top'] .tsc-toast { inset-block-start: 0; transform-origin: 50% 100%; }
+:where(.ab-root) .tsc[data-y='bottom'] .tsc-toast { inset-block-end: 0; transform-origin: 50% 0; }
+:where(.ab-root) .tsc[data-fan='false'] .tsc-toast { transition-delay: 0s; }
+
+:where(.ab-root) .tsc-toast[data-ready='false'] {
+  opacity: 0;
+  transform: translate3d(0, calc(var(--ty, 0px) + var(--tsc-enter)), 0) scale(var(--sc, 1));
+  transition: none;
+}
+:where(.ab-root) .tsc-toast[data-hidden='true'] { opacity: 0; pointer-events: none; }
+:where(.ab-root) .tsc-toast[data-leaving='true'] {
+  opacity: 0; pointer-events: none;
+  transform: translate3d(0, var(--ty, 0px), 0) scale(calc(var(--sc, 1) * 0.96));
+  transition: transform 0.24s ease-in, opacity 0.2s ease-in;
+}
+:where(.ab-root) .tsc-toast[data-leaving='true'][data-swiped='true'] {
+  transform: translate3d(0, var(--ty, 0px), 0) scale(var(--sc, 1));
+  transition: opacity 0.3s ease-out 0.05s;
+}
+
+/* swipe layer */
+:where(.ab-root) .tsc-swipe {
+  position: relative;
+  opacity: var(--so, 1);
+  transform: translate3d(var(--sx, 0px), var(--sy, 0px), 0);
+  transition: transform 0.45s var(--tsc-ease), opacity 0.3s var(--tsc-ease);
+  touch-action: none;
+}
+:where(.ab-root) .tsc-swipe[data-dragging='true'] { transition: none; }
+:where(.ab-root) .tsc-swipe[data-swiped='true'] { transition: transform 0.3s cubic-bezier(0.4, 0, 1, 1), opacity 0.3s ease-out; }
+
+/* the card: edge by shadow, not border */
+:where(.ab-root) .tsc-card {
+  position: relative; overflow: hidden;
+  block-size: var(--h, auto);
+  border-radius: 14px;
+  background: var(--tsc-bg); color: var(--oa-text);
+  box-shadow: var(--tsc-shadow);
+  transition: block-size var(--tsc-dur) var(--tsc-ease), box-shadow 0.3s var(--tsc-ease);
+}
+:where(.ab-root) .tsc-toast:focus-visible .tsc-card { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+
+:where(.ab-root) .tsc-body {
+  display: flex; align-items: flex-start; gap: var(--oa-s3);
+  padding: 14px var(--oa-s4);
+  transition: opacity 0.3s ease 0.06s, visibility 0s linear 0s;
+}
+/* cards behind the front one show only their shape */
+:where(.ab-root) .tsc-toast[data-peek='true'] .tsc-body { opacity: 0; visibility: hidden; transition: opacity 0.16s ease, visibility 0s linear 0.16s; }
+
+:where(.ab-root) .tsc-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; inline-size: 18px; block-size: 21px; color: var(--oa-muted); }
+:where(.ab-root) .tsc-text { flex: 1; min-inline-size: 0; display: grid; }
+:where(.ab-root) .tsc-layer { grid-area: 1 / 1; min-inline-size: 0; }
+:where(.ab-root) .tsc-title { font-size: var(--oa-fs-md); font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+:where(.ab-root) .tsc-desc { margin-block-start: 1px; color: var(--oa-muted); font-size: var(--oa-fs-sm); line-height: 1.6; overflow-wrap: anywhere; }
+
+/* in-place update: old text blurs out while the new one blurs in */
+:where(.ab-root) .tsc-layer[data-swap='in'] { animation: ab-oa-tsc-swap-in 0.34s var(--tsc-ease) both; }
+:where(.ab-root) .tsc-layer[data-swap='out'] { animation: ab-oa-tsc-swap-out 0.22s ease both; pointer-events: none; user-select: none; }
+@keyframes ab-oa-tsc-swap-in { from { opacity: 0; filter: blur(5px); } to { opacity: 1; filter: blur(0); } }
+@keyframes ab-oa-tsc-swap-out { from { opacity: 1; filter: blur(0); } to { opacity: 0; filter: blur(5px); } }
+
+/* icon: one svg that morphs; the spinner arc grows into the ring, then the glyph draws */
+:where(.ab-root) .tsc-ico { display: block; overflow: visible; }
+:where(.ab-root) .tsc-ring { stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 100 0;
+  transition: stroke-dasharray 0.5s var(--tsc-ease), stroke 0.4s ease; }
+:where(.ab-root) .tsc-ring-g { transform-origin: 10px 10px; }
+:where(.ab-root) .tsc-ring-g[data-spin='true'] { animation: ab-oa-tsc-spin 0.9s linear infinite; }
+:where(.ab-root) .tsc-ico[data-kind='loading'] .tsc-ring { stroke-dasharray: 26 74; }
+:where(.ab-root) .tsc-ico[data-kind='success'] { color: var(--oa-ok); }
+:where(.ab-root) .tsc-ico[data-kind='error'] { color: var(--oa-bad); }
+:where(.ab-root) .tsc-ico[data-kind='success'] .tsc-ring { stroke: color-mix(in srgb, var(--oa-ok) 32%, transparent); }
+:where(.ab-root) .tsc-ico[data-kind='error'] .tsc-ring { stroke: color-mix(in srgb, var(--oa-bad) 32%, transparent); }
+:where(.ab-root) .tsc-ico[data-kind='info'] .tsc-ring { stroke: color-mix(in srgb, var(--oa-muted) 45%, transparent); }
+:where(.ab-root) .tsc-glyph { stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 100; stroke-dashoffset: 100; opacity: 0; transition: stroke-dashoffset 0.25s ease, opacity 0.15s ease; }
+:where(.ab-root) .tsc-ico[data-kind='success'] .tsc-g-check,
+:where(.ab-root) .tsc-ico[data-kind='error'] .tsc-g-bang,
+:where(.ab-root) .tsc-ico[data-kind='info'] .tsc-g-info { stroke-dashoffset: 0; opacity: 1; transition: stroke-dashoffset 0.38s var(--tsc-ease) 0.2s, opacity 0.1s ease 0.2s; }
+@keyframes ab-oa-tsc-spin { to { transform: rotate(360deg); } }
+
+/* action */
+:where(.ab-root) .tsc-action {
+  flex: none; align-self: center;
+  block-size: 30px; padding-inline: var(--oa-s3); border: 0; border-radius: 8px;
+  background: var(--oa-soft); color: var(--oa-text);
+  font: inherit; font-size: var(--oa-fs-sm); font-weight: 500; line-height: 1;
+  transition: background-color 0.2s var(--tsc-ease), transform 0.15s var(--tsc-ease);
+}
+:where(.ab-root) .tsc-action:hover { background: var(--oa-soft-2); }
+:where(.ab-root) .tsc-action:active { transform: scale(0.96); }
+:where(.ab-root) .tsc-action:focus-visible, :where(.ab-root) .tsc-close:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+
+/* hairline: a thin tinted bar that runs down with the timer and stops when it pauses */
+:where(.ab-root) .tsc-hair {
+  position: absolute; inset-inline: 14px; inset-block-end: 0; block-size: 1px;
+  background: color-mix(in srgb, var(--oa-text) 14%, transparent);
+  transform-origin: left center;
+  animation: ab-oa-tsc-run var(--dur, 4000ms) linear forwards;
+  pointer-events: none;
+}
+:where(.ab-root) .tsc:dir(rtl) .tsc-hair { transform-origin: right center; }
+:where(.ab-root) .tsc-hair[data-still='true'] { animation: none; }
+:where(.ab-root) .tsc-hair { transition: opacity 0.2s ease; }
+:where(.ab-root) .tsc-toast[data-peek='true'] .tsc-hair { opacity: 0; }
+:where(.ab-root) .tsc[data-paused='true'] .tsc-hair, :where(.ab-root) .tsc-toast[data-hidden='true'] .tsc-hair { animation-play-state: paused; }
+@keyframes ab-oa-tsc-run { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+/* close: small disc on the inline-start corner; hover/focus on a pointer, always on touch */
+:where(.ab-root) .tsc-close {
+  position: absolute; inset-block-start: -8px; inset-inline-start: -8px;
+  display: grid; place-items: center; inline-size: 22px; block-size: 22px; padding: 0; border: 0; border-radius: 50%;
+  background: var(--tsc-bg); color: var(--oa-muted);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.16), 0 3px 8px rgb(0 0 0 / 0.08);
+  opacity: 0; transform: scale(0.8); pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.3s var(--tsc-ease), color 0.2s ease;
+}
+:where(.ab-root) .tsc-toast:hover .tsc-close, :where(.ab-root) .tsc-toast:focus-within .tsc-close { opacity: 1; transform: none; pointer-events: auto; }
+:where(.ab-root) .tsc-close:hover { color: var(--oa-text); }
+@media (hover: none) {
+  :where(.ab-root) .tsc-toast[data-peek='false'] .tsc-close { opacity: 1; transform: none; pointer-events: auto; }
+}
+
+/* dark: shadows barely show, so lift the card with a tint and a soft top highlight */
+:where(.ab-root)[data-oa-dark] .tsc {
+  --tsc-bg: color-mix(in srgb, var(--oa-panel) 90%, var(--oa-text));
+  --tsc-shadow: 0 6px 24px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.05);
+}
+:where(.ab-root)[data-oa-dark] .tsc-close { box-shadow: 0 2px 8px rgb(0 0 0 / 0.5); }
+:where(.ab-root)[data-oa-dark] .tsc-hair { background: color-mix(in srgb, var(--oa-text) 22%, transparent); }
+
+/* phones: full width, 12px gutters, safe-area bottom */
+@media (max-width: 599px) {
+  :where(.ab-root) .tsc { --tsc-edge: var(--tsc-phone-edge, 12px); }
+  :where(.ab-root) .tsc[data-x] {
+    left: 12px; right: 12px; inset-inline-start: 12px; inset-inline-end: 12px;
+    translate: none; inline-size: auto; margin-inline: 0;
+  }
+  :where(.ab-root) .tsc[data-inline='true'][data-x] { left: 12px; right: 12px; }
+}

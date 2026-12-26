@@ -3,6 +3,24 @@ import { fileURLToPath } from 'node:url'
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const PANEL_ID = 'dsh-aurabot-qq'
+export const AFFECT_FILE = 'openaffectui.js'
+export const AFFECT_ENTRY = join(ROOT, 'client', 'openaffectui', 'catalog.ts')
+
+// The panel loader provides React. Export a factory so the optional components
+// use that exact instance, including when the host does not expose window.React.
+export function wrapAffect(code) {
+  return `export default function createAffect(React) {
+  const require = (id) => {
+    if (id === 'react') return React
+    throw new Error('Unknown panel dependency: ' + id)
+  }
+  var module = { exports: {} }
+  var exports = module.exports
+${code}
+  return module.exports
+}
+`
+}
 
 export function wrap(code) {
   return `window.__ModuleLoader__.load({

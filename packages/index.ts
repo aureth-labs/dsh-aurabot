@@ -13,7 +13,6 @@ import * as llm from './modules/llm/index.ts'
 import * as serverSatori from './modules/server-satori/index.ts'
 import * as hook from './modules/hook/index.ts'
 import * as httpService from './modules/http/index.ts'
-import * as python from './modules/python/index.ts'
 import * as ffmpeg from './modules/ffmpeg/index.ts'
 import * as browser from './modules/browser/index.ts'
 import * as sqlite from './modules/database-sqlite/index.ts'
@@ -33,7 +32,6 @@ import * as chatTools from './modules/chat-tools/index.ts'
 import * as imagegen from './modules/imagegen/index.ts'
 import * as purpose from './modules/purpose/index.ts'
 import * as memeWiki from './modules/meme-wiki/index.ts'
-import * as moduleWish from './modules/module-wish/index.ts'
 import * as autotelic from './modules/autotelic/index.ts'
 import * as song from './modules/song/index.ts'
 import * as video from './modules/video/index.ts'
@@ -53,7 +51,6 @@ const entries: Array<[string, Record<string, any>]> = [
   ['server-satori', serverSatori],
   ['browser', browser],
   ['ffmpeg', ffmpeg],
-  ['python', python],
   ['filter', groupFilter],
   ['outbound-filter', outboundFilter],
   ['llm', llm],
@@ -62,15 +59,14 @@ const entries: Array<[string, Record<string, any>]> = [
   ['stickers', stickers],
   ['gallery', gallery],
   ['voice', voice],
+  ['imagegen', imagegen],
   ['asr', asr],
   ['mood', mood],
   ['memory', memory],
   ['chat-tools', chatTools],
   ['owner-commands', ownerCommands],
-  ['imagegen', imagegen],
   ['purpose', purpose],
   ['meme-wiki', memeWiki],
-  ['module-wish', moduleWish],
   ['autotelic', autotelic],
   ['song', song],
   ['video', video],

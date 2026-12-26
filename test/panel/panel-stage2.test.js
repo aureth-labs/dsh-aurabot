@@ -95,6 +95,18 @@ test('VoiceTab：单视图下拉供应商（无四按钮标签），默认 VoxCP
   assert.equal(p.intervals.filter((i) => i.ms === 5000).length, 0, '语音页不起 5 秒 ASR 轮询')
 })
 
+test('语音暂停时能编辑音色，试听入口按分组提示，不会误发请求', () => {
+  const panel = loadPanel()
+  const { tree } = panel.render('VoiceTab', {
+    st: voiceSt, draft: voiceDraft, runtimeHint: '请先启用所属分组。',
+    setDraft() {}, toast() {}, reload() {}, go() {},
+  })
+  assert.match(text(tree), /请先启用所属分组/)
+  assert.ok(find(tree, n => n.type === 'button' && text(n) === '播放试听')?.props.disabled)
+  assert.ok(find(tree, n => n.props?.['aria-label'] === '选择供应商'))
+  assert.equal(panel.calls.some(item => item.url.includes('/voice/test')), false)
+})
+
 test('选择 Fish 供应商可直接配置 Fish API Key 且不启动识别', () => {
   const p = loadPanel()
   const { tree } = p.render('VoiceTab', {
@@ -182,11 +194,17 @@ test('Manage：展示命令、工具和 XML 渲染器，工具折叠摘要包含
   const p = loadPanel()
   const props = { st: { modules: [] }, go() {} }
 
-  const tree = p.panelTest.Manage(props)
+  const { tree } = p.render('Manage', props)
   const tabs = findAll(tree, (n) => n.props?.role === 'tab')
   assert.equal(tabs[0].props['aria-selected'], true)
   assert.deepEqual(tabs.map(text), ['聊天命令', 'AI 工具', 'XML 渲染器'])
-  p.setReply({
+  tabs[1].props.onClick()
+  p.React.reset()
+  const tools = find(p.panelTest.Manage(props), n => n.type?.name === 'ManageTools')
+  assert.equal(tools.props.visible, true)
+  // The shallow renderer has a single hook array. Mount the tool pane with its own state.
+  const pane = load(['ManageTools'])
+  pane.setReply({
     ok: true,
     tools: [
       {
@@ -199,10 +217,9 @@ test('Manage：展示命令、工具和 XML 渲染器，工具折叠摘要包含
       },
     ],
   })
-  tabs[1].props.onClick()
-  p.render('Manage', props)
+  pane.render('ManageTools', tools.props)
   await new Promise((resolve) => setImmediate(resolve))
-  const entry = find(p.render('Manage', props).tree, (n) => n.props?.className === 'ab-tool-entry')
+  const entry = find(pane.render('ManageTools', tools.props).tree, (n) => n.props?.className === 'ab-tool-entry')
   assert.ok(entry)
   assert.equal(entry.props.open, undefined)
   assert.equal(text(find(entry, (n) => n.type === 'summary')), 'lookup查询成员')

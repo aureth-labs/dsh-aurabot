@@ -193,6 +193,10 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
     [alsoWork, alsoWork],
   )
 
+  cfg.debug = true
+  assert.equal((await purpose.fire('手动', bob)).outcome, 'sent')
+  cfg.debug = false
+
   const where = { target: bob, chat: { kind: 'private', userId: bob.id } }
   const list = tools(where).find((t) => t.name === 'aura-tool-purpose_plan')
   assert.deepEqual(await list.execute({ action: 'list' }), [])
@@ -387,7 +391,7 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
   }
   say(bob, '换号后的单独会话。')
   assert.equal(await generateDraft(), false)
-  assert.equal(sent.length, 2)
+  assert.equal(sent.length, 4)
 })
 
 test('提前关心只考虑本地时间前一晚，同一个预约只评估一次', () => {

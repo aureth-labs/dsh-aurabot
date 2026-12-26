@@ -16,9 +16,11 @@ import {
   cancelRollback,
 } from '../../backup/reset.ts'
 import { resetModuleBase } from './module-defaults.ts'
+import { reconcileGuideRequests } from '../platform/guide-slot.ts'
 import { isChannelId } from '../../../../src/core/bot/id.ts'
 import { configRevision, mergeFromPanel } from '../../../../src/core/config/index.ts'
 import { fileGrants } from '../../../../src/core/config/permissions.ts'
+import { readPersona, safeId } from '../../../../src/persona/personas.ts'
 import { isAbsolute as absolutePath, dirname as parentPath, resolve as resolvePath } from 'node:path'
 import {
   allowNewOwnerChats,
@@ -283,22 +285,11 @@ export function registerConfigRoutes({
         message: 'AuraBot 插件服务固定监听 127.0.0.1，请刷新设置页面。',
       })
 
-    if (body?.memory && Object.hasOwn(body.memory, 'passiveGroups')) {
-      const raw = body.memory.passiveGroups
-      const ids = Array.isArray(raw)
-        ? raw
-        : typeof raw === 'string'
-          ? raw.split(/[\s,，;；]+/).filter(Boolean)
-          : null
-      if (!ids || ids.some((id) => !isChannelId(String(id).trim())))
-        return saveEnvelope({
-          ok: false,
-          code: 'invalid_passive_groups',
-          message: '旁听名单请填写有效的群或频道 ID，用换行或逗号分隔。',
-        })
-    }
+    if (body?.memory && Object.hasOwn(body.memory, 'passiveGroups') ||
+        body?.group && ['moduleOnlyGroups', 'disabledGroups'].some(key => Object.hasOwn(body.group, key)))
+      return saveEnvelope({ ok: false, code: 'obsolete_group_settings',
+        message: '此版本已统一使用会话限制，请刷新页面后修改名单。' })
     for (const ids of [
-      body?.group?.moduleOnlyGroups,
       ...(body?._groupSettingsBase?.groups ? [body?.allow?.groups] : []),
     ]) {
       if (ids !== undefined && (!Array.isArray(ids) || ids.some((id) => !isChannelId(String(id)))))
@@ -331,6 +322,12 @@ export function registerConfigRoutes({
       })
     const expected = body?._groupSettingsBase
     if (body) delete body._groupSettingsBase
+    if (body?.adapterChat && expected && Object.hasOwn(expected, 'adapterChat') &&
+        !isDeepStrictEqual(expected.adapterChat, getConfig().adapterChat ?? {}))
+      return saveEnvelope({
+        ok: false, code: 'group_settings_conflict',
+        message: '其他窗口已修改机器人的对话设置。请读取最新设置后重试。',
+      })
     if (
       body?.inboundAccess &&
       expected &&
@@ -349,9 +346,7 @@ export function registerConfigRoutes({
         (Object.hasOwn(expected, 'groups') &&
           !isDeepStrictEqual(expected.groups, getConfig().allow.groups)) ||
         (Object.hasOwn(expected, 'group') &&
-          !isDeepStrictEqual(expected.group, getConfig().group)) ||
-        (Object.hasOwn(expected, 'passiveGroups') &&
-          !isDeepStrictEqual(expected.passiveGroups, getConfig().memory.passiveGroups)))
+          !isDeepStrictEqual(expected.group, getConfig().group)))
     )
       return saveEnvelope({
         ok: false,
@@ -381,6 +376,13 @@ export function registerConfigRoutes({
       next.inboundAccess = allowNewOwnerChats(next.inboundAccess, next.owners, base.owners)
     try {
       mods.normalizeSettings?.(base.ext, next.ext, body?.ext)
+      if (body.adapterChat) {
+        for (const [key, { personaId }] of Object.entries(next.adapterChat)) {
+          if (!personaId || base.adapterChat?.[key]?.personaId === personaId) continue
+          if (safeId(personaId) !== personaId || !readPersona(personaId))
+            return saveEnvelope({ ok: false, message: '所选人格卡已失效，请重新选择。' })
+        }
+      }
       if (body.ext?.filter || body.modules?.filter) {
         // 只验证本次新启用或修改的规则，允许用户停用或逐条修复损坏的配置。
         const activeRules = (cfg: typeof before) => {
@@ -435,6 +437,7 @@ export function registerConfigRoutes({
           message: '请填写并保存生图服务的 API Key 后再启用。',
         })
     }
+    const activations: { id: string; instance?: string }[] = []
     if (body.modules && mods.missingRequired) {
       const statuses = mods.status()
       for (const [id, patch] of Object.entries<any>(body.modules)) {
@@ -446,6 +449,8 @@ export function registerConfigRoutes({
           next.ext[id].instances.length > 0
         )
           continue
+        if (base.modules?.[id]?.enabled === false || base.modules?.[id]?.baseEnabled === false)
+          activations.push({ id })
         const missing = mods.missingRequired(id, next.ext?.[id] ?? {})
         if (missing.length) {
           return saveEnvelope({
@@ -468,6 +473,7 @@ export function registerConfigRoutes({
           if (!instId || inst.enabled === false) continue
           const prev = prevInstances.find((row) => (row?.id ?? row?.name) === instId)
           if (prev && prev.enabled !== false) continue
+          activations.push({ id, instance: String(instId) })
           const missing = mods.missingRequired(id, next.ext?.[id] ?? {}, String(instId))
           if (missing.length) {
             return saveEnvelope({
@@ -482,7 +488,10 @@ export function registerConfigRoutes({
         }
       }
     }
+    reconcileGuideRequests(before, next)
     setConfig(next)
+    await waitPlugins()
+    if (activations.length && mods.disableFailedStarts?.(activations)) await waitPlugins()
     const committed = getConfig()
 
     const committedPaths = []
@@ -508,10 +517,9 @@ export function registerConfigRoutes({
       clearVisionCache()
     }
     log.info(
-      `设置已保存｜总开关 ${getConfig().enabled ? '开' : '关'}｜调试 ${getConfig().debug ? '开' : '关'}`,
+      `设置已保存｜总开关 ${getConfig().enabled ? '开' : '关'}｜调试日志 ${getConfig().ext?.logger?.debug === true ? '开' : '关'}`,
     )
-    await waitPlugins()
-    if (getConfig().enabled) mods.testEnabledServices?.(before, committed)
+    if (committed.enabled) mods.testEnabledServices?.(before, committed)
 
     let debugNote = ''
     if (getConfig().enabled && getConfig().debug) {

@@ -369,7 +369,8 @@ test('Gallery module is built-in, isolated per persona, supports multi-source sa
       .find((t) => t.name === 'aura-tool-gallery_list')
       .execute({ category: '群友女装照', query: '张三女装' })
     assert.equal(otherList.personaId, 'alice')
-    assert.equal(otherList.root, aliceDir)
+    assert.equal(otherList.root, undefined)
+    assert.ok(!JSON.stringify(otherList).includes(aliceDir))
     assert.equal(otherList.matched, 0)
 
     const sendRes = await memberTools

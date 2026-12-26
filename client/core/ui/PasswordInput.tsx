@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from './react.ts'
+import { Button } from '../../openaffectui/ui/Button.tsx'
+import { AreaControl, FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
 import { isStoredSecret, readPanelSecret } from '../api/secret.ts'
 
 export function PasswordInput(props) {
@@ -60,7 +62,7 @@ function SecretEditor({
   const actual = stored ? loaded : value
   const text = masked ? '••••••••' : String(actual ?? '')
   const label = visible ? '隐藏密码' : '显示密码'
-  const Input = multiline && visible ? 'textarea' : 'input'
+  const Input = multiline && visible ? AreaControl : FieldControl
   return (
     <span
       className="ab-secret-control"
@@ -75,9 +77,9 @@ function SecretEditor({
           {...props}
           autoComplete="off"
           spellCheck={false}
-          data-empty={!stored && (value == null || String(value).trim() === '') ? '' : undefined}
+          data-empty={!stored && (value == null || value === '') ? '' : undefined}
           type={
-            Input === 'input' ? (!conceal || (visible && !masked) ? 'text' : 'password') : undefined
+            Input === FieldControl ? (!conceal || (visible && !masked) ? 'text' : 'password') : undefined
           }
           readOnly={masked || !!renderEditor || (multiline && !visible)}
           value={
@@ -88,7 +90,7 @@ function SecretEditor({
         />
       )}
       {conceal && (
-        <button
+        <Button variant="plain"
           type="button"
           className="ab-secret-toggle"
           aria-label={label}
@@ -115,7 +117,7 @@ function SecretEditor({
             <circle cx="12" cy="12" r="3" />
             {visible && <path d="m3 3 18 18" />}
           </svg>
-        </button>
+        </Button>
       )}
       {error && <small role="alert">{error}</small>}
     </span>

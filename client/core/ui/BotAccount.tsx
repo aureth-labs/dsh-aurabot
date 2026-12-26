@@ -25,40 +25,10 @@ export function isAccountEnabled(row: {
   return row.enabled !== false && row.stage !== 'disabled' && row.adapterEnabled !== false
 }
 
-const protocolLabels: Record<string, string> = {
-  'adapter-onebot': 'OneBot v11',
-  'adapter-onebot-notrainmeow': 'OneBot v11 · NotRainMeow',
-  'adapter-qq-official': 'QQ 官方开放平台',
-  'adapter-yunhu': '云湖',
-  'adapter-iirose': '蔷薇花园',
-  'adapter-bilibili': '哔哩哔哩私信',
-  'adapter-satori': 'Satori 协议',
-  'adapter-telegram': 'Telegram Bot API',
-}
+export { adapterLabel } from './adapter-label.ts'
 
-const platformLabels: Record<string, string> = {
-  qq: 'QQ',
-  telegram: 'Telegram',
-  discord: 'Discord',
-  satori: 'Satori',
-  yunhu: '云湖',
-  iirose: '蔷薇花园',
-  bilibili: '哔哩哔哩',
-}
-
-export function platformLabel(id: string) {
-  return platformLabels[id] || id
-}
-
-export function adapterLabel(adapter: { id: string; name: string }) {
-  return protocolLabels[adapter.id] || adapter.name
-}
-
-type BotIdentity = { nickname?: string; selfId?: string; appId?: string }
-
-export function accountNumber(row: BotIdentity | undefined) {
-  return row?.appId || row?.selfId || ''
-}
+import { accountName, accountNumber, type BotIdentity } from './account-identity.ts'
+export { accountName, accountNumber, platformLabel } from './account-identity.ts'
 
 export function adapterAccountName(
   account: BotIdentity | undefined,
@@ -71,35 +41,23 @@ export function adapterAccountName(
   return nickname || selfId || fallback
 }
 
-export function adapterSidebarLabel(
-  id: string,
+export function adapterNavigation(
+  protocol: string,
   account: BotIdentity | undefined,
   configuredId: string | undefined,
   fallback: string,
+  accountOrder?: number,
 ) {
-  const moduleName = id.split('/').pop() || id
-  const shortName =
-    moduleName === 'adapter-onebot-notrainmeow' ? 'onebot' : moduleName.replace(/^adapter-/, '')
   const bot =
     account?.nickname?.trim() ||
-    accountNumber(account).trim() ||
+    String(accountNumber(account)).trim() ||
     String(configuredId || '').trim() ||
     fallback
-  return shortName + '· ' + bot
-}
-
-export function accountName(row, rows) {
-  const name = row.nickname || accountNumber(row) || row.instanceId || row.id || row.platform
-  const duplicate = rows.some(
-    (other) =>
-      other !== row &&
-      other.platform === row.platform &&
-      (other.nickname || accountNumber(other) || other.instanceId || other.id) === name,
-  )
-  if (!duplicate) return name
-  const instance = String(row.instanceId || row.instance || row.id || '')
-  const suffix = instance.split('@')[1] || instance
-  return name + ' · ' + (/^[0-9a-f-]{36}$/i.test(suffix) ? suffix.slice(0, 8) : suffix)
+  return {
+    sidebarLabel: protocol + ' · ' + bot + (accountOrder ? '（实例 ' + accountOrder + '）' : ''),
+    compactAccount: bot === '未连接' ? protocol : bot + ' · ' + (protocol === 'OneBot v11' ? 'OneBot' : protocol),
+    accountOrder,
+  }
 }
 
 export function AccountIdentity({ row, rows }) {

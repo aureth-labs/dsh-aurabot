@@ -15,7 +15,7 @@ function activeRunCloud() {
   return ttsRuntimeContext.getStore()?.runCloud ?? runCloud
 }
 
-import type { PluginContext } from '../../../../src/types/plugin/ctx.ts'
+import type { PythonRuntime } from '../../../../src/core/runtime/python/index.ts'
 import { fishSpeech } from './fish.ts'
 import { voxcpmSynth } from './voxcpm.ts'
 import { spawn, spawnSync } from 'node:child_process'
@@ -179,7 +179,7 @@ function outDir() {
 }
 
 let cliProbe = { path: '', expiresAt: 0, executable: '' }
-function edgeCommand(python: PluginContext['python']) {
+function edgeCommand(python: PythonRuntime | null) {
   const path = process.env.PATH || ''
   if (cliProbe.path !== path || Date.now() >= cliProbe.expiresAt) {
     const executable = path
@@ -210,13 +210,13 @@ function edgeCommand(python: PluginContext['python']) {
   return local?.modules.edge_tts ? { file: local.path, args: ['-I', '-m', 'edge_tts'] } : undefined
 }
 
-export function edgeInstalled(python: PluginContext['python']) {
+export function edgeInstalled(python: PythonRuntime | null) {
   return Boolean(edgeCommand(python))
 }
 
-export async function installEdge(log, python: PluginContext['python']) {
+export async function installEdge(log, python: PythonRuntime | null) {
   if (edgeInstalled(python)) return { ok: true, message: '已检测到可用的 edge-tts' }
-  if (!python) return { ok: false, message: '请先启用 Python 服务' }
+  if (!python) return { ok: false, message: '未找到可用的 Python 环境' }
   try {
     const bin = await python.prepare(PYENV_DIR, {
       env: {
@@ -800,7 +800,7 @@ export async function textToSpeech(
   text,
   opt: TextToSpeechOptions = {},
   log?,
-  python: PluginContext['python'] = null,
+  python: PythonRuntime | null = null,
   runtime?: ReturnType<typeof ttsRuntimeContext.getStore>,
 ) {
   if (runtime) {

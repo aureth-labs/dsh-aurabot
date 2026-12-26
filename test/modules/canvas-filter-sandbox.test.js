@@ -17,8 +17,8 @@ test('沙盒实发消息，根过滤器移入子组后仅限制组内插件，�
     turns.push(text)
     return '<message>已收到本次测试</message>'
   } })
-  t.after(() => {
-    fake.dispose()
+  t.after(async () => {
+    await fake.dispose()
     if (previous === undefined) delete process.env.AURABOT_DATA_DIR
     else process.env.AURABOT_DATA_DIR = previous
   })
@@ -40,7 +40,7 @@ test('沙盒实发消息，根过滤器移入子组后仅限制组内插件，�
   }
   writeFileSync(join(root, 'config.json'), JSON.stringify({
     enabled: true, modules: { 'probe-local': { enabled: true }, 'probe-root': { enabled: true },
-      filter: { enabled: true } },
+      filter: { enabled: true }, chat: { enabled: true } },
     ext: { filter: { rule: { field: 'userId', op: 'eq', value: '10001' } } },
     owners: [{ platform: 'sandbox', userId: '10001' }],
     inboundAccess: { groups: [{ platform: 'sandbox', id: 'room' }, { platform: 'sandbox', id: 'second' }] },
@@ -58,15 +58,19 @@ test('沙盒实发消息，根过滤器移入子组后仅限制组内插件，�
   const debug = () => fake.logs.slice(-10).join('\n')
   assert.ok(state.connected, debug())
   assert.ok(app.modules.status().find(m => m.id === 'filter')?.running, debug())
-  const view = async () => (await fetch(state.url + '/_sandbox/state')).json()
+  // Group edits can outlive the sandbox's idle socket. Each request must reach the current server once.
+  const view = async () => (await fetch(state.url + '/_sandbox/state', {
+    headers: { Connection: 'close' },
+  })).json()
   const mention = '@' + (await view()).self.name + ' '
   async function send(userId, expected, text = '测试分组 ' + Date.now(), channelId = 'room') {
     writeFileSync(trace, '')
     const res = await fetch(state.url + '/_sandbox/send', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json', Connection: 'close' },
       body: JSON.stringify({ kind: 'group', channelId, userId,
         userName: userId, text }),
     })
+    await res.arrayBuffer()
     assert.ok(res.ok, debug())
     const events = () => readFileSync(trace, 'utf8').split('\n').filter(Boolean).sort()
     for (let i = 0; i < 50 && events().length < expected.length; i++) await delay(30)

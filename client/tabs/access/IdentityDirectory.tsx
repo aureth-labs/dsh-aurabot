@@ -1,8 +1,9 @@
 import React from '../../core/ui/react.ts'
+import { FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
 import { useEffect, useState } from '../../core/ui/react.ts'
 import { rankNames } from '../../../src/core/config/permissions.ts'
 import { get, post } from '../../core/api/api.ts'
-import { Btn, Card, Row, Select } from '../../core/ui/ui.ts'
+import { Btn, Card, Pending, Row, Select } from '../../core/ui/ui.ts'
 
 interface Entry {
   kind: 'user'
@@ -33,7 +34,7 @@ function Editor({ initial, existing, onClose, onSave }) {
   const set = (key: string, next) => setValue((current) => ({ ...current, [key]: next }))
   const field = (label: string, key: string, fixed = false) => (
     <Row label={label}>
-      <input
+      <FieldControl
         className="ab-input"
         aria-label={label}
         value={value[key]}
@@ -148,7 +149,7 @@ export function IdentityDirectoryPage() {
       desc="同一机器人在私聊和群聊共用用户等级。会话须先通过黑白名单，具体功能由全局分级权限和插件设置共同控制。"
     >
       <div className="ab-flex">
-        <input
+        <FieldControl
           className="ab-input"
           aria-label="搜索身份"
           placeholder="查找 ID、名称或备注"
@@ -163,7 +164,7 @@ export function IdentityDirectoryPage() {
       </div>
       {error ? <p role="alert">{error}</p> : null}
       {!data ? (
-        <p className="ab-muted">读取中…</p>
+        <Pending label="正在读取账号" />
       ) : !data.rows.length ? (
         <p className="ab-muted">没有匹配的记录</p>
       ) : null}

@@ -146,7 +146,8 @@ function parseElements(
         discard?.(match.index, cursor)
         continue
       }
-      const index = stack.findLastIndex((frame) => frame.type === type)
+      let index = stack.length - 1
+      while (index >= 0 && stack[index].type !== type) index--
       if (index >= 0) {
         const frame = stack[index]
         if (stack[index + 1]) discard?.(stack[index + 1].start, match.index)

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, watch } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { reloadLine } from '../../src/core/support/log/dev-reload.ts'
+import { reloadLine, shouldLogReload } from '../../src/core/support/log/dev-reload.ts'
 import { spawn } from 'node:child_process'
 import net from 'node:net'
 import { ROOT } from '../../src/core/support/util/root.ts'
@@ -21,8 +21,12 @@ export function ensureDevBuild(log, ctx) {
     for (const { filename } of reloads.values()) {
       if (!filename?.startsWith('file:')) continue
       const path = relative(ROOT, fileURLToPath(filename))
-      if (path === 'dev.mjs' || /^packages[\\/]app[\\/]index\.ts$/.test(path))
+      if (
+        shouldLogReload() &&
+        (path === 'dev.mjs' || /^packages[\\/]app[\\/]index\.ts$/.test(path))
+      ) {
         console.log(reloadLine('后端热重载完成', path))
+      }
     }
   })
   const clients = ctx.get?.('clientModules', false)
@@ -50,7 +54,7 @@ export function ensureDevBuild(log, ctx) {
     ctx.effect(
       () =>
         clients.onRebuilt((id) => {
-          if (id === name) console.log(reloadLine('前端已通知更新', 'dist/client.js'))
+          if (id === name && shouldLogReload()) console.log(reloadLine('前端已通知更新', 'dist/client.js'))
         }),
       'aurabot: 前端热更新日志',
     )

@@ -125,6 +125,9 @@ export function permitsTool(cfg: any, rank: number, name: string) {
 
 const toolFeatures: Record<string, Feature> = {
   workspace_attachment: 'attachments',
+  folder_archive: 'localRead',
+  folder_checkout: 'localWrite',
+  folder_send: 'localSend',
   read_file: 'attachments',
   read_forward: 'attachments',
   read_bilibili_video: 'web',

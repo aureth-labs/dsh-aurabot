@@ -48,7 +48,7 @@ if (argv[0] === '--test') {
     '--import',
     './scripts/ts-resolution.mjs',
     '--test',
-    ...(hasTargets ? extra : ['test/**/*.test.js', ...extra]),
+    ...(hasTargets ? extra : [...extra, 'test/**/*.test.js']),
   ]
   process.exit(runNode(runtime, testArgs))
 }

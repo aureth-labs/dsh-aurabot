@@ -1,0 +1,15 @@
+/* OTP input: one box per digit, written from scratch. Boxes are always left-to-right (a code reads like a number). */
+:where(.ab-root) .otp { display: flex; justify-content: center; gap: 8px; }
+:where(.ab-root) .otp-box {
+  inline-size: 100%; max-inline-size: 44px; block-size: 52px; min-inline-size: 0; padding: 0; border: 0; border-radius: 12px;
+  background: var(--oa-soft); color: var(--oa-text); font: inherit; font-size: 22px; font-weight: 500; text-align: center;
+  font-variant-numeric: tabular-nums; caret-color: var(--oa-text);
+  box-shadow: 0 0 0 0 transparent;
+  transition: background-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+:where(.ab-root) .otp-box[data-filled] { background: color-mix(in srgb, var(--oa-text) 9%, var(--oa-soft)); transform: scale(1.04); }
+:where(.ab-root) .otp-box:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+:where(.ab-root) .otp-box:disabled { opacity: 0.5; }
+:where(.ab-root) .otp[data-invalid] .otp-box { background: color-mix(in srgb, var(--oa-bad) 12%, var(--oa-soft)); animation: ab-oa-otp-shake 0.32s ease; }
+@keyframes ab-oa-otp-shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+@media (pointer: coarse) { :where(.ab-root) .otp-box { block-size: 56px; } }

@@ -66,6 +66,22 @@ test('沙盒收发不进入平台预览，在线但没有会话的真实机器�
   assert.equal([...bots.values()][0].rooms.size, 0)
 })
 
+test('同一账号在两个适配器实例中按配置编号区分，断开后仍然能认出来源', () => {
+  const feed = createMessageFeed()
+  const instances = [{ id: 'a313be3e-3531-4f5f-8cd2-ae943312bf08' }, { id: '98201219-0df6-492c-9c13-cc32f574be8e' }]
+  const config = { ext: { 'adapter-telegram': { instances } } }
+  const connections = instances.map(({ id }) => ({
+    ...bot, id: 'adapter-telegram@' + id, instanceId: 'adapter-telegram@' + id,
+    nickname: '测试账号', status: 'online',
+  })).reverse()
+  feed.receive(connections[0], msg)
+  connections[0].status = 'offline'
+  const bots = groupMessages(connections, feed.read('', 0).rows, config)
+  assert.deepEqual([...bots.values()].map(row => [row.name, row.online]), [
+    ['测试账号（实例 1）', true], ['测试账号（实例 2）', false],
+  ])
+})
+
 test('跨平台、实例、账号与同号群聊、频道、私聊独立，发送回执保留群名', () => {
   const feed = createMessageFeed()
   for (const b of [bot, { ...bot, id: 'other' }, { ...bot, selfId: '5' }, { ...bot, platform: 'qq' }])

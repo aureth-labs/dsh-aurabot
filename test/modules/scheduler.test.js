@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createScheduler, cronNext, intervalMs } from '../../src/core/module/kernel/scheduler.ts'
 import { packagesOf } from '../../src/core/runtime/releases.ts'
-import { evidence } from '../../packages/app/panel/system/behavior.ts'
 import { lifecycle } from '../../packages/app/runtime/lifecycle.ts'
 import { setTimeout as wait } from 'node:timers/promises'
 test('调度：按本地时钟执行、跳过无效日期，限制并发并回收', async () => {
@@ -65,18 +64,6 @@ test('只收录正确仓库、正确版本、具有哈希的 V2 包', () => {
     packagesOf(rows, repo, 'v', true).map((r) => r.version),
     ['2.0.0-beta.30'],
   )
-})
-test('行为查询只选择短且相关的日志', () => {
-  const rows = Array.from({ length: 42 }, (_, time) => ({
-    area: 'chat',
-    time,
-    text: '跳过群聊 ' + 'x'.repeat(400),
-  }))
-  rows.push({ area: 'chat', time: 43, text: '群聊 cookie=private' })
-  const lines = evidence(rows, '为什么跳过群聊')
-  assert.equal(lines.length, 9)
-  assert.ok(lines.every((l) => l.length <= 180 && !l.includes('private')))
-  assert.equal(evidence(rows, '图片').length, 0)
 })
 test('运行服务按相反顺序清理，失败不影响其他服务，重复停机无副作用', async () => {
   const log = []

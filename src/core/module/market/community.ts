@@ -23,6 +23,7 @@ import type { AreaLogger } from '../../support/log/logger.ts'
 import { pluginPackage } from '../../store/plugin-package.ts'
 import { API_VERSION, ID_RE, idDir, userDir } from '../loader.ts'
 import { readManifest } from '../manifest.ts'
+import { catalogRequirements } from './requirements.ts'
 import {
   parseCatalog,
   REGISTRY_URL,
@@ -222,7 +223,8 @@ export function createCommunity({
     return installed
   }
 
-  function blocked(index: CommunityIndex, entry: CommunityModuleEntry, installed = installedDependencies()) {
+  function blocked(index: CommunityIndex, entry: CommunityModuleEntry, installed = installedDependencies(),
+    requirements = catalogRequirements(index.entries, installed, id => !!mods.services?.get(id))(entry)) {
     if (entry.api !== API_VERSION)
       return '需要插件接口 v' + entry.api + '，当前接口为 v' + API_VERSION
     if (compareVersions(entry.minPluginVersion, version) > 0)
@@ -231,6 +233,9 @@ export function createCommunity({
       (r) => r.id === entry.id && r.versions.includes(entry.version),
     )
     if (revoked) return '发行版已撤回：' + revoked.reason
+    const missingPlugins = requirements.filter(row => row.missing)
+    if (missingPlugins.length)
+      return '要先装：' + missingPlugins.map(row => row.label + (row.problem ? '（' + row.problem + '）' : '')).join('、')
     const missing = [...new Set(entry.requires?.filter((id) => !installed.has(id) && !mods.services?.get(id)).map((id) => {
       const providers = index.entries.filter(row => row.provides?.includes(id)).map(row => row.displayName || row.id)
       return providers.length ? providers.join(' 或 ') + '（service:' + id + '）' : id
@@ -262,10 +267,12 @@ export function createCommunity({
   async function list({ force = false } = {}) {
     const index = await loadIndex(force)
     const dependencies = installedDependencies()
+    const resolve = catalogRequirements(index.entries, dependencies, id => !!mods.services?.get(id))
     const entries = await Promise.all(index.entries.map(async (entry) => {
       const record = readSource(entry.id)
       const installed = record?.version || ''
       const protectedReason = await localStatus(entry, record)
+      const requirements = resolve(entry)
       return {
         ...entry,
         name: entry.displayName || entry.name,
@@ -274,7 +281,8 @@ export function createCommunity({
         modified: Boolean(protectedReason),
         update: Boolean(installed && !protectedReason && (compareVersions(entry.version, installed) > 0 ||
           (entry.version === installed && record.sha256 !== entry.artifact.sha256))),
-        blocked: protectedReason || blocked(index, entry, dependencies),
+        requirements,
+        blocked: protectedReason || blocked(index, entry, dependencies, requirements),
       }
     }))
     const revoked = (index.revoked || []).flatMap((r) => {
@@ -387,6 +395,7 @@ export function createCommunity({
           ...entry,
           api: API_VERSION,
           requires: [],
+          requiredPlugins: [],
           minPluginVersion: '0.0.0',
           version: found.version,
           artifact: found,
@@ -433,6 +442,7 @@ export function createCommunity({
         api: manifest.api,
         minPluginVersion: manifest.minPluginVersion || '0.0.0',
         requires: manifest.requires,
+        requiredPlugins: manifest.requiredPlugins,
       })
       if (incompatible) throw Error(incompatible)
       if (manifest.version !== entry.version)

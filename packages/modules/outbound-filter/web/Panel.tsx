@@ -1,6 +1,8 @@
 import { searchableText } from '../inspect.ts'
 import workerSource from './match.worker.js'
 import * as React from 'react'
+import { AreaControl, FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../../../client/openaffectui/ui/Button.tsx'
 import { useEffect, useRef, useState } from 'react'
 import styles from './panel.css'
 import { post } from '../../../../client/core/api/api.ts'
@@ -68,7 +70,7 @@ export function RegexTools({
       <style>{styles}</style>
       <details open>
         <summary>AI 编写规则</summary>
-        <textarea
+        <AreaControl
           className="ab-textarea"
           rows={2}
           maxLength={1200}
@@ -107,7 +109,7 @@ export function RegexTools({
       >
         <label className="ab-label">
           <b>测试出站内容</b>
-          <input
+          <FieldControl
             className="ab-input"
             type="search"
             placeholder="输入待检查的文本，仅在浏览器中测试"
@@ -117,9 +119,9 @@ export function RegexTools({
             onChange={(e) => setSample(e.target.value)}
           />
         </label>
-        <button type="submit" className="ab-btn" disabled={!sample}>
+        <Button variant="plain" type="submit" className="ab-btn" disabled={!sample}>
           测试匹配
-        </button>
+        </Button>
       </form>
       {result && <span role="status">{result}</span>}
     </div>

@@ -26,7 +26,7 @@ test('空档案只装入框架预设，按分组添加、删除本地配置，�
   )
   writeFileSync(
     join(folder, 'index.mjs'),
-    "import { Schema } from 'aurabot'\nexport const reusable = true\nexport const config = Schema.object({ token: Schema.string().required() })\nexport function apply(){throw Error('不应被调用')}",
+    "import { Schema } from 'aurabot'\nexport const reusable = true\nexport const config = Schema.object({ token: Schema.string().required() })\nexport function apply(ctx, config){if(config.token !== 'fixture') throw Error('未读取到当前副本配置')}",
   )
   const env = {
     AURABOT_DATA_DIR: dir,
@@ -52,6 +52,9 @@ test('空档案只装入框架预设，按分组添加、删除本地配置，�
   t.after(() => fake.dispose())
   const app = (await import('../../packages/app/index.ts')).apply(fake.ctx)
   await app.ready
+  const filter = app.modules.services.get('filter')
+  assert.equal(typeof filter, 'function')
+  assert.equal(filter({ platform: 'qq', botId: 'sample', channelId: 'unknown', type: 'group', userId: 'guest' }), false)
   const call = async (route, body) =>
     (await fake.call(route, body, { 'content-type': 'application/json' })).json()
   const tree = () => call('/modules/tree')
@@ -67,12 +70,46 @@ test('空档案只装入框架预设，按分组添加、删除本地配置，�
   const initial = await tree()
   const root = initial.rootId
   const ids = initial.instances.map((row) => row.moduleId)
-  for (const id of ['hook', 'http', 'llm', 'persona', 'chat', 'adapter-sandbox'])
+  for (const id of ['hook', 'http', 'browser', 'ffmpeg', 'voice', 'asr', 'subscriptions', 'adapter-sandbox', 'outbound-filter'])
     assert.ok(ids.includes(id), id + JSON.stringify(ids))
-  for (const id of ['server-satori', 'imagegen', 'video', 'song', 'example/probe'])
+  for (const id of ['llm', 'persona', 'chat', 'stickers', 'gallery', 'memory', 'mood', 'purpose',
+    'module-wish', 'python', 'server-satori', 'video', 'song', 'example/probe'])
     assert.ok(!ids.includes(id), id)
+  assert.equal(initial.instances.find(row => row.moduleId === 'imagegen')?.enabled, false)
   assert.equal(loadConfig().ext.http.mode, 'direct')
   assert.equal(loadConfig().ext.http.githubProxy, true)
+  const defaults = await list()
+  const db = defaults.find(row => row.id === 'database')
+  assert.ok(db?.running, db?.error || debug())
+  assert.ok(db.services.includes('database'), JSON.stringify(db.services))
+  assert.ok(db.tools.length > 0)
+  assert.ok(defaults.find(row => row.id === 'database-sqlite').services.includes('database-backend'))
+  const contents = Buffer.from([80, 75, 3, 4, 255, 0, 0, 234])
+  const upload = await fake.call('/gallery/upload?name=sample.zip&category=docs', contents, { 'content-type': 'application/octet-stream' })
+  assert.equal(upload.status, 200, String(upload.raw()))
+  const archive = upload.json()
+  assert.ok(archive.ok, archive.message)
+  const library = await call('/gallery/library?category=docs')
+  assert.equal(library.items[0]?.id, archive.id)
+  const downloaded = await fake.call('/gallery/download?id=' + archive.id)
+  assert.deepEqual(downloaded.raw(), contents)
+  const workingCopy = await call('/gallery/checkout?id=' + archive.id, {})
+  assert.ok(workingCopy.ok, workingCopy.message)
+  assert.match(workingCopy.path, /sample\.zip$/)
+  for (const id of ['llm', 'persona', 'chat', 'owner-commands']) {
+    const capability = defaults.find(row => row.id === id)
+    assert.equal(capability?.configured, false, id)
+    assert.ok(capability?.running, id + ': ' + capability?.error + debug())
+  }
+  assert.ok(fake.variables.get('aurabot_persona')(), '新档案不添加分组人格也有全局默认人格')
+  assert.equal(app.modules.nearestChat('purpose'), 'chat', '后台任务也能定位未写入树的默认聊天')
+  assert.equal(app.modules.nearestChat('chat-tools'), 'chat')
+  assert.ok(!defaults.some(row => ['module-wish', 'python'].includes(row.id)))
+  const freshSave = await call('/save', { files: { dirs: [dir] }, chat: { maxInputWaitSec: 60 } })
+  assert.ok(freshSave.ok, freshSave.message)
+  assert.equal(loadConfig().chat.maxInputWaitSec, 60)
+  assert.deepEqual(loadConfig().files.dirs, [dir])
+  assert.ok(!(await tree()).instances.some(row => row.moduleId === 'chat'))
   const probe = (await list()).find((row) => row.localDevelopment)
   assert.ok(probe, debug())
   assert.equal(probe.configured, false)
@@ -82,13 +119,100 @@ test('空档案只装入框架预设，按分组添加、删除本地配置，�
     const result = await call('/modules/tree/edit', { revision: (await tree()).revision, change })
     assert.equal(result.ok, true, result.message)
   }
-  const persona = initial.instances.find(row => row.moduleId === 'persona')
-  await change({ type: 'reload', id: persona.id })
-  assert.ok((await list()).find(row => row.id === 'persona').services.includes('persona'))
   await change({ type: 'add', label: '测试', parentId: root })
   const groupId = (await tree()).groups.find((g) => g.label === '测试').id
+  await wait(async () => (await call('/sandbox/status')).connected)
+  const inspected = await call('/companion/say', { text: 'inspect' })
+  assert.ok(inspected.ok, inspected.message)
+  await wait(async () => (await call('/companion/history')).messages.some(row =>
+    row.direction === 'out' && row.content.includes('平台名')))
+  assert.deepEqual(seen, [], '空档案指令不请求模型')
+  await change({ type: 'instance', moduleId: 'persona', groupId })
+  await change({ type: 'instance', moduleId: 'llm', groupId })
+  const persona = (await tree()).instances.find(row => row.moduleId === 'persona')
+  const model = (await tree()).instances.find(row => row.moduleId === 'llm')
+  assert.ok(persona)
+  assert.ok(model)
+  const verifyRoot = async () => {
+    const policy = app.modules.chatInstances()[0].policy({})
+    assert.ok(policy.modelInstance, debug())
+    assert.ok(policy.personaInstance, debug())
+    assert.ok(app.modules.services.get('llm'))
+    assert.ok(app.modules.services.get('persona'))
+    assert.ok(!(await list()).some(row => row.id.startsWith('aurabot-default-')))
+  }
+  await verifyRoot()
+  const active = await call('/save', { modules: { persona: { enabled: true }, llm: { enabled: true } } })
+  assert.ok(active.ok, active.message)
+  await verifyRoot()
+  await change({ type: 'update', id: groupId, enabled: false })
+  await verifyRoot()
+  await change({ type: 'update', id: groupId, enabled: true })
+  // 主实例在分组中时，根目录添加的副本也可以继承默认模型和人格。
+  for (const id of ['persona', 'llm']) {
+    await change({ type: 'instance', moduleId: id, groupId: root })
+    const copy = (await tree()).instances.find(row => row.moduleId === id && row.instance)
+    const cfg = (await call('/panel/config')).config
+    const mod = (await list()).find(row => row.id === id)
+    const { pluginChange } = await import('../../client/core/ui/plugin-draft.ts')
+    const enabled = await call('/save', pluginChange(mod, true, cfg, cfg, copy.instance).patch)
+    assert.ok(enabled.ok, enabled.message)
+    await verifyRoot()
+    const removed = await call('/modules/instance/remove', {
+      id, uuid: copy.id, instance: copy.instance, revision: (await tree()).revision,
+    })
+    assert.ok(removed.ok, removed.message)
+    await verifyRoot()
+  }
+  await change({ type: 'move', id: persona.id, groupId: root })
+  await change({ type: 'move', id: model.id, groupId: root })
+  await verifyRoot()
+  assert.equal(app.modules.chatInstances()[0].policy({}).modelInstance, 'llm')
+  assert.equal((await call('/save', { modules: { persona: { enabled: true } } })).ok, true)
+  assert.ok((await list()).find(row => row.id === 'persona').services.includes('persona'))
   await change({ type: 'instance', moduleId: probe.id, groupId })
   await change({ type: 'instance', moduleId: probe.id, groupId })
+  // Use the same config and toggle payload as the panel with an inactive primary instance.
+  const { pluginChange } = await import('../../client/core/ui/plugin-draft.ts')
+  const panel = async () => (await call('/panel/config')).config
+  const fresh = await panel()
+  const [copy] = fresh.ext[probe.id].instances
+  const toggleCopy = async enabled => {
+    const base = await panel()
+    const mod = (await list()).find(item => item.id === probe.id)
+    return call('/save', pluginChange(mod, enabled, base, base, copy.id).patch)
+  }
+  assert.equal((await toggleCopy(true)).code, 'missing_required_config')
+  const configured = await call('/save', {
+    ext: { [probe.id]: { instances: [{ ...copy, config: { token: 'fixture' } }] } },
+  })
+  assert.ok(configured.ok, configured.message)
+  for (const enabled of [true, false, true]) {
+    const saved = await toggleCopy(enabled)
+    assert.ok(saved.ok, saved.message)
+    const mod = (await list()).find(item => item.id === probe.id)
+    const instance = mod.instances.find(item => item.id === copy.id)
+    assert.equal(Boolean(instance?.running), enabled, instance?.error || debug())
+    assert.equal(mod.running, null)
+  }
+  // A thrown apply() must leave the failed primary off without stopping its working copy.
+  const configurePrimary = (token) => call('/save', { ext: { [probe.id]: { token } } })
+  const enablePrimary = () => call('/save', {
+    modules: { [probe.id]: { enabled: true, baseEnabled: true } },
+  })
+  await configurePrimary('bad')
+  await enablePrimary()
+  const failed = (await list()).find(item => item.id === probe.id)
+  assert.equal(failed.baseEnabled, false)
+  assert.equal(failed.startupFailed, true)
+  assert.match(failed.error, /未读取到当前副本配置/)
+  assert.ok(failed.instances.find(item => item.id === copy.id)?.running)
+  await configurePrimary('fixture')
+  assert.equal((await list()).find(item => item.id === probe.id).running, null)
+  await enablePrimary()
+  const recovered = (await list()).find(item => item.id === probe.id)
+  assert.ok(recovered.running)
+  assert.equal(recovered.error, '')
   const remove = async (id, remaining = 0) => {
     const current = await tree()
     const item = current.instances.find(
@@ -115,6 +239,7 @@ test('空档案只装入框架预设，按分组添加、删除本地配置，�
     const change = await call('/save', { modules, chat: { maxInputWaitSec: 1 } })
     assert.equal(change.ok, true, change.message)
   }
+  await change({ type: 'instance', moduleId: 'chat', groupId: root })
   const reversible = ['stickers', 'gallery', 'mood', 'memory', 'purpose', 'autotelic']
   for (const enabled of [false, true]) {
     await set(Object.fromEntries(reversible.map((id) => [id, { enabled }])))
@@ -125,7 +250,7 @@ test('空档案只装入框架预设，按分组添加、删除本地配置，�
       assert.equal(!!entry?.running, enabled, id + ' ' + entry?.error)
     }
   }
-  await set({ persona: { enabled: false } })
+  await set({ persona: { enabled: false }, chat: { enabled: true }, llm: { enabled: true } })
   assert.equal(fake.variables.get('aurabot_persona')(), '')
   let state
   await wait(async () => (state = await call('/sandbox/status')).connected)
@@ -140,7 +265,8 @@ test('空档案只装入框架预设，按分组添加、删除本地配置，�
   await send('没有人格')
   await wait(() => seen.length)
   assert.equal(seen[0], '')
-  await set({ persona: { enabled: true }, chat: { enabled: false } })
+  await set({ persona: { enabled: true }, chat: { enabled: false }, llm: { enabled: true } })
+  assert.equal(app.modules.chatInstances().length, 0, '停用显式聊天不应回退到内置聊天')
   assert.ok(fake.variables.get('aurabot_persona')())
   const requests = []
   fake.ctx.llm.stream = async function* (request) {

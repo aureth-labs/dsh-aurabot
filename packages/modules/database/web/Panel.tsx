@@ -1,5 +1,8 @@
 import * as React from 'react'
+import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../../../client/openaffectui/ui/Button.tsx'
 import { useEffect, useRef, useState } from 'react'
+import { LoadSkeleton } from '../../../../client/core/ui/Pending.tsx'
 import styles from './panel.css'
 import { rankNames as rank } from '../../../../src/core/config/permissions.ts'
 import { get, post } from '../../../../client/core/api/api.ts'
@@ -40,13 +43,12 @@ export function DatabasePage({ toast }: { toast(message: string, kind?: string):
   const table = identities ? 'user' : selectedTable
   const saving = useRef(false),
     cancelBlur = useRef(false)
-  const [tables, setTables] = useState<string[]>([]),
+  const [tables, setTables] = useState<string[] | null>(null),
     [groups, setGroups] = useState<IdentityGroup[]>([]),
     [data, setData] = useState<TableData | null>(null)
   const [columns, setColumns] = useState<Record<string, string>>({})
   const [catalogError, setCatalogError] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState('q=')
   const [revision, refresh] = useState(0),
     [edit, setEdit] = useState<CellEdit | null>(null),
     [error, setError] = useState('')
@@ -83,13 +85,11 @@ export function DatabasePage({ toast }: { toast(message: string, kind?: string):
   useEffect(() => {
     let active = true
     setError('')
-    setLoading(true)
     const q = new URLSearchParams(query)
     q.set('table', table)
     q.set('offset', String(page * 30))
     get(api + 'rows?' + q).then((r) => {
       if (!active) return
-      setLoading(false)
       if (!r.ok) {
         setData(null)
         setError(r.message)
@@ -135,7 +135,7 @@ export function DatabasePage({ toast }: { toast(message: string, kind?: string):
         : asText(value) || '—'
     if (!editing)
       return editable ? (
-        <button
+        <Button variant="plain"
           type="button"
           className="ab-db-cell"
           disabled={busy}
@@ -146,7 +146,7 @@ export function DatabasePage({ toast }: { toast(message: string, kind?: string):
           }}
         >
           {display}
-        </button>
+        </Button>
       ) : (
         display
       )
@@ -222,7 +222,7 @@ export function DatabasePage({ toast }: { toast(message: string, kind?: string):
       },
     }
     return (
-      <input
+      <FieldControl
         {...editor}
         onChange={(e) => setEdit({ ...edit, value: e.target.value })}
         onBlur={(e) => {
@@ -236,27 +236,19 @@ export function DatabasePage({ toast }: { toast(message: string, kind?: string):
     setPage(0)
     setFilter('')
     setColumns({})
-    setQuery('')
+    setQuery('q=')
   }
+  // The catalog and the initial rows arrive independently. Reveal the layout together.
+  const waiting = !catalogError && !error && (!tables || !data)
   return (
-    <div className="ab-grid ab-database">
+    <div className="ab-grid ab-database" aria-busy={waiting}>
       <style>{styles}</style>
       <p
         role="status"
-        className={
-          'ab-note ' +
-          (error || catalogError
-            ? 'err'
-            : loading || !tables.length
-              ? 'warn ab-service-testing'
-              : 'ab-service-ready')
-        }
+        className={'ab-note ' + (catalogError || error ? 'err' : 'ab-service-ready')}
+        style={{ visibility: waiting ? 'hidden' : undefined }}
       >
-        {error || catalogError
-          ? '插件已启用，但服务未就绪。' + (catalogError || error)
-          : loading || !tables.length
-            ? '插件已启用，正在读取数据表…'
-            : '插件已启用，服务已经就绪。'}
+        {catalogError || error || '插件已启用，服务已经就绪。'}
         {(error || catalogError) && (
           <Btn small onClick={() => refresh((n) => n + 1)}>
             重试
@@ -295,7 +287,7 @@ export function DatabasePage({ toast }: { toast(message: string, kind?: string):
                 ...groups.map((g) => ({ value: String(g.id), label: g.name })),
               ]}
             />
-            <input
+            <FieldControl
               className="ab-input"
               aria-label="分组名称"
               placeholder="分组名称"
@@ -348,25 +340,26 @@ export function DatabasePage({ toast }: { toast(message: string, kind?: string):
           ))}
         </Card>
       )}
+      {waiting ? <LoadSkeleton layout="database" label="正在读取数据表" /> : (
       <div className={identities ? 'ab-db-accounts' : 'ab-db-workspace'}>
         {!identities && (
-          <nav className="ab-db-nav" aria-label="数据表">
+          <nav className="ab-db-nav ab-load-result" aria-label="数据表">
             <b>数据表</b>
-            {tables.map((t) => (
-              <button
+            {tables?.map((t) => (
+              <Button variant="plain"
                 type="button"
                 key={t}
                 aria-current={table === t ? 'page' : undefined}
                 onClick={() => choose(t)}
               >
                 {t}
-              </button>
+              </Button>
             ))}
           </nav>
         )}
-        <Card title={identities ? '可关联账号' : table}>
+        <Card className="ab-load-result" title={identities ? '可关联账号' : table}>
           <div className="ab-db-toolbar">
-            <input
+            <FieldControl
               className="ab-input"
               type="search"
               aria-label="筛选记录"
@@ -379,6 +372,7 @@ export function DatabasePage({ toast }: { toast(message: string, kind?: string):
               }}
             />
           </div>
+          {!error && data?.table !== table && <LoadSkeleton label="正在读取记录" />}
           {data?.table === table && (
             <div className="ab-db-table" role="region" aria-label="记录" tabIndex={0}>
               <table
@@ -394,7 +388,7 @@ export function DatabasePage({ toast }: { toast(message: string, kind?: string):
                     {Object.keys(data.fields).map((k) => (
                       <th key={k}>
                         {k}
-                        <input
+                        <FieldControl
                           className="ab-input"
                           type="search"
                           aria-label={'筛选 ' + k}
@@ -457,6 +451,7 @@ export function DatabasePage({ toast }: { toast(message: string, kind?: string):
           </div>
         </Card>
       </div>
+      )}
     </div>
   )
 }

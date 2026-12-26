@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from '../../../../client/core/ui/react.ts'
+import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../../../client/openaffectui/ui/Button.tsx'
 import { get } from '../../../../client/core/api/api.ts'
 import styles from './panel.css'
 
@@ -168,10 +170,10 @@ export function SubscriptionBoard({
             {count} 个来源 · {receivers.length} 个接收会话
           </span>
         </div>
-        <button disabled={busy} aria-label="刷新订阅" onClick={() => load()}>
+        <Button variant="plain" disabled={busy} aria-label="刷新订阅" onClick={() => load()}>
           <Icon id="refresh" />
           {busy ? '读取中' : '刷新'}
-        </button>
+        </Button>
       </div>
       <div className="sp-help">
         <Icon id="feed" />
@@ -188,7 +190,7 @@ export function SubscriptionBoard({
         <div className="sp-filters">
           <label>
             <Icon id="search" />
-            <input
+            <FieldControl
               type="search"
               aria-label="搜索订阅"
               placeholder="搜索来源、群名、账号或 ID"
@@ -266,19 +268,19 @@ export function SubscriptionBoard({
           {query || destination ? (
             <>
               <span>没有匹配的订阅</span>
-              <button
+              <Button variant="plain"
                 onClick={() => {
                   search('')
                   filter('')
                 }}
               >
                 清除筛选
-              </button>
+              </Button>
             </>
           ) : (
             <>
               <span>还没有可用的订阅来源</span>
-              <button onClick={() => go('market')}>浏览插件市场</button>
+              <Button variant="plain" onClick={() => go('market')}>浏览插件市场</Button>
             </>
           )}
         </div>
@@ -292,7 +294,7 @@ export function SubscriptionBoard({
                 {m.error ? '启动失败，请检查配置和依赖' : m.enabled ? '等待插件注册来源' : '已停用'}
               </small>
             </div>
-            <button onClick={() => go('ext:' + m.id)}>去设置</button>
+            <Button variant="plain" onClick={() => go('ext:' + m.id)}>去设置</Button>
           </div>
         ))}
     </section>

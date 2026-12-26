@@ -138,11 +138,11 @@ test('单群只改明确项，保持原有继承、白名单、记忆及其它�
   assert.deepEqual(x.cfg().memory, before.memory)
   assert.match(await x.run(`修改 ${G} 主动 关`), /设置没变/)
   assert.equal(x.saves(), 1)
-  await x.run(`修改 ${G} 窗口 开 旁听 开 白名单 关`)
+  await x.run(`修改 ${G} 窗口 开 白名单 关`)
   assert.equal(x.cfg().chatRooms[room(G)]?.group.proactiveEnabled, false)
   assert.equal(x.cfg().chatRooms[room(G)]?.group.engagedEnabled, true)
   assert.deepEqual(x.cfg().allow.groups, [])
-  assert.deepEqual(x.cfg().memory.passiveGroups, [H, G])
+  assert.deepEqual(x.cfg().memory.passiveGroups, [])
 })
 test('跨平台群 ID 原样保留，两个账号的批量预览各自确认', async () => {
   const x = setup({
@@ -176,7 +176,7 @@ test('跨平台群 ID 原样保留，两个账号的批量预览各自确认', a
 test('批量须确认，只保存一次；确认不能重放，群号去重，中英文逗号都可用', async () => {
   const x = setup(),
     before = structuredClone(x.cfg())
-  const preview = await x.run(`修改 ${G}， ${H}、${G} 主动 关 窗口 开 旁听 开`)
+  const preview = await x.run(`修改 ${G}， ${H}、${G} 主动 关 窗口 开`)
   assert.match(preview, /2 个群/)
   assert.match(preview, /尚未修改/)
   assert.deepEqual(x.cfg(), before)
@@ -189,7 +189,7 @@ test('批量须确认，只保存一次；确认不能重放，群号去重，�
       proactiveEnabled: false,
       engagedEnabled: true,
     })
-  assert.deepEqual(x.cfg().memory.passiveGroups, [G, H])
+  assert.deepEqual(x.cfg().memory.passiveGroups, [])
   assert.deepEqual(x.cfg().allow.groups, [G])
   assert.match(await x.run(confirm(preview)), /没有有效/)
   assert.equal(x.saves(), 1)
@@ -260,7 +260,7 @@ test('所有群查询分页明确、包含非白名单群，查询不改暂停�
   assert.match(last, /第 2\/2 页/)
   assert.match(last, /已到末页/)
   assert.match(await x.run('查看 全部 3'), /没有这一页/)
-  assert.match(await x.run(`查看 ${H}`), /此群放行前不会收到新的聊天内容/)
+  assert.match(await x.run(`查看 ${H}`), /当前会话限制未放行此群，不处理入站消息/)
   assert.deepEqual(x.cfg(), before)
   assert.equal(x.saves(), 0)
 })
@@ -317,7 +317,7 @@ test('恢复默认只删接话覆盖；零概率恢复与自然语言工具一�
   assert.equal(x.cfg().chatRooms[room(G)]?.group.engagedEnabled, false, '保持原来的有效关闭')
   await x.run(`恢复 ${G}`)
   assert.equal(x.cfg().chatRooms[room(G)]?.group, undefined)
-  assert.deepEqual(x.cfg().memory.passiveGroups, [G])
+  assert.deepEqual(x.cfg().memory.passiveGroups, [])
   assert.deepEqual(x.cfg().allow.groups, [G])
   const y = setup({ debug: true }),
     before = structuredClone(y.cfg())
@@ -348,7 +348,7 @@ test('查询按群分段，单群保留限制，批量回执逐项列出改动',
   assert.match(all, /甲（30000003）\n模式：允许 AI 聊天\n白名单：在/)
   assert.match(all, /主动：关（基础 22%）；窗口：开\n记忆：开（白名单群规则）/)
   assert.match(all, /\n\n乙（40000004）\n模式：不响应群消息\n白名单：不在/)
-  assert.match(all, /旁听新文字/)
+  assert.doesNotMatch(all, /旁听新文字/)
   const one = await x.run(`查看 ${G}`)
   assert.match(one, /主动插话：关/)
   assert.match(one, /窗口接话：开/)
@@ -379,25 +379,15 @@ test('总开关、调试、暂停、静默和零次数限制不能被简短排�
   assert.match(await y.run(`查看 ${H}`), /记忆总开关关闭/)
 })
 
-test('单群和批量模式确定执行，冲突参数不猜；恢复默认保留模式', async () => {
+test('旧版群设置指令不能再写入旁听名单和群响应模式', async () => {
   const x = setup()
-  assert.match(await x.run(`修改 ${G} 模式 仅模块`), /群响应模式：仅模块/)
-  assert.deepEqual(x.cfg().group.moduleOnlyGroups, [G])
-  assert.match(await x.run(`查看 ${G}`), /AI 不接话/)
   const before = structuredClone(x.cfg())
-  for (const s of ['模式 任意', '模式 仅模块 白名单 开', '模式 仅模块 模式 允许AI聊天']) {
-    assert.match(await x.run(`修改 ${G} ${s}`), /未修改/)
-    assert.deepEqual(x.cfg(), before)
+  for (const key of ['模式 不响应群消息', '模式 仅模块', '模式 允许AI聊天', '旁听 开', '窗口 开 旁听 关']) {
+    for (const ids of [G, G + ',' + H]) {
+      const result = await x.run('修改 ' + ids + ' ' + key)
+      assert.doesNotMatch(result, /已保存|确认 \d{6}/)
+      assert.equal(x.saves(), 0)
+      assert.deepEqual(x.cfg(), before)
+    }
   }
-  await x.run(`恢复 ${G}`)
-  assert.deepEqual(x.cfg().group.moduleOnlyGroups, [G])
-  const p = await x.run(`修改 ${G},${H} 模式 不响应群消息`)
-  assert.match(p, /尚未修改/)
-  assert.match(p, /模式 不响应群消息/)
-  await x.run(confirm(p))
-  assert.deepEqual(x.cfg().inboundAccess, before.inboundAccess)
-  assert.ok([G, H].every((id) => x.cfg().group.disabledGroups.includes(id)))
-  await x.run(`修改 ${G} 模式 允许AI聊天`)
-  assert.deepEqual(x.cfg().allow.groups, [G])
-  assert.deepEqual(x.cfg().group.moduleOnlyGroups, [])
 })

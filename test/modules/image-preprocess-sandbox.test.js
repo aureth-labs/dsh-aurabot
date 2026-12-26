@@ -48,6 +48,7 @@ test('聊天沙盒：原图保留，长图切片、动图抽帧，坏图不会�
     join(root, 'config.json'),
     JSON.stringify({
       enabled: true,
+      modules: { 'gif-to-grid': { enabled: true } },
       owners: [{ platform: 'sandbox', userId: '10001' }],
       voice: { enabled: false },
       chat: { maxInputWaitSec: 1 },

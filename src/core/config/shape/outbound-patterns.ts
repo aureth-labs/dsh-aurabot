@@ -17,7 +17,7 @@ const privateKeyPattern = String.raw`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`
 // Keep each editable row focused on one path, host or credential format.
 const host = (pattern: string) => String.raw`(?<![\w.-])${pattern}(?![\w.-])`
 const path = (pattern: string) => String.raw`(?<![\w./:%-])/${pattern}`
-export const defaultPatterns = [
+const localPatterns = [
   String.raw`\b[A-Z]:[\\/][^\s<>|]+`,
   String.raw`file:\/\/`,
   String.raw`\\\\[\w.-]+\\[^\s<>|]+`,
@@ -25,6 +25,8 @@ export const defaultPatterns = [
   path(String.raw`[\p{L}\p{N}_.-]+/[\p{L}\p{N}_.-]+`),
   path(String.raw`[\p{L}\p{N}_-]+\.[\p{L}\p{N}_-]+`),
   path(String.raw`(?:home|etc|var|usr|tmp|root|Users|Volumes|mnt|opt)(?![\w.-])`),
+]
+const networkPatterns = [
   host('localhost'),
   host(String.raw`(?:[\w-]+\.)+(?:lan|local|internal)`),
   host(String.raw`(?:127|10)(?:\.\d{1,3}){3}`),
@@ -33,6 +35,8 @@ export const defaultPatterns = [
   host(String.raw`0\.0\.0\.0`),
   String.raw`(?<![\w:])::1(?![\w:])`,
   String.raw`(?<![\w:])(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):[\da-f:]+(?![\w:])`,
+]
+const secretPatterns = [
   String.raw`\b(?:sk|ab|kg)[-_][\w-]{4,}\b`,
   String.raw`\b(?:sk|ab|kg)(?=[a-z\d]*\d)[a-z\d]{12,}\b`,
   String.raw`\bapi[ _-]?key[-_][\w-]{4,}\b`,
@@ -41,6 +45,16 @@ export const defaultPatterns = [
   keyValueSecretPattern,
   privateKeyPattern,
 ]
+
+export const defaultPatterns = [...localPatterns, ...networkPatterns, ...secretPatterns]
+
+// 不向日志、用户或模型传递命中的原文或用户自定义正则。
+export function reviewCategory(source: string) {
+  if (localPatterns.includes(source)) return 'path'
+  if (networkPatterns.includes(source)) return 'network'
+  if (secretPatterns.includes(source)) return 'credential'
+  return 'keyword'
+}
 
 const previousDefaultPatternSets: string[][] = [
   [

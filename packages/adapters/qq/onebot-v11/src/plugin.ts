@@ -1,5 +1,6 @@
 import type { PluginContext } from '../../../../../src/types/plugin/ctx.ts'
 import { applyOneBotAdapter, createOneBotSchema, type OneBotRuntimeConfig } from './runtime.ts'
+import { oneBotAddressError } from './endpoint.ts'
 
 import {
   ensureNotRainMeowAccountReady,
@@ -36,6 +37,8 @@ export function apply(ctx: PluginContext, config: Config) {
         }),
     })
   }
+  const error = oneBotAddressError(config)
+  if (error && config.wsUrl?.trim()) throw Error(error)
   return applyOneBotAdapter(ctx, config, {
     adapterName: name,
     mode: 'external',

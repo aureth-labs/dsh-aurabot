@@ -58,13 +58,17 @@ test('调试模式：不整理记忆（不然流水还是会被提炼进来）',
   assert.equal(r, undefined, 'tick 直接返回，不做整理')
 })
 
-test('面板有调试开关 / 调试对话，不会在合并上游后丢失', () => {
+test('首页使用独立沙盒，只有日志插件控制 debug 输出', () => {
   const src = readClientSource()
-  assert.ok(src.includes("toggleRun('debug', v)"), '右上角缺调试开关')
-  assert.ok(src.includes("post('/debug/session')"), '缺新建 / 打开调试会话')
-  assert.ok(src.includes("post('/debug/say'"), '缺调试对话发送')
-  assert.ok(src.includes('function DebugChat('), '缺调试对话组件')
-  assert.match(src, /cfg\.debug\s*\?\s*\{\s*cls: 'warn', text: '在线 · 调试'/)
+  const overview = readFileSync(new URL('../../client/tabs/overview/Panel.tsx', import.meta.url), 'utf8')
+  const loggerConfig = readFileSync(new URL('../../packages/modules/logger/config.ts', import.meta.url), 'utf8')
+  const appIndex = readFileSync(new URL('../../packages/app/index.ts', import.meta.url), 'utf8')
+  assert.ok(src.includes("post('/companion/say'"))
+  assert.ok(loggerConfig.includes('是否输出 debug 日志'))
+  assert.ok(appIndex.includes('cfg.ext?.logger?.debug === true'))
+  assert.match(overview, /<CompanionChat /)
+  assert.doesNotMatch(overview, /DebugChat|调试对话|\/debug\//)
+  assert.ok(!src.includes("toggleRun('debug', v)"))
 })
 
 test('调试模式：不收表情（不往表情库里添东西）', async () => {

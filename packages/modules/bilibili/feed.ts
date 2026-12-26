@@ -157,7 +157,7 @@ export function createFeedMonitor(ctx: Host, read: Read) {
       const state = entry.state
       let delay = 60000
       try {
-        if (ctx.root.config.enabled && !ctx.root.config.debug) {
+        if (ctx.root.config.enabled) {
           await poll(
             uid,
             state,
@@ -169,8 +169,7 @@ export function createFeedMonitor(ctx: Host, read: Read) {
               if (
                 live() &&
                 state === entry.state &&
-                ctx.root.config.enabled &&
-                !ctx.root.config.debug
+                ctx.root.config.enabled
               )
                 await ctx.parallel('bilibili/feed-update', { ...item, sourceInstance: ctx.instanceUuid ?? ctx.instanceId })
             },

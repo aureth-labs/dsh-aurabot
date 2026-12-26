@@ -1,36 +1,26 @@
 import { updateFiles } from './update-files.ts'
-import React, { useEffect, useState } from '../../core/ui/react.ts'
+import React, { useState } from '../../core/ui/react.ts'
+import { FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
+import { Button } from '../../openaffectui/ui/Button.tsx'
 import { get, post } from '../../core/api/api.ts'
+import { MarketCard, MarketStatus, useMarketCatalog } from './MarketStatus.tsx'
 import {
   githubRawImageUrl,
   normalizeReferenceImages,
   parsePersonaFrontMatter,
 } from '../../../src/persona/frontmatter.ts'
-import { MarketToolbar, MarketFilters } from './MarketToolbar.tsx'
+import { MarketDate, useFileOrder, MarketToolbar } from './MarketToolbar.tsx'
 import { MarketImport } from './MarketImport.tsx'
 import { formatMarketUpdatedAt } from './market-time.ts'
 
 export function PersonaMarket({ toast, reload, go }) {
-  const [market, setMarket] = useState(null)
   const [preview, setPreview] = useState(null)
-  const [busy, setBusy] = useState(false)
+  const [working, setBusy] = useState(false)
   const [search, setSearch] = useState('')
-  const [tag, setTag] = useState('')
   const [copy, setCopy] = useState(null)
-  async function load(force = false) {
-    setBusy(true)
-    try {
-      const next = await get('/persona/market' + (force ? '?force=1' : ''))
-      setMarket(next)
-      setTag((value) => next.cards?.some((card) => card.id !== 'dafeiyu' && card.tags?.includes(value)) ? value : '')
-      setPreview(null)
-    } finally {
-      setBusy(false)
-    }
-  }
-  useEffect(() => {
-    void load()
-  }, [])
+  const { data: market, setData: setMarket, load, loading: refreshing } =
+    useMarketCatalog('/persona/market', () => setPreview(null))
+  const busy = working || refreshing
 
   async function show(card) {
     setBusy(true)
@@ -75,12 +65,12 @@ export function PersonaMarket({ toast, reload, go }) {
       await load()
     } finally { setProgress(''); setBusy(false) }
   }
+  const { control, order } = useFileOrder('人格')
   const term = search.trim().toLowerCase()
   const cards = (market?.cards || []).filter((card) => card.id !== 'dafeiyu')
   const updatedAtLabel = formatMarketUpdatedAt(market?.generatedAt)
   const visible = cards.filter(
     (card) =>
-      (!tag || card.tags?.includes(tag)) &&
       [card.name, card.id, card.description, card.author, ...(card.tags || [])]
         .join(' ')
         .toLowerCase()
@@ -108,13 +98,12 @@ export function PersonaMarket({ toast, reload, go }) {
     <section className="persona-square">
       <div hidden={Boolean(preview)}>
         <MarketToolbar
-          title="社区人格"
-          count={cards.length}
-          loading={!market && busy}
+          sort={control}
+          loading={refreshing}
           disabled={Boolean(busy)}
           refresh={() => load(true)}
           search={
-            <input
+            <FieldControl
               type="search"
               aria-label="搜索人格"
               placeholder="搜索名称、简介或标签…"
@@ -123,13 +112,11 @@ export function PersonaMarket({ toast, reload, go }) {
             />
           }
         >
-          <button type="button" className="ps-button primary" disabled={Boolean(busy) || !updates.length} onClick={updateAll}>
+          <Button variant="plain" type="button" className="ps-button primary" disabled={Boolean(busy) || !updates.length} onClick={updateAll}>
             {progress || `一键更新（${updates.length}）`}
-          </button>
+          </Button>
         </MarketToolbar>
-        <MarketFilters groups={cards.map((card) => card.tags || [])} value={tag} onChange={setTag} />
-        {!market && <p>正在读取人格市场…</p>}
-        {market && !market.ok && <p role="alert">{market.message}</p>}
+        <MarketStatus name="人格" result={market} loading={refreshing} retry={() => load(true)} />
         {market?.ok && !cards.length && <p>当前市场源还没有收录人格。</p>}
         {cards.length > 0 && !visible.length && <p>没有匹配的人格。</p>}
         <div className="ps-grid">
@@ -143,24 +130,18 @@ export function PersonaMarket({ toast, reload, go }) {
             } : current)}
             open={() => go('character')}
           />
-          {visible.map((card) => (
-            <article key={card.id} className="ps-card">
+          {order(visible).map((card) => (
+            <MarketCard key={card.id}>
               <div className="ab-market-byline">
                 <h3>
-                  <button className="ps-title" disabled={busy} onClick={() => show(card)}>
+                  <Button variant="plain" className="ps-title" disabled={busy} onClick={() => show(card)}>
                     {card.name}
-                  </button>
+                  </Button>
                 </h3>
                 {card.author && <span className="ab-market-author">@{String(card.author).replace(/^@/, '')}</span>}
               </div>
               {card.description && <p className="ps-desc">{card.description}</p>}
-              <div className="ps-tags">
-                {card.tags?.map((t) => (
-                  <span className="ps-tag" key={t}>
-                    {t}
-                  </span>
-                ))}
-              </div>
+              <MarketDate value={card.updatedAt} />
               <div className="ps-foot">
                 {card.source && (
                   <a
@@ -173,15 +154,15 @@ export function PersonaMarket({ toast, reload, go }) {
                   </a>
                 )}
                 <div className="ps-actions">
-                  <button className="ps-link" disabled={busy} onClick={() => show(card)}>
+                  <Button variant="plain" className="ps-link" disabled={busy} onClick={() => show(card)}>
                     查看原文
-                  </button>
-                  <button className="ps-button" disabled={busy || (card.installed && !card.update)} onClick={() => download(card)}>
+                  </Button>
+                  <Button variant="plain" className="ps-button" disabled={busy || (card.installed && !card.update)} onClick={() => download(card)}>
                     {card.modified ? '本地已修改' : card.update ? '更新' : card.installed ? '已安装' : '下载'}
-                  </button>
+                  </Button>
                 </div>
               </div>
-            </article>
+            </MarketCard>
           ))}
         </div>
         {updatedAtLabel && <p className="ab-market-info">此数据最后更新于 {updatedAtLabel}</p>}
@@ -189,7 +170,7 @@ export function PersonaMarket({ toast, reload, go }) {
       {preview && (
         <section className="ps-detail" aria-labelledby="persona-preview-title">
           <div className="ps-detail-bar">
-            <button
+            <Button variant="plain"
               type="button"
               className="ps-button ps-back-btn"
               autoFocus
@@ -199,54 +180,54 @@ export function PersonaMarket({ toast, reload, go }) {
               }}
             >
               ← 返回人格市场
-            </button>
+            </Button>
             {copy ? (
               <div className="ps-actions">
                 <label>
                   本机人格 ID{' '}
-                  <input
+                  <FieldControl
                     className="ps-search"
                     maxLength={40}
                     value={copy.id}
                     onChange={(e) => setCopy({ id: e.target.value })}
                   />
                 </label>
-                <button
+                <Button variant="plain"
                   type="button"
                   className="ps-button primary"
                   disabled={busy || !copy.id.trim()}
                   onClick={() => download(preview, copy.id.trim())}
                 >
                   保存副本
-                </button>
-                <button
+                </Button>
+                <Button variant="plain"
                   type="button"
                   className="ps-link"
                   disabled={busy}
                   onClick={() => setCopy(null)}
                 >
                   取消
-                </button>
+                </Button>
               </div>
             ) : (
               <div className="ps-actions">
-                <button
+                <Button variant="plain"
                   type="button"
                   className="ps-button primary"
                   disabled={busy || (preview.installed && !preview.update)}
                   onClick={() => download(preview)}
                 >
                   {preview.modified ? '本地已修改' : preview.update ? '更新' : preview.installed ? '已安装' : '下载'}
-                </button>
+                </Button>
                 {preview.installed && (
-                  <button
+                  <Button variant="plain"
                     type="button"
                     className="ps-button"
                     disabled={busy}
                     onClick={() => setCopy({ id: preview.id.slice(0, 35) + '-copy' })}
                   >
                     另存为副本
-                  </button>
+                  </Button>
                 )}
               </div>
             )}

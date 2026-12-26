@@ -1,63 +1,31 @@
 import React from '../../core/ui/react.ts'
+import { FieldControl } from '../../openaffectui/ui/FieldControl.tsx'
 import { CommandList } from './Commands.tsx'
 import { pluginSettingsTab } from '../../core/nav.ts'
 import { useState, useEffect } from '../../core/ui/react.ts'
 import { get } from '../../core/api/api.ts'
-import { Btn, Card, cx, usePersisted } from '../../core/ui/ui.ts'
+import { Btn, Card, Seg, usePersisted } from '../../core/ui/ui.ts'
 import { rendererGroups } from './renderers.ts'
+import { LoadSkeleton } from '../../core/ui/Pending.tsx'
 import styles from './panel.css'
 const manageTabs = [
-  { id: 'commands', label: '聊天命令' },
-  { id: 'tools', label: 'AI 工具' },
-  { id: 'renderers', label: 'XML 渲染器' },
+  { value: 'commands', label: '聊天命令' },
+  { value: 'tools', label: 'AI 工具' },
+  { value: 'renderers', label: 'XML 渲染器' },
 ]
 
 function Manage(props) {
   const [view, setView] = usePersisted('manageTab', 'commands', props.initialManageTab)
-  function onTabKey(event, index) {
-    const count = manageTabs.length
-    const keys = {
-      ArrowLeft: (index + count - 1) % count,
-      ArrowRight: (index + 1) % count,
-      Home: 0,
-      End: count - 1,
-    }
-    if (!Object.hasOwn(keys, event.key)) return
-    event.preventDefault()
-    const next = keys[event.key]
-    setView(manageTabs[next].id)
-    event.currentTarget.parentElement.children[next].focus()
-  }
   return (
     <div className="ab-grid">
       <div className="ab-flex">
-        <div className="ab-seg" role="tablist" aria-label="管理功能">
-          {manageTabs.map(({ id, label }, index) => (
-            <button
-              key={id}
-              id={'ab-manage-' + id}
-              type="button"
-              role="tab"
-              aria-selected={id === view}
-              aria-controls="ab-manage-panel"
-              tabIndex={id === view ? 0 : -1}
-              className={cx(id === view && 'on')}
-              onClick={() => setView(id)}
-              onKeyDown={(event) => onTabKey(event, index)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <Seg tabs={{ label: '管理功能', id: 'ab-manage', panel: 'ab-manage-panel' }}
+          value={view} options={manageTabs} onChange={setView} />
       </div>
       <div id="ab-manage-panel" role="tabpanel" aria-labelledby={'ab-manage-' + view}>
-        {view === 'commands' ? (
-          <CommandList st={props.st} go={props.go} onSelectCommand={props.onSelectCommand} />
-        ) : view === 'renderers' ? (
-          <ManageRenderers mods={props.st.modules || []} go={props.go} st={props.st} reload={props.reload} />
-        ) : (
-          <ManageTools mods={props.st.modules || []} go={props.go} st={props.st} />
-        )}
+        <CommandList visible={view === 'commands'} st={props.st} go={props.go} onSelectCommand={props.onSelectCommand} />
+        <ManageTools visible={view === 'tools'} mods={props.st.modules || []} go={props.go} st={props.st} />
+        {view === 'renderers' && <ManageRenderers mods={props.st.modules || []} go={props.go} st={props.st} reload={props.reload} />}
       </div>
     </div>
   )
@@ -90,7 +58,7 @@ export function ManageRenderers({ mods, st, go, reload }) {
       }
     >
       <style>{styles}</style>
-      <input
+      <FieldControl
         className="ab-input ab-tool-search"
         type="search"
         placeholder="搜索插件、适配器、工具或 XML 标签"
@@ -125,7 +93,7 @@ export function ManageRenderers({ mods, st, go, reload }) {
 
 const overviewToolLimit = 5
 
-export function ManageTools({ mods, st, go, origin = 'manage' }) {
+export function ManageTools({ mods, st, go, visible = true, origin = 'manage' }) {
   const [data, setData] = useState(null)
   const [search, setSearch] = useState('')
   const [refresh, setRefresh] = useState(0)
@@ -157,6 +125,8 @@ export function ManageTools({ mods, st, go, origin = 'manage' }) {
       active = false
     }
   }, [version, refresh])
+  if (!visible) return null
+  if (!data) return <LoadSkeleton layout="cards" label="正在读取工具" />
   return (
     <Card
       title="AI 工具"
@@ -168,7 +138,7 @@ export function ManageTools({ mods, st, go, origin = 'manage' }) {
     >
       <style>{styles}</style>
       {data?.tools?.length > 0 && (
-        <input
+        <FieldControl
           className="ab-input ab-tool-search"
           type="search"
           placeholder="搜索工具名、插件或描述"
@@ -177,9 +147,7 @@ export function ManageTools({ mods, st, go, origin = 'manage' }) {
           onChange={(e) => setSearch(e.target.value)}
         />
       )}
-      {!data ? (
-        <p role="status">正在读取工具…</p>
-      ) : data.ok === false ? (
+      {data.ok === false ? (
         <p role="alert">{data.message}</p>
       ) : !data.tools?.length ? (
         <p className="ab-muted">当前没有插件向 AI 提供工具。</p>

@@ -65,7 +65,7 @@ test('错误页、空正文、截断和伪 ZIP 不能赢得下载', async (t) =>
 })
 test('禁用镜像、私有请求和非文件请求只访问原 URL', async (t) => {
   const calls = []
-  const { client, config, github } = fixture(t, async (address) => {
+  const { client, service, config, github } = fixture(t, async (address) => {
     calls.push(address)
     return new Response(null, { status: 304 })
   })
@@ -88,11 +88,10 @@ test('禁用镜像、私有请求和非文件请求只访问原 URL', async (t) 
   await client.get(url)
   config.githubProxy = true
   github.proxyEnabled = false
-  await client.get(url)
-  github.proxyEnabled = true
+  assert.equal(service.transport('market', 'market').mirrors.proxyEnabled, true)
   github.proxies = []
   await client.get(url)
-  assert.deepEqual(calls, [url, url, url])
+  assert.deepEqual(calls, [url, url])
 })
 test('调用方取消下载会终止包括 Apifox 在内的所有请求', async (t) => {
   const controller = new AbortController()

@@ -97,7 +97,7 @@ function setup(t, options = {}) {
 }
 
 test('自主回看沿用计划权限，重启后按时核对最新记录，只说一次', async (t) => {
-  const { state, room, start, schedule } = setup(t)
+  const { state, room, start, schedule, cfg } = setup(t)
   assert.equal(toolFeature('autotelic_revisit'), 'planning')
   assert.equal((await schedule({ minutes: 0 })).ok, false)
   assert.equal((await schedule()).ok, true)
@@ -112,6 +112,7 @@ test('自主回看沿用计划权限，重启后按时核对最新记录，只�
   await state.tick()
   assert.equal(state.calls.length, 0)
   state.busy = false
+  cfg.debug = true
   await Promise.all([state.tick(), state.tick()])
   start()
   await state.tick()

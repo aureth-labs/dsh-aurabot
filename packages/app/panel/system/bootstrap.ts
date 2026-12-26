@@ -1,3 +1,4 @@
+import { safeMode } from '../../../../src/core/runtime/safe-mode.ts'
 import { isHostOwner } from '../../../../src/core/runtime/host-owner.ts'
 import { panelSecret } from './secret-field.ts'
 import { registeredThemes } from '../../../../src/core/config/plugin-themes.ts'
@@ -71,6 +72,7 @@ export function registerBootstrap({
   ctx = undefined,
   getConfig,
   connections,
+  getMessageStats = undefined,
   mods,
   coreIsReady,
   http,
@@ -84,7 +86,7 @@ export function registerBootstrap({
   const controlsView = () => ({
     enabled: Boolean(getConfig().enabled),
     debug: Boolean(getConfig().debug),
-    safeMode: Boolean(getConfig().safeMode),
+    safeMode: safeMode(getConfig()),
   })
   const connectionsView = () => connectionRows(Boolean(getConfig().enabled), connections())
 
@@ -122,6 +124,7 @@ export function registerBootstrap({
       navigationRevision: navRevision(),
       controls: controlsView(),
       connections: connectionsView(),
+      stats: getMessageStats?.(),
     }
   })
   // 仅返回当前进程公开的版本号。内置 Electron Node 可能与终端里的 Node 不同。

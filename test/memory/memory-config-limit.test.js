@@ -1,3 +1,4 @@
+import { panelElement } from '../helpers/client-bundle.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -35,7 +36,7 @@ function panelHarness(initial = {}) {
     useContext: (context) => context.value,
     Component: class {},
     Fragment: 'fragment',
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    createElement: panelElement,
     useState: (init) => {
       const i = hook++
       if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init

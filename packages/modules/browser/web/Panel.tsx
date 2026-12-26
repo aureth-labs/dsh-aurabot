@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
 import { get } from '../../../../client/core/api/api.ts'
 import { BoundField, Btn, Card, Row, Switch } from '../../../../client/core/ui/ui.ts'
 import styles from './panel.css'
@@ -87,7 +88,7 @@ export function BrowserPanel({ draft, setDraft, st }: PanelProps) {
             <div className="browser-path">
               <label htmlFor="ab-browser-path">浏览器路径</label>
               <BoundField path="browser.executablePath" draft={draft} setDraft={setDraft}>
-                <input
+                <FieldControl
                   id="ab-browser-path"
                   type="text"
                   className="ab-input wide"
@@ -132,7 +133,7 @@ export function BrowserPanel({ draft, setDraft, st }: PanelProps) {
           hint="插件打开的页面在此期间没有导航或操作时会自动关闭。"
         >
           <BoundField path="browser.idleMinutes" draft={draft} setDraft={setDraft}>
-            <input
+            <FieldControl
               id="ab-browser-idle"
               type="number"
               className="ab-input sm"

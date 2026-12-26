@@ -89,6 +89,12 @@ test('根聊天调用一次，子组聊天按根到子顺序调用两次，不�
   assert.deepEqual(receipts.map(r => r.messageId), ['1', '2', '3'])
 })
 
+test('聊天插件公开 quote，不把旧版 reply 别名作为 XML 渲染器', async () => {
+  const { rendererInfo } = await import('../../src/core/module/kernel/renderers.ts')
+  const result = rendererInfo({ source: 'builtin', moduleId: 'chat', def: {} }, [])
+  assert.deepEqual(result.reply, ['message', 'text', 'img', 'file', 'quote'])
+})
+
 test('先审查再渲染，取消时不产生合成请求，缺少渲染器时整段静默丢弃', async t => {
   const { modules, bot, requests, sent, receipts, contexts } = await setup(t)
   await bot.sendMessage('cancel', '<voice>secret</voice>')

@@ -33,6 +33,7 @@ test('同步时区与恢复服务器时区均需确认，仅修改草稿', async
   }
   const click = async (label, action) => {
     const { tree } = ui.render('TimeZoneSettings', {
+      serverZone: zone === 'UTC' ? 'Asia/Shanghai' : 'UTC',
       draft, setDraft: update => { draft = update(draft) },
     })
     const original = draft

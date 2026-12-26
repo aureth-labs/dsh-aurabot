@@ -10,7 +10,7 @@ import { dataDir } from '../../../src/core/store/index.ts'
 import { bool, defineTool, int, str } from '../../../src/tools/index.ts'
 import { fileUrl } from './file.ts'
 
-async function attachmentBytes(ctx, bot, chat, file, limit) {
+export async function attachmentBytes(ctx, bot, chat, file, limit) {
   if (file.kind === 'voice') {
     const el = file.element
     const url = String(el.attrs.url || el.attrs.src || '')

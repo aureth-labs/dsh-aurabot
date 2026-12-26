@@ -1,0 +1,25 @@
+/* UploadTray: files being sent, fixed at the bottom. Tinted surface and a soft shadow, no borders. */
+:where(.ab-root) .upt { position: fixed; z-index: 40; inset-inline: var(--oa-s3); inset-block-end: var(--oa-s3); margin-inline: auto; inline-size: min(420px, calc(100% - var(--oa-s3) * 2)); max-block-size: 50vh; display: flex; flex-direction: column; overflow: hidden; border-radius: var(--oa-radius-panel); background: var(--oa-panel); color: var(--oa-text); box-shadow: 0 12px 40px rgb(0 0 0 / 0.22); animation: ab-oa-upt-in 0.28s var(--oa-ease) both; }
+:where(.ab-root) .upt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--oa-s2); padding: var(--oa-s2) var(--oa-s3); background: var(--oa-soft); font-size: var(--oa-fs-md); }
+:where(.ab-root) .upt-fold, :where(.ab-root) .upt-x { display: grid; place-items: center; inline-size: 32px; block-size: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--oa-muted); cursor: pointer; }
+:where(.ab-root) .upt-fold:hover, :where(.ab-root) .upt-x:hover { background: var(--oa-soft-2); color: var(--oa-text); }
+:where(.ab-root) .upt-fold:focus-visible, :where(.ab-root) .upt-x:focus-visible, :where(.ab-root) .upt-btn:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+:where(.ab-root) .upt-list { margin: 0; padding: var(--oa-s2); list-style: none; display: flex; flex-direction: column; gap: var(--oa-s2); overflow-y: auto; }
+:where(.ab-root) .upt-row { display: flex; align-items: center; gap: var(--oa-s2); padding: var(--oa-s1); border-radius: var(--oa-radius-card); }
+:where(.ab-root) .upt-row[data-state="error"] { background: color-mix(in srgb, var(--oa-bad) 10%, var(--oa-bg)); }
+:where(.ab-root) .upt-thumb { flex: none; display: grid; place-items: center; inline-size: 40px; block-size: 40px; overflow: hidden; border-radius: 8px; background: var(--oa-soft); color: var(--oa-muted); }
+:where(.ab-root) .upt-thumb img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+:where(.ab-root) .upt-main { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; gap: 3px; }
+:where(.ab-root) .upt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--oa-fs-sm); font-weight: 600; direction: ltr; text-align: start; }
+:where(.ab-root) .upt-bar { display: block; block-size: 5px; border-radius: 999px; background: var(--oa-soft-2); overflow: hidden; }
+:where(.ab-root) .upt-bar > span { display: block; block-size: 100%; border-radius: inherit; background: var(--oa-primary); transition: inline-size 0.2s linear; }
+:where(.ab-root) .upt-note { display: inline-flex; align-items: center; gap: 4px; color: var(--oa-muted); font-size: var(--oa-fs-sm); line-height: 1.6; }
+:where(.ab-root) .upt-row[data-state="done"] .upt-note { color: var(--oa-ok); }
+:where(.ab-root) .upt-row[data-state="error"] .upt-note { color: var(--oa-bad); }
+:where(.ab-root) .upt-row[data-state="processing"] .upt-note::before { content: ''; flex: none; inline-size: 12px; block-size: 12px; border-radius: 50%; border: 2px solid currentColor; border-inline-end-color: transparent; animation: ab-oa-btn-spin 0.8s linear infinite; }
+:where(.ab-root) .upt-act { flex: none; display: flex; align-items: center; gap: 2px; }
+:where(.ab-root) .upt-btn { display: inline-flex; align-items: center; gap: 4px; block-size: 32px; padding-inline: var(--oa-s3); border: 0; border-radius: 999px; background: var(--oa-soft); color: var(--oa-text); font: inherit; font-size: var(--oa-fs-sm); font-weight: 600; cursor: pointer; }
+:where(.ab-root) .upt-btn:hover { background: var(--oa-soft-2); }
+@keyframes ab-oa-upt-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+/* lift above a bottom bar (phones) when the page has one */
+@media (max-width: 959px) { :where(.ab-root):has(.sticky-bar) .upt { inset-block-end: calc(76px + env(safe-area-inset-bottom, 0px)); } }

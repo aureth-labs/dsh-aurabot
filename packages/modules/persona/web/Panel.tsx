@@ -1,19 +1,18 @@
 import styles from './panel.css'
+import { Deck } from '../../../../client/core/ui/Deck.tsx'
 import React from '../../../../client/core/ui/react.ts'
+import { AreaControl, FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
 import { confirmAction } from '../../../../client/core/ui/dialog.ts'
 import { useState, useEffect, useRef } from '../../../../client/core/ui/react.ts'
-import { API, get, post } from '../../../../client/core/api/api.ts'
+import { API, get, panelGet, post } from '../../../../client/core/api/api.ts'
 import { setPath } from '../../../../client/core/ui/format.ts'
-import { navIcon } from '../../../../client/core/ui/icons.ts'
 import {
   Btn,
   Card,
   Empty,
   Row,
-  Seg,
   Select,
   Switch,
-  cx,
 } from '../../../../client/core/ui/ui.ts'
 import { DEFAULT_GROUP_POLICY } from '../../../../src/chat/policy/rules/group.ts'
 import {
@@ -22,204 +21,8 @@ import {
   parseImportedPersonaMarkdown,
 } from '../../../../src/persona/frontmatter.ts'
 
-const PSEC_HEAD = /^【([^】\n]{1,30})】\s*$/
-
-const PSEC_SUGGEST = [
-  '你的样子',
-  '性格',
-  '打字习惯',
-  '情绪是活的',
-  '你的生活',
-  '和主人的关系',
-  '绝对禁止',
-]
-
-const PSEC_COLORS = [
-  '#4f9a8c',
-  '#8a7bc0',
-  '#c08a4a',
-  '#5f8fc7',
-  '#c47a90',
-  '#6f9f68',
-  '#5c6fae',
-  '#b9775a',
-  '#8d9450',
-  '#a173b5',
-]
-
-let psecSeq = 0
-
-const psec = (title, text) => ({ k: ++psecSeq, title, text })
-
-const splitPersona = (body) => {
-  const out = [psec(null, '')]
-  let cur = out[0]
-  let buf = []
-  const flush = () => {
-    cur.text = buf.join('\n').replace(/^\n+/, '').replace(/\s+$/, '')
-    buf = []
-  }
-  for (const line of String(body || '')
-    .replace(/\r\n/g, '\n')
-    .split('\n')) {
-    const m = PSEC_HEAD.exec(line.replace(/[​-‍﻿]/g, '').trim())
-    if (m) {
-      flush()
-      cur = psec(m[1].trim(), '')
-      out.push(cur)
-    } else buf.push(line)
-  }
-  flush()
-  return out
-}
-
-const joinPersona = (secs) =>
-  secs
-    .map((s) =>
-      s.title === null
-        ? s.text.trim()
-        : '【' + (s.title.trim() || '未命名') + '】\n' + s.text.replace(/\s+$/, ''),
-    )
-    .filter(Boolean)
-    .join('\n\n')
-
-const autoRows = (text) => Math.min(22, Math.max(3, String(text || '').split('\n').length + 1))
-
-function PersonaSection({
-  sec,
-  lead,
-  first,
-  last,
-  onChange,
-  onMove,
-  onDelete,
-  onPolish,
-  pending,
-  onPick,
-  onFlip,
-}) {
-  const showing = pending ? (pending.view === 'new' ? pending.text : sec.text) : sec.text
-  const color = lead ? 'var(--ab-sea)' : PSEC_COLORS[sec.k % PSEC_COLORS.length]
-  return (
-    <div
-      className={cx('ab-psec', lead && 'lead', pending && 'cmp')}
-      style={{ '--c': color } as React.CSSProperties}
-    >
-      <div className="ab-psec-head">
-        {lead ? (
-          <div className="ab-psec-fixed">
-            开场<small>ta是谁，一两段话</small>
-          </div>
-        ) : (
-          <input
-            className="ab-psec-title"
-            value={sec.title}
-            placeholder="这一节叫什么"
-            maxLength={30}
-            onChange={(e) => onChange({ title: e.target.value.replace(/[【】\n]/g, '') })}
-          />
-        )}
-        <span className="ab-psec-n">{showing.length + ' 字'}</span>
-        <div className="ab-psec-act">
-          {lead ? null : (
-            <button
-              type="button"
-              className="ab-ibtn"
-              title="往上移"
-              disabled={first || !!pending}
-              onClick={() => onMove(-1)}
-            >
-              {navIcon('M12 19V5M6 11l6-6 6 6')}
-            </button>
-          )}
-          {lead ? null : (
-            <button
-              type="button"
-              className="ab-ibtn"
-              title="往下移"
-              disabled={last || !!pending}
-              onClick={() => onMove(1)}
-            >
-              {navIcon('M12 5v14M6 13l6 6 6-6')}
-            </button>
-          )}
-          {lead ? null : (
-            <button
-              type="button"
-              className="ab-ibtn danger"
-              title="删掉这一节"
-              disabled={!!pending}
-              onClick={onDelete}
-            >
-              {navIcon('M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12')}
-            </button>
-          )}
-        </div>
-        {pending ? null : <AiButton onClick={onPolish} empty={!sec.text.trim()} />}
-      </div>
-      <textarea
-        value={showing}
-        rows={autoRows(showing)}
-        readOnly={!!pending}
-        placeholder={
-          lead ? '你是「…」，一个真实存在的人，正在用手机和对面聊天。' : '- 一条一行，短句就好'
-        }
-        onChange={(e) => onChange({ text: e.target.value })}
-      />
-      {pending ? (
-        <div className="ab-compare">
-          <span className="ab-compare-tag">{pending.view === 'new' ? 'AI 润色版' : '原版'}</span>
-          <span className="ab-muted ab-small">
-            {pending.view === 'new'
-              ? '和原版比：' +
-                (pending.text.length - sec.text.length >= 0 ? '多 ' : '少 ') +
-                Math.abs(pending.text.length - sec.text.length) +
-                ' 字'
-              : '还没改过的样子'}
-          </span>
-          <div className="ab-spacer" />
-          <button type="button" className="ab-chip solid" onClick={onFlip}>
-            {pending.view === 'new' ? '看原版' : '看润色版'}
-          </button>
-          <Btn small kind="primary" onClick={() => onPick(pending.view)}>
-            {pending.view === 'new' ? '用润色版' : '保留原版'}
-          </Btn>
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-function AiButton({ onClick, empty }) {
-  const [busy, setBusy] = useState(false)
-  return (
-    <button
-      type="button"
-      className="ab-aibtn"
-      disabled={busy}
-      title={empty ? '让 AI 按这一节的标题先写一版' : '让 AI 把这一节改得更具体、更像真人'}
-      onClick={async () => {
-        setBusy(true)
-        try {
-          await onClick()
-        } finally {
-          setBusy(false)
-        }
-      }}
-    >
-      {busy ? (
-        <i className="ab-spin" />
-      ) : (
-        navIcon(
-          'M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z',
-        )
-      )}
-      <span>{busy ? '润色中' : empty ? 'AI 写一版' : 'AI 润色'}</span>
-    </button>
-  )
-}
-
 const personaDraftKey = (id) => 'aurabot.persona.draft.' + id
+type PersonaCover = { id: string; label: string; tags?: string[]; chars?: number }
 
 function PersonaImageSettings({ image, disabled, onSave }) {
   const [note, setNote] = useState(image.note || '')
@@ -239,7 +42,7 @@ function PersonaImageSettings({ image, disabled, onSave }) {
       </label>
       <label className="ab-muted ab-small">
         图片备注
-        <input
+        <FieldControl
           className="ab-input"
           style={{ width: '100%', marginTop: 6 }}
           value={note}
@@ -526,7 +329,7 @@ function PersonaLook({ edit, patch, look, setLook, saved, st, draft, setDraft, t
         label="外貌描述"
         hint="最多 2000 字，可直接手写或修改生成结果。点击「保存人格」后，她在聊天和画自己时会采用这段外貌设定。"
       >
-        <textarea
+        <AreaControl
           className="ab-textarea"
           value={edit.appearance || ''}
           maxLength={2000}
@@ -589,23 +392,18 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
       return st.config.persona.current
     }
   })
+  const [editing, setEditing] = useState(false)
   const [edit, setEdit] = useState(null)
   const [dirty, setDirty] = useState(false)
-  const [pending, setPending] = useState({})
-  const [whole, setWhole] = useState(() => {
-    try {
-      return localStorage.getItem('aurabot.persona.whole') === '1'
-    } catch (e) {
-      return false
-    }
-  })
-
   const [restore, setRestore] = useState(null)
   const [look, setLook] = useState({})
   const [saving, setSaving] = useState(false)
   const [loadError, setLoadError] = useState('')
+  const [shelfError, setShelfError] = useState('')
+  const [loaded, setLoaded] = useState(!!list.length)
   const [importError, setImportError] = useState('')
   const loadSeq = useRef(0)
+  const savedDraft = useRef(null)
   const revision = useRef(0)
   const skipLoadRef = useRef(false)
   const importInputRef = useRef(null)
@@ -661,7 +459,7 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
       referenceImages: Array.isArray(r.persona.referenceImages) ? r.persona.referenceImages : [],
       minRecentMessages: r.persona.minRecentMessages ?? DEFAULT_GROUP_POLICY.minRecentMessages,
       activeWindowSec: r.persona.activeWindowSec ?? DEFAULT_GROUP_POLICY.activeWindowSec,
-      secs: splitPersona(r.persona.body),
+      body: r.persona.body || '',
       supplement: r.persona.supplement || '',
       appearance: r.look?.appearance || '',
       appearanceSource: r.look?.source || 'manual',
@@ -697,18 +495,18 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
     setLook(r.look || {})
     setDirty(false)
     setRestore(localDraft)
-    setPending({})
   }
   useEffect(() => {
+    if (!editing) return
     if (skipLoadRef.current || String(sel || '').startsWith('__draft__:')) {
       skipLoadRef.current = false
       return
     }
-    load(sel)
+    load(sel).catch(error => setLoadError(error.message || '人格读取失败'))
     return () => {
       loadSeq.current++
     }
-  }, [sel])
+  }, [sel, editing])
 
   useEffect(() => {
     if (!edit || !dirty || edit.isNew) return
@@ -724,14 +522,15 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
           minRecentMessages: edit.minRecentMessages,
           activeWindowSec: edit.activeWindowSec,
           description: edit.description,
-          body: joinPersona(edit.secs),
+          body: edit.body,
           supplement: edit.supplement || '',
           appearance: edit.appearance,
           appearanceSource: edit.appearanceSource,
           at: Date.now(),
         }),
       )
-    } catch (e) {}
+      savedDraft.current = edit
+    } catch { savedDraft.current = null }
   }, [edit, dirty])
   const restoreDraft = () => {
     if (!restore) return
@@ -745,7 +544,7 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
       interests: restore.interests ?? edit.interests,
       minRecentMessages: restore.minRecentMessages ?? edit.minRecentMessages,
       activeWindowSec: restore.activeWindowSec ?? edit.activeWindowSec,
-      secs: splitPersona(restore.body),
+      body: restore.body || '',
       supplement: restore.supplement ?? edit.supplement ?? '',
       appearance: restore.appearance ?? edit.appearance,
       appearanceSource: restore.appearanceSource || 'manual',
@@ -763,7 +562,9 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
     toast('已丢弃上次没保存的改动')
   }
   const refresh = async () => {
-    const r = await get('/personas')
+    const r = await get('/personas').catch(error => ({ ok: false, message: error.message }))
+    setLoaded(true)
+    setShelfError(!r.ok ? r.message || '人格列表读取失败' : '')
     if (r.ok && Array.isArray(r.list)) {
       const nextList = r.list
       setList(nextList)
@@ -796,8 +597,7 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
       await load(fallbackId)
     }
   }
-  const body = edit ? joinPersona(edit.secs) : ''
-  const waiting = Object.keys(pending).length
+  const body = edit?.body || ''
   const trimmedEditId = String(edit?.id || '').trim()
   const idInvalid = Boolean(edit?.isNew && !isValidPersonaId(trimmedEditId))
   const idConflict = Boolean(
@@ -835,9 +635,9 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
       ...(edit.appearanceDirty
         ? { appearance: edit.appearance || '', appearanceSource: edit.appearanceSource }
         : {}),
-    })
+    }).catch(error => ({ ok: false, message: error.message }))
     setSaving(false)
-    toast(r.message || (r.ok ? '保存好了' : '没保存成功'), r.ok ? 'ok' : 'err')
+    toast(r.ok ? '保存成功' : r.message || '保存失败，请重试', r.ok ? 'ok' : 'err')
     if (r.ok) {
       const savedId = r.persona?.id || id
       if (revision.current === rev) {
@@ -910,6 +710,7 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
     loadSeq.current++
     revision.current++
     skipLoadRef.current = true
+    setEditing(true)
     setEdit({
       id: parsed.id,
       name: parsed.name,
@@ -923,7 +724,7 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
       appearance: '',
       appearanceSource: 'manual',
       appearanceDirty: false,
-      secs: splitPersona(parsed.body),
+      body: parsed.body || '',
       supplement: '',
       isNew: true,
       importedFrom: file.name || 'Markdown',
@@ -933,7 +734,6 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
     setRestore(null)
     setSel('__draft__:' + Date.now())
     setDirty(true)
-    setPending({})
     if (list.some((p) => p.id === parsed.id)) {
       toast('已导入内容，但人格 ID「' + parsed.id + '」已存在，请修改人格 ID 后再保存', 'err')
     } else {
@@ -945,103 +745,51 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
     setEdit((previous) => ({ ...previous, ...p }))
     setDirty(true)
   }
-  const setSecs = (secs) => patch({ secs })
-  const updSec = (k, p) => setSecs(edit.secs.map((s) => (s.k === k ? { ...s, ...p } : s)))
-  const moveSec = (i, d) => {
-    const n = edit.secs.slice()
-    const [x] = n.splice(i, 1)
-    n.splice(i + d, 0, x)
-    setSecs(n)
+  const openCard = (card) => {
+    loadSeq.current++
+    revision.current++
+    skipLoadRef.current = false
+    setImportError('')
+    setLoadError('')
+    setEdit(null)
+    setSel(card.id)
+    setEditing(true)
   }
-  const delSec = async (s) => {
-    if (s.text.trim() && !(await confirmAction('删掉「' + (s.title || '未命名') + '」这一节？')))
-      return
-    setSecs(edit.secs.filter((x) => x.k !== s.k))
+  const showDeck = async () => {
+    if (saving) return
+    const kept = !edit?.isNew && edit && savedDraft.current === edit
+    if (dirty && !kept && !(await confirmAction('这张人格卡的修改还没有保存，离开后将丢弃本次编辑。', {
+      title: '返回人格卡包', accept: '丢弃并返回', destructive: true,
+    }))) return
+    if (dirty && kept) toast('改动已保存为本机草稿，下次打开这张卡时可恢复。')
+    loadSeq.current++
+    revision.current++
+    setEditing(false)
+    setDirty(false)
+    setEdit(null)
+    setRestore(null)
+    setLook({})
+    setImportError('')
+    if (edit?.isNew) setSel(current)
   }
-  const addSec = (title) => setSecs([...edit.secs, psec(title, '')])
-  const polish = async (s) => {
-    const r = await post('/persona/polish', {
-      name: edit.name,
-      title: s.title === null ? '' : s.title,
-      text: s.text,
-      others: edit.secs
-        .filter((x) => x.k !== s.k)
-        .map((x) => (x.title === null ? '开场' : x.title)),
-    })
-    if (!r.ok) {
-      toast(r.message || '润色没成功', 'err')
-      return
-    }
-    if (!s.text.trim()) {
-      updSec(s.k, { text: r.text })
-      toast('写好了，不满意就接着改', 'ok')
-      return
-    }
-    setPending({ ...pending, [s.k]: { text: r.text, view: 'new' } })
-  }
-  const pick = (s, view) => {
-    const next = { ...pending }
-    delete next[s.k]
-    setPending(next)
-    if (view === 'new') updSec(s.k, { text: pending[s.k].text })
-  }
-  const flip = (s) =>
-    setPending({
-      ...pending,
-      [s.k]: { ...pending[s.k], view: pending[s.k].view === 'new' ? 'old' : 'new' },
-    })
-  const setMode = (w) => {
-    if (w && waiting) {
-      toast('先把 AI 润色的那几节选定一版', 'err')
-      return
-    }
-    setWhole(w)
-    try {
-      localStorage.setItem('aurabot.persona.whole', w ? '1' : '0')
-    } catch (e) {}
-  }
-  const titles = edit ? edit.secs.map((s) => s.title) : []
-  const personaLabel = (p) =>
-    list.some((other) => other.id !== p.id && other.name === p.name) ? `${p.name}（${p.id}）` : p.name
-  const suggest = PSEC_SUGGEST.filter((t) => !titles.includes(t))
-  return (
+  const cards: PersonaCover[] = React.useMemo(() => {
+    const counts = new Map()
+    for (const p of list) counts.set(p.name, (counts.get(p.name) || 0) + 1)
+    return list.map(p => ({
+      ...p, label: counts.get(p.name) > 1 ? p.name + '（' + p.id + '）' : p.name || p.id,
+    }))
+  }, [list])
+  const initial = cards.some(card => card.id === sel) ? sel : current
+  if (!editing) return (
     <div className="ab-persona">
       <style>{styles}</style>
-      <div className="ab-plist">
-        <label className="ab-label">
-          <b>默认人格</b>
-          <Select
-            ariaLabel="默认人格"
-            value={current}
-            disabled={switching}
-            width="100%"
-            options={list.map((p) => ({ value: p.id, label: personaLabel(p) }))}
-            onChange={chooseDefault}
-          />
-        </label>
-        {list.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            className={cx('ab-pitem', sel === p.id && 'on')}
-            onClick={() => {
-              if (p.id === sel) return
-              loadSeq.current++
-              revision.current++
-              setEdit(null)
-              setSel(p.id)
-            }}
-          >
-            <div className="nm">
-              {personaLabel(p)}
-              {p.id === current ? <span className="ab-badge">默认</span> : null}
-            </div>
-            <div className="tg">{(p.tags || []).join(' · ') || p.id + ' · ' + p.chars + ' 字'}</div>
-          </button>
-        ))}
+      {shelfError && <div className="ab-note err" role="alert">{shelfError} <Btn small onClick={refresh}>重试</Btn></div>}
+      {importError && <div className="ab-note warn ab-persona-import-msg" role="alert">{importError}</div>}
+      <div className="ab-persona-actions">
         <Btn
           kind="ghost"
           onClick={() => {
+            setEditing(true)
             setImportError('')
             const id = 'persona-' + Date.now().toString(36)
             loadSeq.current++
@@ -1059,7 +807,7 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
               appearance: '',
               appearanceSource: 'manual',
               appearanceDirty: false,
-              secs: splitPersona('你是……\n\n【打字习惯】\n- 短句、口语，一次只说一两句。'),
+              body: '你是……\n\n【打字习惯】\n- 短句、口语，一次只说一两句。',
               supplement: '',
               isNew: true,
             })
@@ -1067,28 +815,59 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
             setRestore(null)
             setSel('__draft__:' + Date.now())
             setDirty(true)
-            setPending({})
           }}
         >
-          ＋ 新建人格
+          新建人格
         </Btn>
         <Btn kind="ghost" onClick={() => importInputRef.current?.click?.()}>
-          导入 Markdown
+          导入人格文件
         </Btn>
         <Btn
           kind="ghost"
           onClick={() => post('/personas/open').then((r) => toast(r.message, r.ok ? 'ok' : 'err'))}
         >
-          打开人格卡文件夹目录
+          打开人格文件夹
         </Btn>
         <input
           ref={importInputRef}
           type="file"
           accept=".md,.markdown,text/markdown"
-          aria-label="导入 Markdown 人格卡"
+          aria-label="导入人格文件"
           style={{ display: 'none' }}
           onChange={handleImportMarkdown}
         />
+      </div>
+      {cards.length ? (
+        <Deck controlsFirst reflection items={cards} label="人格卡" initial={initial} activate={openCard}
+          renderCard={(card, near) => (
+            <span className="ab-persona-cover" data-default={current === card.id || undefined}>
+              <b aria-hidden="true">人格</b>
+              {near && <img alt="" draggable={false} loading="lazy" decoding="async"
+                src={API + '/persona/look/image?id=' + encodeURIComponent(card.id) + '&avatar=1'}
+                onLoad={event => { event.currentTarget.dataset.ready = '' }}
+                onError={event => { event.currentTarget.hidden = true }} />}
+              {current === card.id && <span className="v2-sr">默认人格</span>}
+            </span>
+          )}
+          renderActions={card => (
+            <div className="ab-deck-actions">
+              <div className="ab-persona-actions">
+                <Btn onClick={() => openCard(card)}>编辑人格</Btn>
+                {card.id !== current && (
+                  <Btn kind="primary" disabled={switching} onClick={() => chooseDefault(card.id)}>设为默认人格</Btn>
+                )}
+              </div>
+            </div>
+          )}
+        />
+      ) : !shelfError && <p className="ab-muted" role="status">{loaded ? '还没有人格卡，可以新建或导入 Markdown。' : '正在读取人格卡…'}</p>}
+    </div>
+  )
+  return (
+    <div className="ab-persona">
+      <style>{styles}</style>
+      <div className="ab-persona-actions ab-persona-back">
+        <Btn small disabled={saving} onClick={showDeck}>返回人格卡包</Btn>
       </div>
       {edit ? (
         <Card
@@ -1143,7 +922,7 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
           ) : null}
           {edit.isNew ? (
             <Row label="人格 ID" hint="新建或导入的人格 ID，仅支持英文字母、数字、- 和 _">
-              <input
+              <FieldControl
                 className="ab-input"
                 aria-label="人格 ID"
                 value={edit.id}
@@ -1152,14 +931,14 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
             </Row>
           ) : null}
           <Row label="名字">
-            <input
+            <FieldControl
               className="ab-input"
               value={edit.name}
               onChange={(e) => patch({ name: e.target.value })}
             />
           </Row>
           <Row label="人格简介">
-            <input
+            <FieldControl
               className="ab-input"
               maxLength={240}
               value={edit.description || ''}
@@ -1167,7 +946,7 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
             />
           </Row>
           <Row label="标签" hint="用逗号隔开">
-            <input
+            <FieldControl
               className="ab-input"
               value={edit.tags}
               onChange={(e) => patch({ tags: e.target.value })}
@@ -1177,7 +956,7 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
             label="唤醒词"
             hint="用逗号隔开，群聊里叫到这些词会唤醒当前人格；留空则仅通过 @ 或引用唤醒"
           >
-            <input
+            <FieldControl
               className="ab-input"
               placeholder="例如：大肥鱼，肥鱼，鱼鱼"
               value={edit.wakeWords || ''}
@@ -1188,7 +967,7 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
             label="ta感兴趣的话题"
             hint="每行一个。回复时会读到这些兴趣，用作人格表达的素材。"
           >
-            <textarea
+            <AreaControl
               className="ab-textarea"
               aria-label="ta感兴趣的话题"
               rows={3}
@@ -1199,7 +978,7 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
           </Row>
           <Row label="一般闲聊的查看频率" hint="最近这段时间里，群聊达到所设消息数时，可以看看是否有话可接">
             <span className="ab-quantity">
-              <input
+              <FieldControl
                 className="ab-input sm"
                 type="number"
                 min={0}
@@ -1213,7 +992,7 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
             </span>
             <span aria-hidden>/</span>
             <span className="ab-quantity">
-              <input
+              <FieldControl
                 className="ab-input sm"
                 type="number"
                 min={30}
@@ -1239,57 +1018,13 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
             toast={toast}
           />
           <div className="ab-flex" style={{ marginTop: 14 }}>
-            <Seg
-              value={whole ? 'whole' : 'secs'}
-              onChange={(v) => setMode(v === 'whole')}
-              options={[
-                { value: 'secs', label: '分节' },
-                { value: 'whole', label: '整段' },
-              ]}
-            />
+            <strong>人格提示词</strong>
             <div className="ab-spacer" />
-            <span className="ab-muted ab-small">
-              {edit.secs.length - 1 + ' 节 · ' + body.length + ' 字'}
-            </span>
+            <span className="ab-muted ab-small">{body.length} 字</span>
           </div>
-          {whole ? (
-            <textarea
-              className="ab-textarea"
-              style={{ minHeight: 380, marginTop: 12 }}
-              value={body}
-              onChange={(e) => setSecs(splitPersona(e.target.value))}
-            />
-          ) : (
-            <div className="ab-psecs">
-              {edit.secs.map((s, i) => (
-                <PersonaSection
-                  key={s.k}
-                  sec={s}
-                  lead={s.title === null}
-                  first={i <= 1}
-                  last={i === edit.secs.length - 1}
-                  pending={pending[s.k]}
-                  onChange={(p) => updSec(s.k, p)}
-                  onMove={(d) => moveSec(i, d)}
-                  onDelete={() => delSec(s)}
-                  onPolish={() => polish(s)}
-                  onPick={(v) => pick(s, v)}
-                  onFlip={() => flip(s)}
-                />
-              ))}
-              <div className="ab-psec-add">
-                <span className="ab-muted ab-small">加一节：</span>
-                {suggest.map((t) => (
-                  <button key={t} type="button" className="ab-chip" onClick={() => addSec(t)}>
-                    {t}
-                  </button>
-                ))}
-                <button type="button" className="ab-chip solid" onClick={() => addSec('')}>
-                  ＋ 自己起名
-                </button>
-              </div>
-            </div>
-          )}
+          <AreaControl className="ab-textarea" aria-label="人格提示词" value={body}
+            style={{ minHeight: 'clamp(260px, 52dvh, 640px)', marginTop: 12 }}
+            onChange={e => patch({ body: e.target.value })} />
           <div
             style={{
               marginTop: 18,
@@ -1308,7 +1043,7 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
               这里编辑整张人格卡通用的补全。主人或权限等级 ≥ 4 的发言者也能在聊天中直接教学。
               明确说「只在这个群」的约定随当前群生效。
             </p>
-            <textarea
+            <AreaControl
               className="ab-textarea"
               style={{ minHeight: 140 }}
               placeholder="例如：熟人拿我开玩笑时，我可以笑着回敬一句。"
@@ -1317,29 +1052,24 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
             />
           </div>
           <div className="ab-flex" style={{ marginTop: 14 }}>
-            {waiting ? (
-              <span className="ab-muted ab-small">
-                {'还有 ' + waiting + ' 节 AI 润色没选定，选好再保存'}
-              </span>
-            ) : null}
             <div className="ab-spacer" />
-            {!edit.isNew && <Btn kind="danger" disabled={saving || switching} onClick={async () => {
-              const next = list.find(p => p.id !== edit.id)
-              if (!next) return toast('至少保留一个人格', 'err')
-              const successor = edit.id === current ? next.id : undefined
-              const note = successor ? '将改用「' + personaLabel(next) + '」作为默认人格。' : ''
-              if (!(await confirmAction('确认删除这个人格？' + note + '记忆和会话记录都会保留。'))) return
-              const r = await post('/persona/delete', { id: edit.id, successor })
+            {!edit.isNew && edit.id === current && <span className="ab-muted ab-small">当前默认人格，切换后可删除</span>}
+            {!edit.isNew && edit.id !== current && <Btn kind="danger" disabled={saving || switching} onClick={async () => {
+              if (!(await confirmAction('确认删除这个人格？记忆和会话记录都会保留。'))) return
+              const r = await post('/persona/delete', { id: edit.id })
               if (!r.ok) return toast(r.message, 'err')
               try { localStorage.removeItem(personaDraftKey(edit.id)) } catch {}
               setList(r.list)
               setCurrent(r.current)
               setSel(r.current)
-              await refreshConfig()
+              setEditing(false)
+              setEdit(null)
+              setDirty(false)
+              await refreshConfig?.()
             }}>删除人格</Btn>}
             <Btn
               kind="primary"
-              disabled={!dirty || !!waiting || saving || idConflict || idInvalid}
+              disabled={!dirty || saving || idConflict || idInvalid}
               onClick={save}
             >
               {saving ? '保存中…' : dirty ? '保存人格' : '已保存'}
@@ -1362,21 +1092,28 @@ function Persona({ st, toast, reload, reloadAccounts: refreshConfig = reload, dr
   )
 }
 
-function NoticeWorkspaces({ toast }) {
+function NoticeWorkspaces({ toast, onReady = (_ready: boolean) => {} }) {
   const [info, setInfo] = useState(null)
+  const request = useRef(0)
   const load = async () => {
+    const n = ++request.current
     try {
-      setInfo(await get('/notice/state'))
+      const result = await panelGet('/notice/state', { timeout: 10000 })
+      if (n === request.current) setInfo(result)
     } catch (e) {
-      setInfo({ ok: false, workspaces: [] })
+      if (n === request.current) setInfo({ ok: false, workspaces: [] })
+    } finally {
+      if (n === request.current) onReady(true)
     }
   }
   useEffect(() => {
     load()
+    return () => { request.current++ }
   }, [])
   const toggle = async (kind, workspace, value) => {
     try {
-      await post('/notice/toggle', { kind, workspace, value })
+      const result = await post('/notice/toggle', { kind, workspace, value })
+      if (result?.ok === false) return toast(result.message || '通知设置保存失败', 'err')
       await load()
     } catch (e) {
       toast(e.message, 'err')
@@ -1396,9 +1133,13 @@ function NoticeWorkspaces({ toast }) {
   return (
     <Card
       title="按工作区上报"
-      desc="哪个工作区的活卡在授权或提问上，就把那条消息私聊发给主人。只通知，不代答；改动立即生效。"
+      desc="当工作区需要审批或回答问题时，私聊通知主人。更改立即生效。"
     >
-      {list.length === 0 ? (
+      {info?.ok === false ? (
+        <div role="alert" className="ab-note warn">
+          {info.reason || info.message || '无法读取工作区通知。'} <Btn small onClick={load}>重试</Btn>
+        </div>
+      ) : list.length === 0 ? (
         <div className="ab-muted ab-small">
           {info ? '这个 DSH 里还没登记过工作区。' : '读取中…'}
         </div>
@@ -1410,16 +1151,6 @@ function NoticeWorkspaces({ toast }) {
 }
 
 export {
-  PSEC_HEAD,
-  PSEC_SUGGEST,
-  PSEC_COLORS,
-  psecSeq,
-  psec,
-  splitPersona,
-  joinPersona,
-  autoRows,
-  PersonaSection,
-  AiButton,
   personaDraftKey,
   PersonaImageSettings,
   PersonaLook,

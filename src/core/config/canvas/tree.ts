@@ -2,6 +2,7 @@ import type { CanvasGroup, CanvasInstance, CanvasTree } from './types.ts'
 export type { CanvasGroup, CanvasInstance, CanvasTree } from './types.ts'
 import { randomUUID } from 'node:crypto'
 import { pluginPackage } from '../../store/plugin-package.ts'
+import { appendOrder, rootSingleton, siblingOrder } from './placement.ts'
 
 import { UUID } from '../shape/targets.ts'
 export { UUID }
@@ -24,7 +25,12 @@ export function emptyTree(): CanvasTree {
   }
 }
 
+
 export function indexTree(tree: CanvasTree) {
+  return buildIndex(tree, false)
+}
+
+function buildIndex(tree: CanvasTree, legacy: boolean) {
   if (tree.format !== 1 || !Number.isSafeInteger(tree.revision) || tree.revision < 0 ||
       !Array.isArray(tree.groups) || !Array.isArray(tree.packages) || !Array.isArray(tree.instances))
     throw Error('分组配置格式无效')
@@ -49,6 +55,8 @@ export function indexTree(tree: CanvasTree) {
   }
   for (const group of tree.groups) {
     claim(group.id)
+    if (group.sharedRoot !== undefined && (group.sharedRoot !== true || group.parentId !== tree.rootId))
+      throw Error('共享全局服务的分组必须位于根目录')
     if (typeof group.enabled !== 'boolean' || typeof group.label !== 'string' ||
         !group.label.trim() || 'packageId' in group || 'groupId' in group)
       throw Error('分组属性无效')
@@ -61,10 +69,11 @@ export function indexTree(tree: CanvasTree) {
     throw Error('根分组必须存在且保持启用，不能移动')
   for (const instance of tree.instances) {
     const name = packages.get(instance.packageId)
-    if (name === packageName('hook') && instance.groupId !== root.id)
-      throw Error('Hook 固定在根分组')
-    if ((name === packageName('hook') || name === packageName('adapter-sandbox')) &&
-        byPackage.get(instance.packageId)?.length) throw Error(name + ' 只能创建一份配置')
+    if (rootSingleton(name)) {
+      if (instance.groupId !== root.id && (name === packageName('hook') || !legacy))
+        throw Error((name === packageName('hook') ? 'Hook' : name) + ' 固定在根分组')
+      if (byPackage.get(instance.packageId)?.length) throw Error(name + ' 只能创建一份配置')
+    }
     if (instance.enabled !== undefined && typeof instance.enabled !== 'boolean' ||
         instance.label !== undefined && typeof instance.label !== 'string')
       throw Error('实例开关或名称无效')
@@ -90,7 +99,7 @@ export function indexTree(tree: CanvasTree) {
       active.add(node.id)
     const items = children.get(node.id)
     if (!items) continue
-    items.sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1))
+    items.sort(siblingOrder)
     for (const item of items) queue.push(item)
   }
   if (queue.length !== nodes.size) throw Error('分组不能循环嵌套')
@@ -105,14 +114,38 @@ export function checkReuse(entries: Mapping[], reusable: ReusablePolicy) {
   for (const { id } of entries) {
     const name = packageName(id)
     const previous = seen.get(name)
-    if (previous && (reusable(previous) !== true || reusable(id) !== true))
+    if (previous && (rootSingleton(name) || reusable(previous) !== true || reusable(id) !== true))
       throw Error('插件 ' + name + ' 不支持多份配置')
     seen.set(name, id)
   }
 }
 
-export function checkBindings(tree: CanvasTree, entries: Mapping[]) {
-  const index = indexTree(tree)
+// Only persisted layouts and backup imports can contain the former service subgroups.
+// Validate the old parent chain first. A paused service must not start on migration.
+export function upgradeRootPlacement(tree: CanvasTree) {
+  if (!Array.isArray(tree?.packages) || !Array.isArray(tree.instances)) return false
+  const restricted = new Set(tree.packages.filter(pkg => rootSingleton(pkg.name)).map(pkg => pkg.id))
+  if (!tree.instances.some(row => row.groupId !== tree.rootId && restricted.has(row.packageId))) return false
+  const { children, active } = buildIndex(tree, true)
+  let order = appendOrder(children.get(tree.rootId)!)
+  const pending = [...children.get(tree.rootId)!].reverse()
+  while (pending.length) {
+    const row = pending.pop()!
+    if ('parentId' in row) {
+      const nested = children.get(row.id)!
+      for (let i = nested.length - 1; i >= 0; i--) pending.push(nested[i])
+    } else if (row.groupId !== tree.rootId && restricted.has(row.packageId)) {
+      if (!active.has(row.id)) row.enabled = false
+      row.groupId = tree.rootId
+      row.order = order++
+    }
+  }
+  indexTree(tree)
+  return true
+}
+
+export function checkBindings(tree: CanvasTree, entries: Mapping[], legacy = false) {
+  const index = buildIndex(tree, legacy)
   if (entries.length !== tree.instances.length) throw Error('插件实例映射数量不符')
   for (const entry of entries) {
     const node = index.nodes.get(entry.uuid)
@@ -128,7 +161,7 @@ export function bindInstances(tree: CanvasTree, entries: Mapping[]): CanvasTree 
   const index = indexTree(tree)
   const packages = [...tree.packages]
   const used = new Set<string>()
-  let order = index.children.get(tree.rootId)!.at(-1)?.order ?? -1
+  let order = appendOrder(index.children.get(tree.rootId)!)
   const instances = entries.map(({ id, uuid, instance = '' }) => {
     const name = packageName(id)
     let packageId = index.byName.get(name)
@@ -141,7 +174,7 @@ export function bindInstances(tree: CanvasTree, entries: Mapping[]): CanvasTree 
     const binding = { id: uuid, moduleId: id, instance, packageId }
     const existing = index.nodes.get(uuid)
     if (existing && 'packageId' in existing) return { ...existing, ...binding }
-    return { ...binding, groupId: tree.rootId, order: ++order }
+    return { ...binding, groupId: tree.rootId, order: order++ }
   })
   const next = { ...tree, instances, packages: packages.filter(pkg => used.has(pkg.id)) }
   checkBindings(next, entries)

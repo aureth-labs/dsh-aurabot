@@ -1,0 +1,4 @@
+:where(.ab-root) .cfr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--oa-s2); animation: ab-oa-cfr-in 0.24s var(--oa-ease, ease) both; }
+:where(.ab-root) .cfr-q { color: var(--oa-muted); font-size: var(--oa-fs-md); margin-inline-end: var(--oa-s2); }
+:where(.ab-root) .cfr[data-danger] .cfr-q { color: var(--oa-bad); }
+@keyframes ab-oa-cfr-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }

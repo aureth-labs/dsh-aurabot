@@ -1,0 +1,26 @@
+/* Sheet: bottom sheet on phones, centred dialog on wide screens. No borders. Colours come from the kit variables. */
+:where(.ab-root) .sheet-back {
+  position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; justify-content: center;
+  background: color-mix(in srgb, #000 55%, transparent); animation: ab-oa-sheet-fade 0.2s var(--oa-ease, ease) both;
+}
+:where(.ab-root) .sheet {
+  box-sizing: border-box; inline-size: 100%; max-block-size: 92dvh; display: flex; flex-direction: column; gap: var(--oa-s3);
+  padding: var(--oa-s5) var(--oa-s4) var(--oa-s5); border-radius: 26px 26px 0 0; background: var(--oa-panel); color: var(--oa-text);
+  box-shadow: 0 -12px 40px rgb(0 0 0 / 0.25); animation: ab-oa-sheet-up 0.2s var(--oa-ease, ease) both; font-family: var(--oa-font);
+}
+:where(.ab-root) .sheet:focus { outline: none; }
+:where(.ab-root) .sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--oa-s3); }
+:where(.ab-root) .sheet-head h2 { margin: 0; font-size: 20px; font-weight: 800; line-height: 1.5; }
+:where(.ab-root) .sheet-hint { margin: 2px 0 0; font-size: 13px; line-height: 1.7; color: var(--oa-muted); }
+:where(.ab-root) .sheet-x { flex: none; display: grid; place-items: center; inline-size: 32px; block-size: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--oa-soft); color: var(--oa-muted); cursor: pointer; }
+:where(.ab-root) .sheet-x:hover { background: var(--oa-soft-2); color: var(--oa-text); }
+:where(.ab-root) .sheet-x:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+:where(.ab-root) .sheet-body { display: flex; flex-direction: column; gap: var(--oa-s3); min-block-size: 0; overflow: auto; margin-inline: calc(var(--oa-s4) * -1); padding-inline: var(--oa-s4); padding-block: 2px; line-height: 1.8; }
+@media (min-width: 761px) {
+  :where(.ab-root) .sheet-back { align-items: center; padding: var(--oa-s4); }
+  :where(.ab-root) .sheet { inline-size: min(440px, 100%); padding: var(--oa-s5); border-radius: 24px; box-shadow: 0 24px 60px rgb(0 0 0 / 0.3); animation-name: ab-oa-sheet-pop; }
+  :where(.ab-root) .sheet-body { margin-inline: calc(var(--oa-s5) * -1); padding-inline: var(--oa-s5); }
+}
+@keyframes ab-oa-sheet-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ab-oa-sheet-up { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes ab-oa-sheet-pop { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }

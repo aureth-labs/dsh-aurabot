@@ -1,0 +1,157 @@
+/* Compact Breakdown: look and motion copied from the public affectUI demo, written from scratch (Pro item, no vendor code). */
+:where(.ab-root) .bkd {
+  --bkd-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --bkd-accent: var(--breakdown-accent, #0060e2);
+  /* the parts keep their look for good: four steps of the accent, then grays */
+  --bkd-c0: color-mix(in srgb, var(--bkd-accent) 77%, transparent);
+  --bkd-c1: color-mix(in srgb, var(--bkd-accent) 50%, transparent);
+  --bkd-c2: color-mix(in srgb, var(--bkd-accent) 32%, transparent);
+  --bkd-c3: color-mix(in srgb, var(--bkd-accent) 18%, transparent);
+  --bkd-c4: color-mix(in srgb, var(--oa-text) 14%, transparent);
+  --bkd-c5: color-mix(in srgb, var(--oa-text) 26%, transparent);
+  --bkd-c6: color-mix(in srgb, var(--oa-text) 8%, transparent);
+  --bkd-track: color-mix(in srgb, var(--oa-text) 5%, transparent);
+  --bkd-tray: color-mix(in srgb, var(--oa-soft) 55%, transparent);
+
+  container-type: inline-size;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 360px;
+  background: var(--oa-panel);
+  border-radius: 16px;
+  box-shadow: var(--oa-shadow-sm);
+  color: var(--oa-text);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow: clip;
+  -webkit-font-smoothing: antialiased;
+}
+:where(.ab-root)[data-oa-dark] .bkd {
+  --bkd-accent: var(--breakdown-accent, #4d8dff);
+  --bkd-c0: var(--bkd-accent);
+  --bkd-c1: color-mix(in srgb, var(--bkd-accent) 62%, transparent);
+  --bkd-c2: color-mix(in srgb, var(--bkd-accent) 40%, transparent);
+  --bkd-c3: color-mix(in srgb, var(--bkd-accent) 22%, transparent);
+  --bkd-c4: color-mix(in srgb, var(--oa-text) 16%, transparent);
+  --bkd-c5: color-mix(in srgb, var(--oa-text) 28%, transparent);
+  --bkd-c6: color-mix(in srgb, var(--oa-text) 9%, transparent);
+  --bkd-track: color-mix(in srgb, var(--oa-text) 7%, transparent);
+}
+:where(.ab-root) .bkd :where(h3, p, ul) { margin: 0; padding: 0; }
+:where(.ab-root) .bkd :where(ul) { list-style: none; }
+
+/* ---------- header ---------- */
+:where(.ab-root) .bkd-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; padding: 16px 16px 0; }
+:where(.ab-root) .bkd-title { flex: 1 1 110px; min-inline-size: 0; padding-block-start: 2px; font-size: 16px; font-weight: 500; line-height: 1.7; overflow-wrap: break-word; }
+
+:where(.ab-root) .bkd-switch { position: relative; display: flex; flex: none; gap: 4px; margin-inline-start: auto; }
+:where(.ab-root) .bkd-pill {
+  position: absolute; inset-block: 0; left: 0; /* physical: placed from measured pixels, works in both directions */
+  inline-size: var(--bkd-w, 0); border-radius: 8px;
+  background: var(--oa-soft);
+  transform: translateX(var(--bkd-x, 0));
+  pointer-events: none;
+}
+:where(.ab-root) .bkd-switch[data-ready] .bkd-pill { transition: transform 0.28s var(--bkd-ease), inline-size 0.28s var(--bkd-ease); }
+:where(.ab-root) .bkd-opt {
+  position: relative; block-size: 28px; padding-inline: 12px; border: 0; border-radius: 8px;
+  background: none; color: var(--oa-muted); font: inherit; font-size: 14px; line-height: 1; white-space: nowrap;
+  cursor: pointer; transition: color 0.2s var(--bkd-ease), background-color 0.2s var(--bkd-ease);
+}
+:where(.ab-root) .bkd-opt:hover:not([aria-checked='true']) { color: var(--oa-text); background: color-mix(in srgb, var(--oa-soft) 60%, transparent); }
+:where(.ab-root) .bkd-opt[aria-checked='true'] { color: var(--oa-text); }
+:where(.ab-root) .bkd :focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+
+/* ---------- big number ---------- */
+:where(.ab-root) .bkd-hero { padding: 14px 16px 0; }
+:where(.ab-root) .bkd-total { display: flex; align-items: center; gap: 8px; min-block-size: 32px; }
+:where(.ab-root) .bkd-num { font-size: 26px; font-weight: 500; line-height: 32px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+:where(.ab-root) .bkd-delta {
+  display: inline-flex; align-items: center; gap: 2px; flex: none; block-size: 20px; padding-inline: 6px 8px; border-radius: 6px;
+  font-size: 13px; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap;
+  background: color-mix(in srgb, var(--oa-ok) 11%, transparent); color: var(--oa-ok);
+  animation: ab-oa-bkd-pop 0.3s var(--bkd-ease) backwards;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+:where(.ab-root) .bkd-delta[data-dir='-1'] { background: color-mix(in srgb, var(--oa-bad) 10%, transparent); color: var(--oa-bad); }
+:where(.ab-root) .bkd-delta[data-dir='0'] { background: var(--oa-soft); color: var(--oa-muted); }
+:where(.ab-root) .bkd-delta[data-hide] { opacity: 0; transform: scale(0.85); }
+@keyframes ab-oa-bkd-pop { from { opacity: 0; transform: scale(0.85); } }
+
+:where(.ab-root) .bkd-sub {
+  display: flex; align-items: center; gap: 8px; min-block-size: 16px; margin-block-start: 2px;
+  color: var(--oa-muted); font-size: 13px; line-height: 16px; white-space: nowrap;
+  animation: ab-oa-bkd-sub 0.24s var(--bkd-ease) backwards;
+}
+:where(.ab-root) .bkd-sub-l { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+:where(.ab-root) .bkd-sub-p { flex: none; font-variant-numeric: tabular-nums; }
+@keyframes ab-oa-bkd-sub { from { opacity: 0.2; transform: translateY(3px); } }
+:where(.ab-root) .bkd-sr { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------- bar ---------- */
+:where(.ab-root) .bkd-bar { display: flex; block-size: 6px; margin: 16px 16px 0; border-radius: 3px; background: var(--bkd-track); contain: layout; }
+:where(.ab-root) .bkd[data-empty] .bkd-bar { background: var(--bkd-track); }
+:where(.ab-root) .bkd-seg {
+  display: flex; flex: none; block-size: 100%; min-inline-size: 0;
+  transition: opacity 0.2s ease;
+}
+:where(.ab-root) .bkd-seg > i {
+  display: block; flex: 1 1 0; min-inline-size: 0; margin-inline-start: 2px; border-radius: 3px; background: var(--c);
+  transition: transform 0.2s ease;
+}
+:where(.ab-root) .bkd-seg:first-child > i { margin-inline-start: 0; }
+:where(.ab-root) .bkd-seg[data-on] > i { transform: scaleY(1.5); }
+:where(.ab-root) .bkd[data-hov] .bkd-seg:not([data-on]) { opacity: 0.3; }
+
+/* ---------- ranked list ---------- */
+:where(.ab-root) .bkd-list { margin: 10px 8px 0; padding-block-end: 8px; }
+:where(.ab-root) .bkd-row {
+  display: grid; grid-template-rows: 0fr; opacity: 0; outline: none;
+  transition: grid-template-rows 0.46s var(--bkd-ease), opacity 0.3s var(--bkd-ease);
+}
+:where(.ab-root) .bkd-row[data-open] { grid-template-rows: 1fr; opacity: 1; }
+:where(.ab-root) .bkd-row-clip { min-block-size: 0; overflow: hidden; }
+:where(.ab-root) .bkd-row-in {
+  display: grid; grid-template-columns: 8px minmax(0, 1fr) auto minmax(34px, auto); align-items: center; column-gap: 12px;
+  min-block-size: 32px; padding-inline: 8px; border-radius: 8px;
+  transition: background-color 0.2s ease, opacity 0.2s ease;
+}
+:where(.ab-root) .bkd-row[data-on] .bkd-row-in { background: var(--oa-soft); }
+:where(.ab-root) .bkd[data-hov] .bkd-row:not([data-on]) .bkd-row-in { opacity: 0.45; }
+:where(.ab-root) .bkd-row:focus-visible .bkd-row-in { outline: 2px solid var(--oa-ring); outline-offset: -2px; }
+:where(.ab-root) .bkd-sw { display: inline-block; flex: none; inline-size: 8px; block-size: 8px; border-radius: 2.5px; background: var(--c); }
+:where(.ab-root) .bkd-row-l { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.ab-root) .bkd-row-v { font-weight: 500; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+:where(.ab-root) .bkd-row-p { color: var(--oa-muted); font-size: 13px; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+
+:where(.ab-root) .bkd-empty { margin: 10px 16px 0; padding-block: 22px 26px; color: var(--oa-muted); font-size: 13px; text-align: center; }
+
+/* ---------- tray ---------- */
+:where(.ab-root) .bkd-foot {
+  display: flex; align-items: center; gap: 4px; min-block-size: 40px; padding: 8px 16px;
+  background: var(--bkd-tray); color: var(--oa-muted); font-size: 13px; line-height: 1.5;
+}
+:where(.ab-root) .bkd-foot b { color: var(--oa-text); font-weight: 500; }
+:where(.ab-root) .bkd:not(:has(.bkd-foot)) .bkd-list, :where(.ab-root) .bkd:not(:has(.bkd-foot)) .bkd-empty { margin-block-end: 8px; }
+
+/* ---------- touch + narrow ---------- */
+@media (pointer: coarse) {
+  :where(.ab-root) .bkd-opt { block-size: 40px; }
+  :where(.ab-root) .bkd-row-in { min-block-size: 44px; }
+}
+@container (max-width: 250px) {
+  :where(.ab-root) .bkd-row-in { grid-template-columns: 8px minmax(0, 1fr) auto; }
+  :where(.ab-root) .bkd-row-p { display: none; }
+  :where(.ab-root) .bkd-switch { inline-size: 100%; }
+  :where(.ab-root) .bkd-opt { flex: 1 1 0; padding-inline: 6px; }
+  :where(.ab-root) .bkd-num { font-size: 24px; }
+}
+
+
+/* a button inside a custom tray */
+:where(.ab-root) .bkd-foot-btn {
+  display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; border-radius: 4px; background: none;
+  color: var(--oa-text); font: inherit; font-weight: 500; cursor: pointer;
+}
+:where(.ab-root) .bkd-foot-btn:hover { color: var(--oa-muted); }

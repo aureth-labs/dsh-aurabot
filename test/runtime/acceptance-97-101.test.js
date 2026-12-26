@@ -17,7 +17,7 @@ import {
 import { createImageProviders } from '../../src/core/service/image-providers.ts'
 import { schemaToField } from '../../src/core/config/shape/schema.ts'
 import { normalize } from '../../src/core/config/index.ts'
-import { appendToBottom, emptyOrder, ordered } from '../../client/core/nav-order.ts'
+import { moveEntry, emptyOrder, ordered } from '../../client/core/nav-order.ts'
 import { loadPanel as load, find, text } from '../helpers/panel-render.js'
 
 test('#97 跨会话三层按需记忆：保留高显著度密码原话，压缩打招呼，跨群按关键词召回且不平铺无关群', () => {
@@ -142,7 +142,7 @@ test('#99 & #100 翻唱停用不卡加载中、生图不再展示已移除的自
   assert.deepEqual(navigated, [])
 })
 
-test('#101 侧栏收纳箱：移出后将条目置底，不影响其他分组', () => {
+test('#101 侧栏将条目拖至末尾，不影响其他分组', () => {
   const defaults = [
     'browser',
     'ext:ffmpeg',
@@ -154,8 +154,8 @@ test('#101 侧栏收纳箱：移出后将条目置底，不影响其他分组', 
     'local',
   ]
   let state = emptyOrder()
-  state = appendToBottom(state, '服务', 'voice', defaults)
+  state = moveEntry(state, '服务', 'voice', '服务', 'local', defaults)
   const after = ordered(state, '服务', defaults)
-  assert.equal(after[after.length - 1], 'voice', '移出后条目应置于原分组最底部')
+  assert.equal(after[after.length - 1], 'voice', '拖动后条目应置于原分组最底部')
   assert.equal(after.length, defaults.length)
 })

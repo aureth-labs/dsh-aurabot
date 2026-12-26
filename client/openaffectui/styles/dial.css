@@ -1,0 +1,143 @@
+/*
+ * AutonomyDial: card with a three-stop dial and the agent's actions gliding between two groups.
+ * Measured from the public affectUI demo (432px card, 26px stops, 9px gap, 32.5px rows).
+ * Rows, headings and notes are absolutely placed; JS only sets their translateY.
+ */
+:where(.ab-root) .dial {
+  --dial-ring: color-mix(in srgb, var(--oa-text) 10%, transparent);
+  --dial-seg: var(--oa-soft);
+  --dial-seg-hover: color-mix(in srgb, var(--oa-soft) 94%, var(--oa-text));
+  --dial-seg-on: var(--oa-panel);
+  --dial-seg-shadow: 0 0 0 1px var(--dial-ring), 0 1px 2px rgb(0 0 0 / 0.1);
+  --dial-quiet: color-mix(in srgb, var(--oa-text) 50%, transparent);
+  --dial-seg-text: color-mix(in srgb, var(--oa-text) 70%, transparent);
+  --dial-row-hover: color-mix(in srgb, var(--oa-soft) 55%, transparent);
+  --dial-info: var(--oa-info, #3c85e9);
+  --dial-risky-bg: #ffefd6;  --dial-risky-fg: #cc4e00;
+  --dial-bad-bg: #feebe7;    --dial-bad-fg: #dd4122;
+  --dial-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 432px;
+  background: var(--oa-panel);
+  border-radius: 16px;
+  box-shadow: 0 0 0 1px var(--dial-ring), var(--oa-shadow-sm);
+  color: var(--oa-text);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+:where(.ab-root)[data-oa-dark] .dial {
+  --dial-seg: var(--oa-soft-2);
+  --dial-seg-hover: color-mix(in srgb, var(--oa-soft-2) 92%, var(--oa-text));
+  --dial-ring: color-mix(in srgb, var(--oa-text) 12%, transparent);
+  --dial-seg-shadow: 0 0 0 1px var(--dial-ring), 0 1px 2px rgb(0 0 0 / 0.4);
+  --dial-row-hover: color-mix(in srgb, var(--oa-soft-2) 55%, transparent);
+  --dial-risky-bg: #3b261a;  --dial-risky-fg: #ffa057;
+  --dial-bad-bg: #42201f;    --dial-bad-fg: #ff977d;
+}
+
+/* ---- header: title, subtitle, the stops ---- */
+:where(.ab-root) .dial-top { padding: 18px 17px 20px; box-shadow: 0 1px 0 var(--oa-soft); display: flex; flex-direction: column; gap: 15px; }
+:where(.ab-root) .dial-id { display: flex; align-items: center; gap: 12px; }
+:where(.ab-root) .dial-ico { flex: none; inline-size: 16px; display: grid; place-items: center; color: var(--dial-info); }
+:where(.ab-root) .dial-spark { display: block; }
+:where(.ab-root) .dial-text { min-inline-size: 0; }
+:where(.ab-root) .dial-title { margin: 0; font: inherit; font-size: 15px; font-weight: 500; line-height: 20px; color: var(--oa-text); }
+:where(.ab-root) .dial-sub { margin: 0; font-size: 14px; line-height: 20px; color: var(--dial-quiet); }
+
+:where(.ab-root) .dial-stops { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 9px; }
+:where(.ab-root) .dial-stop {
+  min-block-size: 26px; padding: 3px 8px; border: 0; border-radius: 8px;
+  background: var(--dial-seg); color: var(--dial-seg-text);
+  font: inherit; font-size: 14px; font-weight: 500; line-height: 20px; text-align: center; cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+:where(.ab-root) .dial-stop:hover:not(:disabled):not([data-on]) { background: var(--dial-seg-hover); }
+:where(.ab-root) .dial-stop[data-on] { background: var(--dial-seg-on); color: var(--oa-text); box-shadow: var(--dial-seg-shadow); }
+:where(.ab-root) .dial-stop:focus-visible { outline: 2px solid var(--oa-ring); outline-offset: 2px; }
+:where(.ab-root) .dial-stop:disabled { cursor: default; }
+
+/* ---- body: the two groups ---- */
+:where(.ab-root) .dial-body { padding: 12px 11px; }
+:where(.ab-root) .dial-list { position: relative; }
+:where(.ab-root) .dial[data-ready] .dial-list { transition: height 0.38s var(--dial-ease) 0.06s; }
+
+:where(.ab-root) .dial-head, :where(.ab-root) .dial-empty, :where(.ab-root) .dial-row { position: absolute; inset-inline: 0; top: 0; }
+:where(.ab-root) .dial[data-ready] .dial-row { transition: transform 0.38s var(--dial-ease) 0.06s; }
+
+:where(.ab-root) .dial-hb { display: flex; align-items: center; gap: 6px; }
+:where(.ab-root) .dial-head {
+  block-size: 26px; padding-inline: 6px; display: flex; align-items: center; gap: 6px;
+  font-size: 14px; color: var(--dial-quiet);
+}
+:where(.ab-root) .dial-count {
+  display: inline-grid; place-items: center; overflow: hidden; position: relative;
+  min-inline-size: 18px; block-size: 18px; padding-inline: 4px; border-radius: 5px;
+  background: var(--oa-panel); box-shadow: 0 0 0 1px var(--dial-ring), 0 1px 1px rgb(0 0 0 / 0.04);
+  font-size: 12.5px; font-weight: 500; line-height: 1; color: color-mix(in srgb, var(--oa-text) 62%, transparent);
+}
+:where(.ab-root) .dial-num { grid-area: 1 / 1; font-variant-numeric: tabular-nums; }
+:where(.ab-root) .dial-num[data-in] { animation: ab-oa-dial-num-in 0.3s var(--dial-ease) 0.08s both; }
+:where(.ab-root) .dial-num[data-out] { animation: ab-oa-dial-num-out 0.14s ease-out both; }
+@keyframes ab-oa-dial-num-in { from { opacity: 0; transform: translateY(75%); } to { opacity: 1; transform: none; } }
+@keyframes ab-oa-dial-num-out { to { opacity: 0; transform: translateY(-65%); } }
+
+/* the heading of the lower group and the "nothing here" notes come back after every move */
+:where(.ab-root) .dial-head[data-reveal] > .dial-hb, :where(.ab-root) .dial-empty[data-reveal] > span { animation: ab-oa-dial-reveal 0.28s var(--dial-ease) 0.16s both; }
+@keyframes ab-oa-dial-reveal {
+  from { opacity: 0; transform: translateY(8px); clip-path: inset(55% 0 0 0); }
+  to { opacity: 1; transform: none; clip-path: inset(0); }
+}
+
+:where(.ab-root) .dial-empty {
+  block-size: 36px; padding-block: 2px; display: grid; opacity: 0; pointer-events: none;
+}
+:where(.ab-root) .dial-empty > span {
+  display: grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--oa-soft) 70%, transparent);
+  font-size: 13.5px; color: var(--dial-quiet);
+}
+:where(.ab-root) .dial-empty[data-show] { opacity: 1; }
+:where(.ab-root) .dial[data-ready] .dial-empty { transition: opacity 0.2s ease; }
+
+/* ---- action rows ---- */
+:where(.ab-root) .dial-row {
+  block-size: 32px; padding-inline: 6px 2px; border-radius: 8px;
+  display: flex; align-items: center; gap: 12px;
+  transition: background-color 0.15s ease;
+}
+:where(.ab-root) .dial[data-ready] .dial-row { transition: transform 0.38s var(--dial-ease) 0.06s, background-color 0.15s ease; }
+:where(.ab-root) .dial-row:hover, :where(.ab-root) .dial-row:focus-within { background: var(--dial-row-hover); }
+:where(.ab-root) .dial-aicon { flex: none; inline-size: 18px; block-size: 18px; display: grid; place-items: center; }
+:where(.ab-root) .dial-aicon > svg { inline-size: 18px; block-size: 18px; }
+:where(.ab-root) .dial-label { font-size: 15px; line-height: 20px; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.ab-root) .dial-badge {
+  flex: none; margin-inline-start: -3px; block-size: 20px; padding-inline: 5px 6px; border-radius: 6px;
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 13px; font-weight: 600; line-height: 1;
+  background: var(--dial-risky-bg); color: var(--dial-risky-fg);
+}
+:where(.ab-root) .dial-badge[data-risk='destructive'] { background: var(--dial-bad-bg); color: var(--dial-bad-fg); }
+:where(.ab-root) .dial-badge > svg { flex: none; }
+
+:where(.ab-root) .dial-lock {
+  flex: none; margin-inline-start: auto; inline-size: 30px; block-size: 30px; padding: 0; border: 0; border-radius: 8px;
+  display: grid; place-items: center; background: none; cursor: pointer;
+  color: color-mix(in srgb, var(--oa-text) 45%, transparent); opacity: 0;
+  transition: opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+:where(.ab-root) .dial-row:hover .dial-lock, :where(.ab-root) .dial-lock:focus-visible { opacity: 0.55; }
+:where(.ab-root) .dial-row[data-pinned] .dial-lock { opacity: 1; }
+:where(.ab-root) .dial-lock:hover:not(:disabled) { opacity: 1; background: color-mix(in srgb, var(--oa-text) 9%, transparent); color: var(--oa-text); }
+:where(.ab-root) .dial-lock:focus-visible { opacity: 1; outline: 2px solid var(--oa-ring); outline-offset: 0; }
+:where(.ab-root) .dial-lock:disabled { cursor: default; }
+@media (hover: none) { :where(.ab-root) .dial-lock { opacity: 0.55; } :where(.ab-root) .dial-row[data-pinned] .dial-lock { opacity: 1; } }
+
+:where(.ab-root) .dial[data-disabled] { opacity: 0.55; }
+:where(.ab-root) .dial-sr { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (max-width: 400px) {
+  :where(.ab-root) .dial-stop { font-size: 13px; padding-inline: 4px; }
+  :where(.ab-root) .dial-label { font-size: 14px; }
+}
+:where(.ab-root) .dial-lock[data-fixed] { cursor: default; opacity: 1; pointer-events: none; }

@@ -206,6 +206,7 @@ export function createPluginContext(
   value('signal', lifetime)
   value('id', api.id)
   value('instanceId', api.instanceId ?? api.id)
+  value('inRootGroup', extras.inRootGroup !== false)
   value('instanceUuid', api.instanceUuid)
   value('version', api.version)
   value('apiVersion', api.apiVersion)
@@ -415,17 +416,6 @@ export function createPluginContext(
       browserClients.set(service, client)
     }
     return client
-  })
-  getter('python', () => {
-    const service = services?.get<NonNullable<PluginContext['python']>>('python')
-    if (!service) return null
-    return {
-      detect: service.detect,
-      ensureUv: (options = {}) =>
-        scope.run((signal) => service.ensureUv({ ...options, signal }), options.signal),
-      prepare: (directory, options = {}) =>
-        scope.run((signal) => service.prepare(directory, { ...options, signal }), options.signal),
-    } satisfies NonNullable<PluginContext['python']>
   })
   const ffmpegClients = new WeakMap<
     NonNullable<PluginContext['ffmpeg']>,
@@ -1427,7 +1417,10 @@ function installScopes(
       }
       return selection.plugin(wrapper, config)
     }
-    view.filter = (session) => accepts(filterSession(session))
+    view.filter = (session) => {
+      const inbound = ctx.services.get('filter')
+      return (typeof inbound !== 'function' || inbound(session)) && accepts(filterSession(session))
+    }
     for (const key of ['self', 'user', 'platform', 'guild', 'channel', 'private'] as const) {
       view[key] = (...values: string[]) => scoped(selection[key](...values))
     }

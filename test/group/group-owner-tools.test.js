@@ -45,10 +45,10 @@ test('groupOwnerTools：默认仅管理员，群聊才有效，私聊一律 off'
   )
 })
 
-test('groupOwnerTools：ownerToolsGroups 非空时只对列出的群生效', () => {
+test('群工具使用统一准入，旧工具群名单不再额外限制', () => {
   const cfg = cfgWith({ ownerTools: 'owner', ownerToolsGroups: ['100200300'] })
   assert.equal(groupOwnerTools(cfg, GROUP), 'owner')
-  assert.equal(groupOwnerTools(cfg, OTHER_GROUP), 'off')
+  assert.equal(groupOwnerTools(cfg, OTHER_GROUP), 'owner')
   const all = cfgWith({ ownerTools: 'all', ownerToolsGroups: [] })
   assert.equal(groupOwnerTools(all, OTHER_GROUP), 'off', 'all 模式已移除')
 })
@@ -83,9 +83,9 @@ test('presetFor：group-full 走专用 preset，不能落到 private', () => {
   assert.equal(presetFor('full', normalize({ longTasks: true })), 'aurabot-private-long')
 })
 
-test('配置归一化：默认仅管理员，非法值回落 off，群号列表收成数组', () => {
+test('配置归一化：默认仅管理员，非法值回落 off，旧工具群号不再写入配置', () => {
   assert.equal(DEFAULTS.group.ownerTools, 'owner')
-  assert.deepEqual(DEFAULTS.group.ownerToolsGroups, [])
+  assert.equal(DEFAULTS.group.ownerToolsGroups, undefined)
   assert.equal(normalize({}).group.ownerTools, 'owner')
   assert.equal(normalize({ group: { ownerTools: 'owner' } }).group.ownerTools, 'owner')
   assert.equal(normalize({ group: { ownerTools: 'yes' } }).group.ownerTools, 'off')
@@ -97,7 +97,7 @@ test('配置归一化：默认仅管理员，非法值回落 off，群号列表�
   )
   assert.deepEqual(
     normalize({ group: { ownerToolsGroups: '100200300, 200300400' } }).group.ownerToolsGroups,
-    ['100200300', '200300400'],
+    undefined,
   )
 })
 
@@ -186,7 +186,7 @@ test('接线契约：preset、人格变量、闸门、面板开关都在', () =>
   const client = readClientSource()
   assert.ok(client.includes("f.choices('group.ownerTools'"), '面板缺 group.ownerTools 选择')
   assert.ok(!/group\.ownerTools'[^)]*value: 'all'/.test(client), '面板不得再提供 all 档')
-  assert.ok(client.includes("f.list('group.ownerToolsGroups'"), '面板缺 ownerToolsGroups 列表')
+  assert.ok(!client.includes("f.list('group.ownerToolsGroups'"))
 })
 
 test('闸门：群里非主人说话时本机工具被收走', async () => {

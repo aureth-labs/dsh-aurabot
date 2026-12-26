@@ -1,0 +1,18 @@
+/* Yara v2 health pieces, part 4: YaraArt drawing. Needs yara-base.css (.yv). Colours only from the yv variables. */
+:where(.ab-root) .yv-art { display: block; flex: none; max-inline-size: 100%; block-size: auto; }
+:where(.ab-root) .yv-art-g1 { stop-color: color-mix(in srgb, var(--yv-primary) 82%, #fff); }
+:where(.ab-root) .yv-art-g2 { stop-color: var(--yv-primary); }
+:where(.ab-root) .yv-art-halo { fill: var(--yv-primary-soft); }
+:where(.ab-root) .yv-art-halo2 { fill: color-mix(in srgb, var(--yv-primary-soft) 45%, transparent); }
+:where(.ab-root) .yv-art-shadow { fill: color-mix(in srgb, var(--yv-text) 9%, transparent); }
+:where(.ab-root) .yv-art-hole { fill: var(--yv-primary-soft); }
+:where(.ab-root) .yv-art-gem { fill: color-mix(in srgb, var(--yv-surface) 55%, transparent); }
+:where(.ab-root) .yv-art-gem-core { fill: var(--yv-primary); }
+:where(.ab-root) .yv-art-wall { fill: var(--yv-surface); }
+:where(.ab-root) .yv-art-roof { stroke: var(--yv-primary); }
+:where(.ab-root) .yv-art-heart { fill: var(--yv-heart); }
+:where(.ab-root) .yv-art-soft-sleep { fill: var(--yv-sleep-soft); } :where(.ab-root) .yv-art-dot-sleep { fill: var(--yv-sleep); }
+:where(.ab-root) .yv-art-soft-temp { fill: var(--yv-temp-soft); } :where(.ab-root) .yv-art-dot-temp { fill: var(--yv-temp); }
+:where(.ab-root) .yv-art-soft-heart { fill: var(--yv-heart-soft); } :where(.ab-root) .yv-art-dot-heart { fill: var(--yv-heart); }
+:where(.ab-root) .yv-art-soft-oxygen { fill: var(--yv-oxygen-soft); }
+:where(.ab-root) .yv-art-soft-steps { fill: var(--yv-steps-soft); }
