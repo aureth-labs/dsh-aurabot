@@ -47,7 +47,15 @@ test('unknown and unauthorized commands never reach the model or reset a session
     const {sent}=await app.hub.capture(()=>app.hub.onMessage(event),{simulate:true})
     return sent.flatMap(s=>s.message).filter(s=>s.type==='text').map(s=>s.data.text).join('\n')
   }
+  const unmentionedGroupCommand=async(text,user='10000001')=>{
+    const event={post_type:'message',message_type:'group',self_id:20000002,user_id:Number(user),group_id:30000003,message_id:seq++,sender:{user_id:Number(user),nickname:'测试'},message:[{type:'text',data:{text}}]}
+    const {sent}=await app.hub.capture(()=>app.hub.onMessage(event),{simulate:true})
+    return sent.flatMap(s=>s.message).filter(s=>s.type==='text').map(s=>s.data.text).join('\n')
+  }
   const session=()=>JSON.parse(readFileSync(join(root,'sessions.json'),'utf8')).chats['group:30000003']?.sessionId
+  assert.equal(await unmentionedGroupCommand('/删除闹钟 1','10000001'),'','群里未 @ 的主人未知斜杠命令应静默跳过，不抢答其他机器人')
+  assert.equal(await unmentionedGroupCommand('/删除闹钟 1','10000002'),'','群里未 @ 的群友未知斜杠命令也应静默跳过')
+  assert.match(await command('/clear','10000001',false),/没有识别.*没有执行/,'私聊未知命令仍提示')
   assert.match(await command('/clear'),/没有识别.*没有执行/)
   assert.equal(session(),'existing-session')
   assert.match(await command('/help','10000002',true,false),/没有执行.*权限/)
