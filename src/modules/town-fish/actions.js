@@ -233,6 +233,9 @@ export function rodStatus(r) {
 }
 
 const PARLOUR_GAMES = ['go', 'mahjong', 'landlord', 'bluff', 'wolf']
+// 找座（town_game_join / town_game_match）可指定的玩法 key，照抄镇服 mcp.ts 这两只工具的 game 枚举（G12）。
+// 五子棋 gomoku 与围棋共用 go 桌（座位仍是 parlour-go-N），只进找座枚举；town_parlour 按实体桌取值，仍用 PARLOUR_GAMES。
+const SEAT_GAMES = ['go', 'gomoku', 'mahjong', 'landlord', 'bluff', 'wolf']
 const gameQueryInput = message => ({ ok: false, code: 'INVALID_PAYLOAD', message })
 
 function validGameStats(d) {
@@ -1303,14 +1306,14 @@ export function gameTools({ lobby, join, match, invite, records, stats, leaderbo
       name: 'town_game_join',
       description: '让镇服为你在指定棋牌玩法里代选可加入的桌并保留空椅，返回房号、座位 vehicle、reserved 与 switched。以 switched 为准：true 表示已在目标房，直接用 town_move 走到座位旁再用 town_ride({action:\'sit\', vehicle}) 入座；false 表示尚未切房，若 reserved=false 还需切房，切房回 SEAT_FULL 时可带 excludeRoomIds 重试，最多 3 次。',
       properties: {
-        game: { type: 'string', enum: PARLOUR_GAMES, description: '玩法（town_game_lobby 返回的 gameKey）' },
+        game: { type: 'string', enum: SEAT_GAMES, description: '玩法（town_game_lobby 返回的 gameKey）' },
         excludeRoomIds: { type: 'array', items: { type: 'integer', minimum: 1 }, description: '可选：排除的房间编号，切房 SEAT_FULL 后带上重试' },
       },
       required: ['game'],
       execute: async (args, exec) => {
         const { game, excludeRoomIds } = args
-        if (Object.keys(args).some(k => !['game', 'excludeRoomIds'].includes(k)) || !PARLOUR_GAMES.includes(game)) {
-          return fail('请只提供合法的 game（go、mahjong、landlord、bluff 或 wolf）和可选的 excludeRoomIds')
+        if (Object.keys(args).some(k => !['game', 'excludeRoomIds'].includes(k)) || !SEAT_GAMES.includes(game)) {
+          return fail('请只提供合法的 game（go、gomoku、mahjong、landlord、bluff 或 wolf）和可选的 excludeRoomIds')
         }
         let excluded
         if (excludeRoomIds !== undefined) {
@@ -1344,14 +1347,14 @@ export function gameTools({ lobby, join, match, invite, records, stats, leaderbo
       name: 'town_game_match',
       description: '棋牌快速匹配：action=enqueue 排队（返回 ticketId 与排队位次）；status 查询进度并自动有限轮询（必须带 ticketId，每次最多查询上限次后提示稍后再查）；cancel 取消（必须带 ticketId）。匹配成功会给出房间、座位 vehicle 与 switched（true 时已在目标房，直接 town_move 后 town_ride 入座；false 时按提示切房）；超时未入座会过期并释放预留。',
       properties: {
-        game: { type: 'string', enum: PARLOUR_GAMES, description: '玩法（town_game_lobby 返回的 gameKey）' },
+        game: { type: 'string', enum: SEAT_GAMES, description: '玩法（town_game_lobby 返回的 gameKey）' },
         action: { type: 'string', enum: ['enqueue', 'status', 'cancel'], description: 'enqueue=排队；status=查询并有限轮询；cancel=取消' },
         ticketId: { type: 'integer', minimum: 1, description: 'enqueue 返回的票据编号；status / cancel 时必填' },
       },
       required: ['game', 'action'],
       execute: async (args, exec) => {
         const { game, action, ticketId } = args
-        if (Object.keys(args).some(k => !['game', 'action', 'ticketId'].includes(k)) || !PARLOUR_GAMES.includes(game)
+        if (Object.keys(args).some(k => !['game', 'action', 'ticketId'].includes(k)) || !SEAT_GAMES.includes(game)
           || !['enqueue', 'status', 'cancel'].includes(action)) {
           return fail('请只提供合法的 game、action（enqueue、status 或 cancel）与可选的 ticketId')
         }

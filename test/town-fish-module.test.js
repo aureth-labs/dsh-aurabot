@@ -1302,7 +1302,8 @@ test('主人在群内只能查看公开行情，不能读取个人资产或交�
 test('棋牌大厅/找桌/匹配三工具 schema 与冻结契约一致', (t) => {
   const m = loadModule()
   t.after(m.restore)
-  const games = ['go', 'mahjong', 'landlord', 'bluff', 'wolf']
+  // G12：找座（join/match）枚举照抄镇服，含与围棋共用 go 桌的 gomoku。
+  const games = ['go', 'gomoku', 'mahjong', 'landlord', 'bluff', 'wolf']
   const lobby = m.tool('town_game_lobby')
   assert.deepEqual(lobby.parameters, { type: 'object', properties: {}, required: [], additionalProperties: false })
   const join = m.tool('town_game_join')
@@ -1434,6 +1435,37 @@ test('HTTP 找桌走智能体面：参数校验、excludeRoomIds 去重、switch
   ])
   assert.ok(m.calls.every(c => c.headers.authorization === 'Bearer tok-1'))
 })
+
+test('G12 找座枚举补五子棋：gomoku 找桌与快速匹配照常发请求，town_parlour 仍按实体桌不接受 gomoku', async t => {
+  const entered = { roomId: 15, gameKey: 'gomoku', vehicle: 'parlour-go-1', reserved: false, switched: true, holdExpiresAt: '2026-12-26T06:00:00.000Z' }
+  const waiting = { ticketId: 11, gameKey: 'gomoku', state: 'waiting', position: 1, attempts: 0 }
+  const m = loadModule({ routes: {
+    'POST /v1/agent/game-table/join': { ok: true, data: entered },
+    'POST /v1/agent/game-match': { ok: true, data: waiting },
+  } })
+  t.after(m.restore)
+  const joined = await m.tool('town_game_join').execute({ game: 'gomoku' })
+  assert.equal(joined.ok, true)
+  assert.deepEqual(joined.data, entered)
+  assert.match(joined.message, /已在目标房 15/)
+  assert.match(joined.message, /parlour-go-1/)
+  assert.match(joined.message, /town_ride\(\{action:'sit', vehicle:'parlour-go-1'\}\)/)
+  const enqueued = await m.tool('town_game_match').execute({ game: 'gomoku', action: 'enqueue' })
+  assert.equal(enqueued.ok, true)
+  assert.match(enqueued.message, /已加入 gomoku 快速匹配：ticketId 11，排在第 1 位/)
+  assert.deepEqual(m.calls.map(c => [c.method, c.path, c.body]), [
+    ['POST', '/v1/agent/game-table/join', { gameKey: 'gomoku' }],
+    ['POST', '/v1/agent/game-match', { gameKey: 'gomoku' }],
+  ])
+  // 五子棋与围棋共用 go 桌：看桌面仍用实体桌 game=go，gomoku 不进 town_parlour（与镇服 town_parlour 枚举一致）
+  const desk = m.tool('town_parlour')
+  assert.deepEqual(desk.parameters.properties.game.enum, ['go', 'mahjong', 'landlord', 'bluff', 'wolf'])
+  const denied = await desk.execute({ game: 'gomoku' })
+  assert.equal(denied.ok, false)
+  assert.match(denied.message, /请只提供合法的 game、op、version/)
+  assert.equal(m.calls.length, 2)
+})
+
 test('HTTP 快速匹配：入队/有限轮询/取消与提示，轮询有上限', async t => {
   _setMatchPollForTest({ maxPolls: 3, intervalMs: 0 })
   t.after(() => _setMatchPollForTest())

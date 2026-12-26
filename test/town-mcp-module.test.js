@@ -1028,7 +1028,7 @@ test('MCP 棋牌大厅/找桌/匹配：schema 与 town_call 禁透传', async (t
   assert.equal(joinSchema.additionalProperties, false)
   assert.deepEqual(Object.keys(joinSchema.properties), ['game', 'excludeRoomIds'])
   assert.equal(joinSchema.properties.game.type, 'string')
-  assert.deepEqual(joinSchema.properties.game.enum, ['go', 'mahjong', 'landlord', 'bluff', 'wolf'])
+  assert.deepEqual(joinSchema.properties.game.enum, ['go', 'gomoku', 'mahjong', 'landlord', 'bluff', 'wolf'])
   assert.equal(joinSchema.properties.excludeRoomIds.type, 'array')
   assert.deepEqual(joinSchema.properties.excludeRoomIds.items, { type: 'integer', minimum: 1 })
   assert.deepEqual(joinSchema.required, ['game'])
@@ -1037,7 +1037,7 @@ test('MCP 棋牌大厅/找桌/匹配：schema 与 town_call 禁透传', async (t
   assert.equal(matchSchema.additionalProperties, false)
   assert.deepEqual(Object.keys(matchSchema.properties), ['game', 'action', 'ticketId'])
   assert.equal(matchSchema.properties.game.type, 'string')
-  assert.deepEqual(matchSchema.properties.game.enum, ['go', 'mahjong', 'landlord', 'bluff', 'wolf'])
+  assert.deepEqual(matchSchema.properties.game.enum, ['go', 'gomoku', 'mahjong', 'landlord', 'bluff', 'wolf'])
   assert.deepEqual(matchSchema.properties.action.enum, ['enqueue', 'status', 'cancel'])
   assert.equal(matchSchema.properties.ticketId.type, 'integer')
   assert.equal(matchSchema.properties.ticketId.minimum, 1)
@@ -1156,6 +1156,26 @@ test('MCP 棋牌大厅与找桌：参数校验、switched 文案、错误透传�
     { name: 'town_game_join', arguments: { game: 'bluff' } },
     { name: 'town_game_join', arguments: { game: 'wolf' } },
     { name: 'town_game_join', arguments: { game: 'mahjong' } },
+  ])
+})
+
+test('MCP 找座枚举补五子棋（G12）：gomoku 原样发给 town_game_join，座位落在与围棋共用的 go 桌', async (t) => {
+  const okResp = (id, data) => jsonResponse({ id, jsonrpc: '2.0', result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, data }) }] } })
+  const m = loadModule({ mcp: { rawToolsCall: ({ id, params }) => {
+    if (params.name === 'town_game_join' && params.arguments.game === 'gomoku') {
+      return okResp(id, { roomId: 15, gameKey: 'gomoku', vehicle: 'parlour-go-1', reserved: false, switched: true, holdExpiresAt: '2026-12-26T14:00:00.000Z' })
+    }
+    return jsonResponse({ id, jsonrpc: '2.0', error: { code: -32000, message: '假镇服没配工具 ' + params.name } })
+  } } })
+  t.after(m.restore)
+  const joined = await m.tool('town_game_join').execute({ game: 'gomoku' })
+  assert.equal(joined.ok, true)
+  assert.equal(joined.data.gameKey, 'gomoku')
+  assert.equal(joined.data.vehicle, 'parlour-go-1')
+  assert.match(joined.message, /已在目标房 15/)
+  assert.match(joined.message, /town_ride\(\{action:'sit', vehicle:'parlour-go-1'\}\)/)
+  assert.deepEqual(m.calls.filter(c => c.body.method === 'tools/call').map(c => c.body.params), [
+    { name: 'town_game_join', arguments: { game: 'gomoku' } },
   ])
 })
 
