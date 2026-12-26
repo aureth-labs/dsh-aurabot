@@ -3614,7 +3614,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
   async function sendSegments(chatId, message, note, opts = {}) {
     if (isDefaultQqPaused(chatId)) return settleOutboundFailed(opts.outboundVerdict)
     opts = sharedSendOptions(chatId, opts)
-    const { force = false, isCurrent = null, throwOnError = false, timeoutMs, quiet = false, queueKind = 'reply', queueTtlMs, sensitive = false, sharedReply = false, proactive = false, inResponseTo = '' } = opts
+    const { force = false, isCurrent = null, throwOnError = false, timeoutMs, quiet = false, queueKind = 'reply', queueTtlMs, sensitive = false, skipGroupBuf = false, sharedReply = false, proactive = false, inResponseTo = '' } = opts
     const caps = gateway?.caps?.(chatId) || null
     const lastIn = lastInbound.get(chatId)
     const responseTo = inResponseTo || (!proactive && lastIn
@@ -3757,7 +3757,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         }
         recordDeliveryTypes(chatId, message, Boolean(sent?.queued))
         if (!sent?.queued) {
-          if (tgt.kind === 'group' && !sensitive) {
+          if (tgt.kind === 'group' && !sensitive && !skipGroupBuf) {
             rememberGroupBotSent(normSegId || chatId, message, sent?.messageId ?? '')
           }
           bump('sent')
@@ -3801,7 +3801,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         const { parts: sentParts } = segmentsToGatewayParts(message)
         rememberRecentMessage({ chatId: normSegId || chatId, messageId: r.message_id, at: Date.now(), sender: { account: selfAccountFor(normSegId || chatId), isBot: true }, parts: sentParts })
       }
-      if (tgt.kind === 'group' && !sensitive) {
+      if (tgt.kind === 'group' && !sensitive && !skipGroupBuf) {
         rememberGroupBotSent(normSegId || chatId, message, r?.message_id ?? '')
       }
       bump('sent')
@@ -6668,6 +6668,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
           await sendSegments(msg.chatId, [{ type: 'text', data: { text: reply } }], sensitiveCommand || reply.slice(0, 60), {
             force: true,
             sensitive: Boolean(sensitiveCommand),
+            skipGroupBuf: true,
             isCurrent: verifiedCommandCurrent ? verifiedCommandCurrent(Boolean(sensitiveCommand)) : (sensitiveCommand ? ownerStillCurrent : null),
             ...(verifiedReceipt ? { sharedReply: true, inResponseTo: msg.messageId } : {}),
           })
@@ -6680,12 +6681,14 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         }
       } catch (error) {
         if (disposed || (sensitiveCommand && !ownerStillCurrent())) return settleFiltered('disposed-or-unauthorized')
+        if (groupEntry) groupBuf.set(groupKey, (groupBuf.get(groupKey) || []).filter((entry) => entry !== groupEntry))
         const detail = sensitiveCommand || error.message
         log.warn('执行命令出错：', detail)
         const text = '命令没执行成功，请先查看当前状态再决定是否重试；详细原因请主人查看本机日志。'
         await sendSegments(msg.chatId, [{ type: 'text', data: { text } }], '命令出错', {
           force: true,
           sensitive: Boolean(sensitiveCommand),
+          skipGroupBuf: true,
           isCurrent: verifiedCommandCurrent ? verifiedCommandCurrent(Boolean(sensitiveCommand)) : (sensitiveCommand ? ownerStillCurrent : null),
           ...(verifiedReceipt ? { sharedReply: true, inResponseTo: msg.messageId } : {}),
         })
@@ -6749,11 +6752,14 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     if (disposed || wasCleared()) return settleFiltered('disposed-or-cleared')
     if ((msg.kind === 'private' || msg.mentioned || msgIsOwner) && isSlashCommand(msg.text)) {
       if (groupEntry) groupBuf.set(groupKey, (groupBuf.get(groupKey) || []).filter((entry) => entry !== groupEntry))
-      await sendSegments(msg.chatId, [{ type: 'text', data: { text: '没有识别到这个聊天命令，没有执行任何操作。' } }], '未识别的聊天命令', verifiedReceipt ? {
-        sharedReply: true,
-        inResponseTo: msg.messageId,
-        isCurrent: typeof verifiedIsCurrent === 'function' ? verifiedIsCurrent : (() => !disposed),
-      } : {})
+      await sendSegments(msg.chatId, [{ type: 'text', data: { text: '没有识别到这个聊天命令，没有执行任何操作。' } }], '未识别的聊天命令', {
+        skipGroupBuf: true,
+        ...(verifiedReceipt ? {
+          sharedReply: true,
+          inResponseTo: msg.messageId,
+          isCurrent: typeof verifiedIsCurrent === 'function' ? verifiedIsCurrent : (() => !disposed),
+        } : {}),
+      })
       if (verifiedReceipt) {
         if (ingress?.instance && ingress?.messageId) sharedDedupe.seen(ingress.instance, ingress.messageId)
         verifiedReceipt.settle('acknowledged')
