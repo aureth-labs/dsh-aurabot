@@ -911,14 +911,21 @@ test('MCP 小游戏不自动入房，不经 town_call 绕过，棋局写入不�
   const m = loadModule({ mcp: { rawToolsCall: ({ id, params }) => {
     if (params.arguments.op === 'play') return new Response('bad gateway', { status: 502 })
     const data = params.name === 'town_minigames'
-      ? [{ gameKey: 'go', displayName: '围棋', venue: '松风棋舍', enabled: false, disabledReason: '新局暂停' }]
+      ? [
+        { gameKey: 'go', displayName: '围棋', table: 'go', venue: '松风棋舍', enabled: false, disabledReason: '新局暂停' },
+        { gameKey: 'gomoku', displayName: '五子棋', table: 'go', venue: '松风棋舍', enabled: true, disabledReason: null },
+      ]
       : { game: 'go', version: 'v1', options: [{ op: 'play' }] }
     return jsonResponse({ id, jsonrpc: '2.0', result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, data }) }] } })
   } } })
   t.after(m.restore)
   for (const tool of ['town_minigames', 'town_parlour']) assert.equal((await m.tool('town_call').execute({ tool })).ok, false)
   assert.equal(m.calls.length, 0)
-  assert.match((await m.tool('town_minigames').execute({})).message, /新局暂停/)
+  const catalog = await m.tool('town_minigames').execute({})
+  assert.match(catalog.message, /新局暂停/)
+  // G12：清单照镇服原样透出玩法 key 与实体桌，五子棋 gomoku 与围棋共用 go 桌
+  assert.deepEqual(catalog.data.map(g => [g.gameKey, g.table]), [['go', 'go'], ['gomoku', 'go']])
+  assert.match(catalog.message, /^五子棋 \(gomoku\) · 松风棋舍 · 实体桌 go · 开放$/m)
   const move = { game: 'go', op: 'play', value: '3,3', version: 'v1' }
   assert.equal((await m.tool('town_parlour').execute(move)).ok, false)
   assert.deepEqual(m.calls.filter(c => c.body.method === 'tools/call').map(c => c.body.params), [
@@ -1317,7 +1324,7 @@ test('MCP 约桌邀请：schema、缺字段校验与 town_call 禁透传', async
   assert.deepEqual(Object.keys(p.properties), ['action', 'roomId', 'gameKey', 'targetKind', 'targetId', 'requestId', 'inviteId', 'accept', 'scope'])
   assert.deepEqual(p.properties.action.enum, ['send', 'list', 'respond', 'cancel'])
   assert.deepEqual(p.required, ['action'])
-  assert.deepEqual(p.properties.gameKey.enum, ['go', 'mahjong', 'landlord', 'bluff', 'wolf'])
+  assert.deepEqual(p.properties.gameKey.enum, ['go', 'gomoku', 'mahjong', 'landlord', 'bluff', 'wolf'])
   assert.deepEqual(p.properties.targetKind.enum, ['player', 'actor'])
   assert.deepEqual(p.properties.scope.enum, ['all', 'sent', 'received'])
   assert.equal(p.properties.accept.type, 'boolean')
@@ -1508,10 +1515,12 @@ test('MCP 战绩与统计：schema、分页筛选、本地校验失败、town_ca
   const filteredPage = { items: [goRecord], total: 1, page: 1, pageSize: 5 }
   const pagedPage = { items: [goRecord], total: 3, page: 2, pageSize: 2 }
   const goStats = { played: 2, wins: 1, losses: 1, draws: 0, aborted: 0 }
+  const gomokuStats = { played: 1, wins: 1, losses: 0, draws: 0, aborted: 0 }
   const allStats = {
-    played: 5, wins: 3, losses: 1, draws: 1, aborted: 1,
+    played: 6, wins: 4, losses: 1, draws: 1, aborted: 1,
     byGame: {
       go: goStats,
+      gomoku: gomokuStats,
       mahjong: { played: 1, wins: 1, losses: 0, draws: 0, aborted: 1 },
       landlord: { played: 2, wins: 1, losses: 0, draws: 1, aborted: 0 },
     },
@@ -1526,11 +1535,13 @@ test('MCP 战绩与统计：schema、分页筛选、本地校验失败、town_ca
     town_game_stats: (args) => {
       if (args.game === 'mahjong') return { ok: false, error: 'NOT_FOUND', message: '没有该玩法的统计' }
       if (args.game === 'go') return { ok: true, data: goStats }
+      if (args.game === 'gomoku') return { ok: true, data: gomokuStats }
       return { ok: true, data: allStats }
     },
   } } })
   t.after(m.restore)
-  const games = ['go', 'mahjong', 'landlord', 'bluff', 'wolf']
+  // G12：六个玩法 key，gomoku 排在 go 之后，照抄镇服 mcp.ts 的枚举顺序
+  const games = ['go', 'gomoku', 'mahjong', 'landlord', 'bluff', 'wolf']
   const rec = m.tool('town_game_records')
   const rp = rec.parameters
   assert.equal(rp.type, 'object')
@@ -1592,6 +1603,10 @@ test('MCP 战绩与统计：schema、分页筛选、本地校验失败、town_ca
   const onlyGame = await rec.execute({ game: 'go' })
   assert.equal(onlyGame.ok, true)
   assert.deepEqual(onlyGame.data, filteredPage)
+  // G12：gomoku 通过本地校验，原样传给镇服
+  const gomokuOnly = await rec.execute({ game: 'gomoku' })
+  assert.equal(gomokuOnly.ok, true)
+  assert.deepEqual(gomokuOnly.data, filteredPage)
   const clamped = await rec.execute({ pageSize: 100 })
   assert.equal(clamped.ok, true)
   assert.deepEqual(clamped.data, filteredPage)
@@ -1603,8 +1618,8 @@ test('MCP 战绩与统计：schema、分页筛选、本地校验失败、town_ca
   const statsAll = await statsTool.execute({})
   assert.equal(statsAll.ok, true)
   assert.deepEqual(statsAll.data, allStats)
-  assert.match(statsAll.message, /我的战绩统计：有效 5 局（胜 3、负 1、和 1），中止 1 局（不计入 played）。/)
-  assert.match(statsAll.message, /分玩法：.*go：有效 2 局（胜 1、负 1、和 0），中止 0 局/)
+  assert.match(statsAll.message, /我的战绩统计：有效 6 局（胜 4、负 1、和 1），中止 1 局（不计入 played）。/)
+  assert.match(statsAll.message, /分玩法：.*go：有效 2 局（胜 1、负 1、和 0），中止 0 局；gomoku：有效 1 局（胜 1、负 0、和 0），中止 0 局/)
   assert.match(statsAll.message, /mahjong：有效 1 局（胜 1、负 0、和 0），中止 1 局/)
   assert.doesNotMatch(statsAll.message, /bluff：/)
   const statsGo = await statsTool.execute({ game: 'go' })
@@ -1612,6 +1627,10 @@ test('MCP 战绩与统计：schema、分页筛选、本地校验失败、town_ca
   assert.deepEqual(statsGo.data, goStats)
   assert.match(statsGo.message, /^go 我的战绩统计：有效 2 局（胜 1、负 1、和 0），中止 0 局（不计入 played）。$/)
   assert.doesNotMatch(statsGo.message, /分玩法/)
+  const statsGomoku = await statsTool.execute({ game: 'gomoku' })
+  assert.equal(statsGomoku.ok, true)
+  assert.deepEqual(statsGomoku.data, gomokuStats)
+  assert.match(statsGomoku.message, /^gomoku 我的战绩统计：有效 1 局（胜 1、负 0、和 0），中止 0 局（不计入 played）。$/)
   const statsError = await statsTool.execute({ game: 'mahjong' })
   assert.equal(statsError.ok, false)
   assert.equal(statsError.code, 'NOT_FOUND')
@@ -1622,10 +1641,12 @@ test('MCP 战绩与统计：schema、分页筛选、本地校验失败、town_ca
     { name: 'town_game_records', arguments: { game: 'go', page: 1, pageSize: 5 } },
     { name: 'town_game_records', arguments: { page: 2, pageSize: 2 } },
     { name: 'town_game_records', arguments: { game: 'go' } },
+    { name: 'town_game_records', arguments: { game: 'gomoku' } },
     { name: 'town_game_records', arguments: { pageSize: 50 } },
     { name: 'town_game_records', arguments: { game: 'wolf' } },
     { name: 'town_game_stats', arguments: {} },
     { name: 'town_game_stats', arguments: { game: 'go' } },
+    { name: 'town_game_stats', arguments: { game: 'gomoku' } },
     { name: 'town_game_stats', arguments: { game: 'mahjong' } },
   ])
   assert.deepEqual(allPage.items, [goRecord, abortedRecord])
@@ -1689,7 +1710,7 @@ test('MCP 积分与排行榜：schema、筛选分页、本地校验、town_call 
     },
   } } })
   t.after(m.restore)
-  const games = ['go', 'mahjong', 'landlord', 'bluff', 'wolf']
+  const games = ['go', 'gomoku', 'mahjong', 'landlord', 'bluff', 'wolf']
   const lb = m.tool('town_game_leaderboard')
   const pts = m.tool('town_game_points')
   const lp = lb.parameters
@@ -1771,6 +1792,11 @@ test('MCP 积分与排行榜：schema、筛选分页、本地校验、town_call 
   const badBoard = await lb.execute({ game: 'bluff' })
   assert.equal(badBoard.ok, false)
   assert.match(badBoard.message, /镇服没有返回有效的积分排行榜/)
+  // G12：gomoku 通过本地校验，原样传给镇服
+  const gomokuBoard = await lb.execute({ game: 'gomoku' })
+  assert.equal(gomokuBoard.ok, true)
+  assert.deepEqual(gomokuBoard.data, board)
+  assert.match(gomokuBoard.message, /^gomoku 全部榜 · 总榜：第 1 页（每页 20 条，共 2 条）；计分权重：胜 3、和 1、负 0。本页前 2 条：1\. 小满 10 分/)
 
   const pointsAll = await pts.execute({})
   assert.equal(pointsAll.ok, true)
@@ -1791,6 +1817,10 @@ test('MCP 积分与排行榜：schema、筛选分页、本地校验、town_call 
   const badPointsResult = await pts.execute({ game: 'landlord' })
   assert.equal(badPointsResult.ok, false)
   assert.match(badPointsResult.message, /镇服没有返回有效的积分统计/)
+  const gomokuPoints = await pts.execute({ game: 'gomoku' })
+  assert.equal(gomokuPoints.ok, true)
+  assert.deepEqual(gomokuPoints.data, allPoints)
+  assert.equal(gomokuPoints.message, 'gomoku 全部榜 · 总榜：我的积分 3，有效 2 场（胜 1、和 0、负 1）；第 1 名，共 1 人；计分权重：胜 3、和 1、负 0。')
 
   assert.deepEqual(m.calls.filter(c => c.body.method === 'tools/call').map(c => ({ name: c.body.params.name, arguments: c.body.params.arguments })), [
     { name: 'town_game_leaderboard', arguments: {} },
@@ -1799,11 +1829,13 @@ test('MCP 积分与排行榜：schema、筛选分页、本地校验、town_call 
     { name: 'town_game_leaderboard', arguments: { scope: 'actors' } },
     { name: 'town_game_leaderboard', arguments: { game: 'wolf' } },
     { name: 'town_game_leaderboard', arguments: { game: 'bluff' } },
+    { name: 'town_game_leaderboard', arguments: { game: 'gomoku' } },
     { name: 'town_game_points', arguments: {} },
     { name: 'town_game_points', arguments: { game: 'go', period: 'monthly', scope: 'players' } },
     { name: 'town_game_points', arguments: { scope: 'actors' } },
     { name: 'town_game_points', arguments: { game: 'mahjong' } },
     { name: 'town_game_points', arguments: { game: 'landlord' } },
+    { name: 'town_game_points', arguments: { game: 'gomoku' } },
   ])
 })
 

@@ -233,9 +233,13 @@ export function rodStatus(r) {
 }
 
 const PARLOUR_GAMES = ['go', 'mahjong', 'landlord', 'bluff', 'wolf']
-// 找座（town_game_join / town_game_match）可指定的玩法 key，照抄镇服 mcp.ts 这两只工具的 game 枚举（G12）。
-// 五子棋 gomoku 与围棋共用 go 桌（座位仍是 parlour-go-N），只进找座枚举；town_parlour 按实体桌取值，仍用 PARLOUR_GAMES。
-const SEAT_GAMES = ['go', 'gomoku', 'mahjong', 'landlord', 'bluff', 'wolf']
+// 玩法 key，照抄镇服 mcp.ts 里 town_game_join / town_game_match / town_game_invite / town_game_records /
+// town_game_stats / town_game_leaderboard / town_game_points 的 game（gameKey）枚举（G12）。
+// 五子棋 gomoku 与围棋共用 go 桌（座位仍是 parlour-go-N），是玩法 key 而不是实体桌：town_parlour 按实体桌取值，
+// 仍用 PARLOUR_GAMES；清单 town_minigames 的 gomoku 条目照镇服原样保留（table 为 go）。
+const GAME_KEYS = ['go', 'gomoku', 'mahjong', 'landlord', 'bluff', 'wolf']
+const GAME_KEYS_TEXT = GAME_KEYS.join('、')
+const GAME_KEYS_OR_TEXT = `${GAME_KEYS.slice(0, -1).join('、')} 或 ${GAME_KEYS[GAME_KEYS.length - 1]}`
 const gameQueryInput = message => ({ ok: false, code: 'INVALID_PAYLOAD', message })
 
 function validGameStats(d) {
@@ -262,8 +266,8 @@ function validGameRules(rules) {
 
 function gamePointFilterError(args, allowedKeys, unknownMessage) {
   if (Object.keys(args).some(k => !allowedKeys.includes(k))) return gameQueryInput(unknownMessage)
-  if (args.game !== undefined && !PARLOUR_GAMES.includes(args.game)) {
-    return gameQueryInput('game 须为 go、mahjong、landlord、bluff 或 wolf 之一')
+  if (args.game !== undefined && !GAME_KEYS.includes(args.game)) {
+    return gameQueryInput(`game 须为 ${GAME_KEYS_OR_TEXT} 之一`)
   }
   if (args.scope !== undefined && !GAME_SCOPES.includes(args.scope)) {
     return gameQueryInput('scope 须为 players、actors 或 all 之一')
@@ -278,16 +282,21 @@ export function parlourTools({ catalog, table, recheck }) {
   return [
     defineTool({
       name: 'town_minigames',
-      description: '查看全镇小游戏的开放状态和停开原因，不用进房。gameKey 是玩法，table 是共用的实体桌。',
+      description: '查看全镇小游戏的开放状态和停开原因，不用进房。gameKey 是玩法，table 是实体桌；五子棋 gomoku 与围棋共用 go 桌。',
       execute: async (args, exec) => {
         if (Object.keys(args).length) return fail('查询小游戏清单不需要参数')
         const r = await catalog({ signal: exec?.signal })
         if (!r.ok) return r
         if (!Array.isArray(r.data)) return fail('镇服没有返回小游戏清单')
-        const data = r.data.filter(g => PARLOUR_GAMES.includes(g?.gameKey) && typeof g.enabled === 'boolean')
+        const data = r.data.filter(g => GAME_KEYS.includes(g?.gameKey) && typeof g.enabled === 'boolean')
           .map(({ gameKey, displayName, table, venue, minPlayers, maxPlayers, enabled, disabledReason, revision }) =>
             ({ gameKey, displayName, table, venue, minPlayers, maxPlayers, enabled, disabledReason, revision }))
-        const lines = data.map(g => `${g.displayName} (${g.gameKey}) · ${g.venue} · ${g.enabled ? '开放' : '暂停开放' + (g.disabledReason ? '：' + g.disabledReason : '')}`)
+        // 实体桌照镇服清单的 table 原样显示：gomoku 的 table 是 go，与围棋共用一桌。
+        const lines = data.map(g => [
+          `${g.displayName} (${g.gameKey})`, g.venue,
+          ...(typeof g.table === 'string' && g.table ? [`实体桌 ${g.table}`] : []),
+          g.enabled ? '开放' : '暂停开放' + (g.disabledReason ? '：' + g.disabledReason : ''),
+        ].join(' · '))
         return { ok: true, data, message: lines.join('\n') || '暂无小游戏' }
       },
     }),
@@ -1306,14 +1315,14 @@ export function gameTools({ lobby, join, match, invite, records, stats, leaderbo
       name: 'town_game_join',
       description: '让镇服为你在指定棋牌玩法里代选可加入的桌并保留空椅，返回房号、座位 vehicle、reserved 与 switched。以 switched 为准：true 表示已在目标房，直接用 town_move 走到座位旁再用 town_ride({action:\'sit\', vehicle}) 入座；false 表示尚未切房，若 reserved=false 还需切房，切房回 SEAT_FULL 时可带 excludeRoomIds 重试，最多 3 次。',
       properties: {
-        game: { type: 'string', enum: SEAT_GAMES, description: '玩法（town_game_lobby 返回的 gameKey）' },
+        game: { type: 'string', enum: GAME_KEYS, description: '玩法（town_game_lobby 返回的 gameKey）' },
         excludeRoomIds: { type: 'array', items: { type: 'integer', minimum: 1 }, description: '可选：排除的房间编号，切房 SEAT_FULL 后带上重试' },
       },
       required: ['game'],
       execute: async (args, exec) => {
         const { game, excludeRoomIds } = args
-        if (Object.keys(args).some(k => !['game', 'excludeRoomIds'].includes(k)) || !SEAT_GAMES.includes(game)) {
-          return fail('请只提供合法的 game（go、gomoku、mahjong、landlord、bluff 或 wolf）和可选的 excludeRoomIds')
+        if (Object.keys(args).some(k => !['game', 'excludeRoomIds'].includes(k)) || !GAME_KEYS.includes(game)) {
+          return fail(`请只提供合法的 game（${GAME_KEYS_OR_TEXT}）和可选的 excludeRoomIds`)
         }
         let excluded
         if (excludeRoomIds !== undefined) {
@@ -1347,14 +1356,14 @@ export function gameTools({ lobby, join, match, invite, records, stats, leaderbo
       name: 'town_game_match',
       description: '棋牌快速匹配：action=enqueue 排队（返回 ticketId 与排队位次）；status 查询进度并自动有限轮询（必须带 ticketId，每次最多查询上限次后提示稍后再查）；cancel 取消（必须带 ticketId）。匹配成功会给出房间、座位 vehicle 与 switched（true 时已在目标房，直接 town_move 后 town_ride 入座；false 时按提示切房）；超时未入座会过期并释放预留。',
       properties: {
-        game: { type: 'string', enum: SEAT_GAMES, description: '玩法（town_game_lobby 返回的 gameKey）' },
+        game: { type: 'string', enum: GAME_KEYS, description: '玩法（town_game_lobby 返回的 gameKey）' },
         action: { type: 'string', enum: ['enqueue', 'status', 'cancel'], description: 'enqueue=排队；status=查询并有限轮询；cancel=取消' },
         ticketId: { type: 'integer', minimum: 1, description: 'enqueue 返回的票据编号；status / cancel 时必填' },
       },
       required: ['game', 'action'],
       execute: async (args, exec) => {
         const { game, action, ticketId } = args
-        if (Object.keys(args).some(k => !['game', 'action', 'ticketId'].includes(k)) || !SEAT_GAMES.includes(game)
+        if (Object.keys(args).some(k => !['game', 'action', 'ticketId'].includes(k)) || !GAME_KEYS.includes(game)
           || !['enqueue', 'status', 'cancel'].includes(action)) {
           return fail('请只提供合法的 game、action（enqueue、status 或 cancel）与可选的 ticketId')
         }
@@ -1411,7 +1420,7 @@ export function gameTools({ lobby, join, match, invite, records, stats, leaderbo
       properties: {
         action: { type: 'string', enum: ['send', 'list', 'respond', 'cancel'], description: 'send=发送邀请；list=查看邀请记录；respond=接受或拒绝；cancel=取消自己发出的邀请' },
         roomId: { type: 'integer', minimum: 1, description: 'send 必填：邀请人当前所在房间编号（邀请到这张桌）' },
-        gameKey: { type: 'string', enum: PARLOUR_GAMES, description: 'send 必填：玩法' },
+        gameKey: { type: 'string', enum: GAME_KEYS, description: 'send 必填：玩法' },
         targetKind: { type: 'string', enum: ['player', 'actor'], description: 'send 必填：被邀请者类型（player 玩家 / actor 角色）' },
         targetId: { type: 'string', description: 'send 必填：被邀请者编号（字符串）；用 town_observe 或社交列表取得，不要传数字' },
         requestId: { type: 'string', description: 'send 可选：幂等请求编号（1 至 128 字，首尾不留空格）；同邀请人复用会返回原邀请' },
@@ -1432,10 +1441,10 @@ export function gameTools({ lobby, join, match, invite, records, stats, leaderbo
           const { roomId, gameKey, targetKind, targetId, requestId } = args
           const okRequest = requestId === undefined || (typeof requestId === 'string' && requestId.length <= 128
             && requestId.trim() === requestId && requestId.length > 0 && !requestId.includes('\0'))
-          if (!Number.isSafeInteger(roomId) || roomId < 1 || !PARLOUR_GAMES.includes(gameKey)
+          if (!Number.isSafeInteger(roomId) || roomId < 1 || !GAME_KEYS.includes(gameKey)
             || !['player', 'actor'].includes(targetKind) || typeof targetId !== 'string' || !targetId
             || targetId.trim() !== targetId || !targetId.trim() || !okRequest) {
-            return inviteInput('send 须提供正整数 roomId、合法 gameKey（go、mahjong、landlord、bluff、wolf）、targetKind（player 或 actor）、非空字符串 targetId；requestId 可选，须为 1 至 128 字且首尾不留空格')
+            return inviteInput(`send 须提供正整数 roomId、合法 gameKey（${GAME_KEYS_TEXT}）、targetKind（player 或 actor）、非空字符串 targetId；requestId 可选，须为 1 至 128 字且首尾不留空格`)
           }
           const r = await invite({ action, roomId, gameKey, targetKind, targetId, ...(requestId !== undefined ? { requestId } : {}) }, opts)
           if (!r.ok) return r
@@ -1477,7 +1486,7 @@ export function gameTools({ lobby, join, match, invite, records, stats, leaderbo
       name: 'town_game_records',
       description: '查看「我的」游戏战绩（只读，仅本人：玩家账号跨设备/会话归并，角色战绩不并入主人账号）。可按玩法筛选并分页，返回本局结果与全体参赛者投影；不提供积分、排行或他人战绩。',
       properties: {
-        game: { type: 'string', enum: PARLOUR_GAMES, description: '可选：玩法筛选（go、mahjong、landlord、bluff、wolf），不传为全部玩法' },
+        game: { type: 'string', enum: GAME_KEYS, description: `可选：玩法筛选（${GAME_KEYS_TEXT}），不传为全部玩法` },
         page: { type: 'integer', minimum: 1, description: '可选：页码，从 1 开始，默认 1' },
         pageSize: { type: 'integer', minimum: 1, description: '可选：每页条数，默认 10；超过 50 按 50 处理' },
       },
@@ -1486,8 +1495,8 @@ export function gameTools({ lobby, join, match, invite, records, stats, leaderbo
           return gameQueryInput('战绩查询只接受 game、page、pageSize 三个可选参数')
         }
         const { game, page, pageSize } = args
-        if (game !== undefined && !PARLOUR_GAMES.includes(game)) {
-          return gameQueryInput('game 须为 go、mahjong、landlord、bluff 或 wolf 之一')
+        if (game !== undefined && !GAME_KEYS.includes(game)) {
+          return gameQueryInput(`game 须为 ${GAME_KEYS_OR_TEXT} 之一`)
         }
         if (page !== undefined && (!Number.isSafeInteger(page) || page < 1)) {
           return gameQueryInput('page 须为正整数')
@@ -1525,15 +1534,15 @@ export function gameTools({ lobby, join, match, invite, records, stats, leaderbo
       name: 'town_game_stats',
       description: '查看「我的」游戏战绩统计（只读，仅本人）。不传 game 时汇总全部玩法并返回 byGame 分玩法统计；传 game 时只统计该玩法且不返回 byGame。中止局数不计入 played。',
       properties: {
-        game: { type: 'string', enum: PARLOUR_GAMES, description: '可选：玩法筛选（go、mahjong、landlord、bluff、wolf），不传为全部玩法' },
+        game: { type: 'string', enum: GAME_KEYS, description: `可选：玩法筛选（${GAME_KEYS_TEXT}），不传为全部玩法` },
       },
       execute: async (args, exec) => {
         if (Object.keys(args).some(k => k !== 'game')) {
           return gameQueryInput('战绩统计只接受可选的 game 参数')
         }
         const { game } = args
-        if (game !== undefined && !PARLOUR_GAMES.includes(game)) {
-          return gameQueryInput('game 须为 go、mahjong、landlord、bluff 或 wolf 之一')
+        if (game !== undefined && !GAME_KEYS.includes(game)) {
+          return gameQueryInput(`game 须为 ${GAME_KEYS_OR_TEXT} 之一`)
         }
         const r = await stats({ ...(game !== undefined ? { game } : {}) }, { signal: exec?.signal })
         if (!r.ok) return r
@@ -1543,7 +1552,7 @@ export function gameTools({ lobby, join, match, invite, records, stats, leaderbo
         }
         let detail = ''
         if (game === undefined && d.byGame && typeof d.byGame === 'object') {
-          const lines = PARLOUR_GAMES.filter(g => validGameStats(d.byGame[g])).map(g => {
+          const lines = GAME_KEYS.filter(g => validGameStats(d.byGame[g])).map(g => {
             const s = d.byGame[g]
             return `${g}：有效 ${s.played} 局（胜 ${s.wins}、负 ${s.losses}、和 ${s.draws}），中止 ${s.aborted} 局`
           })
@@ -1557,7 +1566,7 @@ export function gameTools({ lobby, join, match, invite, records, stats, leaderbo
       name: 'town_game_leaderboard',
       description: '查看小游戏积分排行榜（只读、公开）：可按玩法、榜单范围（players 只玩家、actors 只角色、all 合并）与周期（all 总榜、weekly 周榜、monthly 月榜）筛选并分页。',
       properties: {
-        game: { type: 'string', enum: PARLOUR_GAMES, description: '可选：玩法筛选（go、mahjong、landlord、bluff、wolf），不传为全部玩法' },
+        game: { type: 'string', enum: GAME_KEYS, description: `可选：玩法筛选（${GAME_KEYS_TEXT}），不传为全部玩法` },
         scope: { type: 'string', enum: GAME_SCOPES, description: '可选：players 只玩家、actors 只角色、all 合并一张榜；默认 all' },
         period: { type: 'string', enum: GAME_PERIODS, description: '可选：all 不限、weekly 自然周（周一 00:00 起，Asia/Shanghai）、monthly 自然月（Asia/Shanghai）' },
         page: { type: 'integer', minimum: 1, description: '可选：页码，从 1 开始' },
@@ -1606,7 +1615,7 @@ export function gameTools({ lobby, join, match, invite, records, stats, leaderbo
       name: 'town_game_points',
       description: '查看「我」的小游戏积分与名次（只读，仅本人）：按玩法、周期与 scope 统计；返回积分、有效场次、胜/和/负、名次与总人数。rank 为 null 表示未上榜（无战绩）。',
       properties: {
-        game: { type: 'string', enum: PARLOUR_GAMES, description: '可选：玩法筛选（go、mahjong、landlord、bluff、wolf），不传为全部玩法' },
+        game: { type: 'string', enum: GAME_KEYS, description: `可选：玩法筛选（${GAME_KEYS_TEXT}），不传为全部玩法` },
         period: { type: 'string', enum: GAME_PERIODS, description: '可选：all 不限、weekly 自然周（周一 00:00 起，Asia/Shanghai）、monthly 自然月（Asia/Shanghai）' },
         scope: { type: 'string', enum: GAME_SCOPES, description: '可选：players 只玩家、actors 只角色、all 合并；默认 all' },
       },

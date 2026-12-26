@@ -1172,10 +1172,13 @@ test('P3 town_ride 与 town_look 房间级单车/马车试坐：校验、错误�
 })
 
 test('小游戏清单只显示公开字段，同桌操作按实际 options 与当前版本复核', async t => {
-  const entries = ['go', 'mahjong', 'landlord', 'bluff', 'wolf'].map(gameKey => ({
-    gameKey, displayName: gameKey, venue: '场馆', enabled: gameKey !== 'landlord',
-    disabledReason: gameKey === 'landlord' ? '比赛维护' : null, updatedBy: 'secret',
+  const tables = { go: 'go', gomoku: 'go', mahjong: 'mahjong', landlord: 'mahjong', bluff: 'mahjong', wolf: 'wolf' }
+  const entries = ['go', 'gomoku', 'mahjong', 'landlord', 'bluff', 'wolf'].map(gameKey => ({
+    gameKey, displayName: gameKey === 'gomoku' ? '五子棋' : gameKey, table: tables[gameKey], venue: '场馆',
+    enabled: gameKey !== 'landlord', disabledReason: gameKey === 'landlord' ? '比赛维护' : null, updatedBy: 'secret',
   }))
+  // 镇服清单之外的游戏 key 照旧过滤掉
+  entries.push({ gameKey: 'chess', displayName: '象棋', table: 'chess', venue: '场馆', enabled: true, disabledReason: null })
   const m = loadModule({ routes: {
     'GET /v1/minigames': { ok: true, data: entries },
     'POST /v1/agent/parlour': ({ body }) => body.op === 'view'
@@ -1184,8 +1187,15 @@ test('小游戏清单只显示公开字段，同桌操作按实际 options 与�
   } })
   t.after(m.restore)
   const list = await m.tool('town_minigames').execute({})
-  assert.equal(list.data.length, 5)
+  assert.equal(list.data.length, 6)
+  assert.deepEqual(list.data.map(g => [g.gameKey, g.table]), [
+    ['go', 'go'], ['gomoku', 'go'], ['mahjong', 'mahjong'], ['landlord', 'mahjong'], ['bluff', 'mahjong'], ['wolf', 'wolf'],
+  ])
   assert.match(list.message, /比赛维护/)
+  // G12：五子棋是玩法 key，实体桌与围棋共用 go，照镇服清单的 table 原样显示
+  assert.match(list.message, /^五子棋 \(gomoku\) · 场馆 · 实体桌 go · 开放$/m)
+  assert.match(list.message, /^go \(go\) · 场馆 · 实体桌 go · 开放$/m)
+  assert.doesNotMatch(list.message, /chess/)
   assert.ok(!('updatedBy' in list.data[0]))
   assert.equal(m.calls[0].headers.authorization, undefined)
   const desk = m.tool('town_parlour')
@@ -1561,7 +1571,7 @@ test('town_game_invite schema：四 action 字段、枚举与本地必填校验'
   assert.deepEqual(Object.keys(p.properties), ['action', 'roomId', 'gameKey', 'targetKind', 'targetId', 'requestId', 'inviteId', 'accept', 'scope'])
   assert.deepEqual(p.properties.action.enum, ['send', 'list', 'respond', 'cancel'])
   assert.deepEqual(p.required, ['action'])
-  assert.deepEqual(p.properties.gameKey.enum, ['go', 'mahjong', 'landlord', 'bluff', 'wolf'])
+  assert.deepEqual(p.properties.gameKey.enum, ['go', 'gomoku', 'mahjong', 'landlord', 'bluff', 'wolf'])
   assert.deepEqual(p.properties.targetKind.enum, ['player', 'actor'])
   assert.deepEqual(p.properties.scope.enum, ['all', 'sent', 'received'])
   assert.equal(p.properties.accept.type, 'boolean')
@@ -1635,7 +1645,8 @@ test('HTTP 约桌邀请走智能体面：四 action 请求形状、接受落座�
   assert.equal(resend.ok, true)
   assert.deepEqual(resend.data, pending)
 
-  const offline = await inv.execute({ action: 'send', roomId: 12, gameKey: 'mahjong', targetKind: 'actor', targetId: 'offline' })
+  // G12：gomoku 是镇服 town_game_invite 的合法 gameKey，原样发出
+  const offline = await inv.execute({ action: 'send', roomId: 12, gameKey: 'gomoku', targetKind: 'actor', targetId: 'offline' })
   assert.equal(offline.ok, false)
   assert.equal(offline.code, 'TARGET_OFFLINE')
   assert.equal(offline.message, '对方当前没有有效的房席，不在线')
@@ -1702,7 +1713,7 @@ test('HTTP 约桌邀请走智能体面：四 action 请求形状、接受落座�
   assert.deepEqual(m.calls.map(c => [c.method, c.path, c.body]), [
     ['POST', '/v1/agent/game-invites', { roomId: 12, gameKey: 'go', targetKind: 'player', targetId: 'p-7' }],
     ['POST', '/v1/agent/game-invites', { roomId: 12, gameKey: 'go', targetKind: 'player', targetId: 'p-7', requestId: 'invite-req-1' }],
-    ['POST', '/v1/agent/game-invites', { roomId: 12, gameKey: 'mahjong', targetKind: 'actor', targetId: 'offline' }],
+    ['POST', '/v1/agent/game-invites', { roomId: 12, gameKey: 'gomoku', targetKind: 'actor', targetId: 'offline' }],
     ['POST', '/v1/agent/game-invites', { roomId: 12, gameKey: 'go', targetKind: 'player', targetId: 'rate' }],
     ['GET', '/v1/agent/game-invites', undefined],
     ['GET', '/v1/agent/game-invites?scope=received', undefined],
@@ -1773,10 +1784,12 @@ test('HTTP 战绩与统计：走角色 Bearer 智能体面，参数映射、分�
   const filteredPage = { items: [goRecord], total: 1, page: 1, pageSize: 5 }
   const pagedPage = { items: [goRecord], total: 3, page: 2, pageSize: 2 }
   const goStats = { played: 2, wins: 1, losses: 1, draws: 0, aborted: 0 }
+  const gomokuStats = { played: 1, wins: 1, losses: 0, draws: 0, aborted: 0 }
   const allStats = {
-    played: 5, wins: 3, losses: 1, draws: 1, aborted: 1,
+    played: 6, wins: 4, losses: 1, draws: 1, aborted: 1,
     byGame: {
       go: goStats,
+      gomoku: gomokuStats,
       mahjong: { played: 1, wins: 1, losses: 0, draws: 0, aborted: 1 },
       landlord: { played: 2, wins: 1, losses: 0, draws: 1, aborted: 0 },
     },
@@ -1791,6 +1804,8 @@ test('HTTP 战绩与统计：走角色 Bearer 智能体面，参数映射、分�
     },
     'GET /v1/agent/game-records/summary': ({ path }) => {
       if (path.includes('gameKey=mahjong')) return jsonError('NOT_FOUND', '没有该玩法的统计')
+      // gameKey=gomoku 含子串 gameKey=go，须先判 gomoku
+      if (path.includes('gameKey=gomoku')) return { ok: true, data: gomokuStats }
       if (path.includes('gameKey=go')) return { ok: true, data: goStats }
       return { ok: true, data: allStats }
     },
@@ -1801,7 +1816,7 @@ test('HTTP 战绩与统计：走角色 Bearer 智能体面，参数映射、分�
   const rp = rec.parameters
   assert.equal(rp.additionalProperties, false)
   assert.deepEqual(Object.keys(rp.properties), ['game', 'page', 'pageSize'])
-  assert.deepEqual(rp.properties.game.enum, ['go', 'mahjong', 'landlord', 'bluff', 'wolf'])
+  assert.deepEqual(rp.properties.game.enum, ['go', 'gomoku', 'mahjong', 'landlord', 'bluff', 'wolf'])
   assert.equal(rp.properties.page.type, 'integer')
   assert.equal(rp.properties.page.minimum, 1)
   assert.equal(rp.properties.pageSize.minimum, 1)
@@ -1809,7 +1824,7 @@ test('HTTP 战绩与统计：走角色 Bearer 智能体面，参数映射、分�
   assert.match(rp.properties.pageSize.description, /超过 50 按 50 处理/)
   assert.deepEqual(rp.required, [])
   assert.deepEqual(Object.keys(statsTool.parameters.properties), ['game'])
-  assert.deepEqual(statsTool.parameters.properties.game.enum, ['go', 'mahjong', 'landlord', 'bluff', 'wolf'])
+  assert.deepEqual(statsTool.parameters.properties.game.enum, ['go', 'gomoku', 'mahjong', 'landlord', 'bluff', 'wolf'])
   assert.deepEqual(statsTool.parameters.required, [])
 
   for (const bad of [
@@ -1840,6 +1855,10 @@ test('HTTP 战绩与统计：走角色 Bearer 智能体面，参数映射、分�
   const filtered = await rec.execute({ game: 'go' })
   assert.equal(filtered.ok, true)
   assert.deepEqual(filtered.data, filteredPage)
+  // G12：gomoku 通过本地校验，原样映射为 gameKey
+  const gomokuPage = await rec.execute({ game: 'gomoku' })
+  assert.equal(gomokuPage.ok, true)
+  assert.deepEqual(gomokuPage.data, filteredPage)
   const sized = await rec.execute({ pageSize: 5 })
   assert.equal(sized.ok, true)
   assert.deepEqual(sized.data, filteredPage)
@@ -1854,12 +1873,17 @@ test('HTTP 战绩与统计：走角色 Bearer 智能体面，参数映射、分�
   const statsAll = await statsTool.execute({})
   assert.equal(statsAll.ok, true)
   assert.deepEqual(statsAll.data, allStats)
-  assert.match(statsAll.message, /我的战绩统计：有效 5 局（胜 3、负 1、和 1），中止 1 局（不计入 played）。/)
-  assert.match(statsAll.message, /分玩法：.*go：有效 2 局（胜 1、负 1、和 0），中止 0 局/)
+  assert.match(statsAll.message, /我的战绩统计：有效 6 局（胜 4、负 1、和 1），中止 1 局（不计入 played）。/)
+  // G12：byGame 的 gomoku 分项按玩法顺序列出，不再被五玩法枚举滤掉
+  assert.equal(statsAll.message, '我的战绩统计：有效 6 局（胜 4、负 1、和 1），中止 1 局（不计入 played）。\n分玩法：go：有效 2 局（胜 1、负 1、和 0），中止 0 局；gomoku：有效 1 局（胜 1、负 0、和 0），中止 0 局；mahjong：有效 1 局（胜 1、负 0、和 0），中止 1 局；landlord：有效 2 局（胜 1、负 0、和 1），中止 0 局')
   const statsGo = await statsTool.execute({ game: 'go' })
   assert.equal(statsGo.ok, true)
   assert.deepEqual(statsGo.data, goStats)
   assert.doesNotMatch(statsGo.message, /分玩法/)
+  const statsGomoku = await statsTool.execute({ game: 'gomoku' })
+  assert.equal(statsGomoku.ok, true)
+  assert.deepEqual(statsGomoku.data, gomokuStats)
+  assert.match(statsGomoku.message, /^gomoku 我的战绩统计：有效 1 局（胜 1、负 0、和 0），中止 0 局（不计入 played）。$/)
   const statsError = await statsTool.execute({ game: 'mahjong' })
   assert.equal(statsError.ok, false)
   assert.equal(statsError.code, 'NOT_FOUND')
@@ -1869,11 +1893,13 @@ test('HTTP 战绩与统计：走角色 Bearer 智能体面，参数映射、分�
     ['GET', '/v1/agent/game-records'],
     ['GET', '/v1/agent/game-records?gameKey=go&page=2&pageSize=2'],
     ['GET', '/v1/agent/game-records?gameKey=go'],
+    ['GET', '/v1/agent/game-records?gameKey=gomoku'],
     ['GET', '/v1/agent/game-records?pageSize=5'],
     ['GET', '/v1/agent/game-records?pageSize=50'],
     ['GET', '/v1/agent/game-records?gameKey=wolf'],
     ['GET', '/v1/agent/game-records/summary'],
     ['GET', '/v1/agent/game-records/summary?gameKey=go'],
+    ['GET', '/v1/agent/game-records/summary?gameKey=gomoku'],
     ['GET', '/v1/agent/game-records/summary?gameKey=mahjong'],
   ])
   assert.ok(m.calls.every(c => c.method === 'GET' && c.body === undefined))
@@ -1882,7 +1908,7 @@ test('HTTP 战绩与统计：走角色 Bearer 智能体面，参数映射、分�
 })
 
 test('HTTP 积分与排行榜：公开榜不带头、我的积分走角色 Bearer，参数映射、本地校验与错误透传', async (t) => {
-  const games = ['go', 'mahjong', 'landlord', 'bluff', 'wolf']
+  const games = ['go', 'gomoku', 'mahjong', 'landlord', 'bluff', 'wolf']
   const rules = { win: 3, draw: 1, loss: 0 }
   const periodAll = { key: 'all', startsAt: null, endsAt: null }
   const periodWeekly = { key: 'weekly', startsAt: '2026-12-20T16:00:00.000Z', endsAt: '2026-12-27T16:00:00.000Z' }
@@ -1906,6 +1932,8 @@ test('HTTP 积分与排行榜：公开榜不带头、我的积分走角色 Beare
       if (path.includes('gameKey=wolf')) return jsonError('NOT_FOUND', '没有该玩法的排行榜')
       if (path.includes('gameKey=bluff')) return { ok: true, data: { ...board, rules: null } }
       if (path.includes('pageSize=150')) return { ok: true, data: clampedBoard }
+      // gameKey=gomoku 含子串 gameKey=go，须先判 gomoku
+      if (path.includes('gameKey=gomoku')) return { ok: true, data: board }
       if (path.includes('gameKey=go')) return { ok: true, data: weeklyBoard }
       if (path.includes('scope=actors')) return { ok: true, data: emptyBoard }
       return { ok: true, data: board }
@@ -1913,6 +1941,7 @@ test('HTTP 积分与排行榜：公开榜不带头、我的积分走角色 Beare
     'GET /v1/agent/game-points': ({ path }) => {
       if (path.includes('gameKey=mahjong')) return jsonError('NOT_FOUND', '没有该玩法的积分')
       if (path.includes('gameKey=landlord')) return { ok: true, data: { ...allPoints, rank: '2' } }
+      if (path.includes('gameKey=gomoku')) return { ok: true, data: allPoints }
       if (path.includes('gameKey=go')) return { ok: true, data: myPoints }
       if (path.includes('scope=actors')) return { ok: true, data: unranked }
       return { ok: true, data: allPoints }
@@ -1995,6 +2024,11 @@ test('HTTP 积分与排行榜：公开榜不带头、我的积分走角色 Beare
   const badBoard = await lb.execute({ game: 'bluff' })
   assert.equal(badBoard.ok, false)
   assert.match(badBoard.message, /镇服没有返回有效的积分排行榜/)
+  // G12：gomoku 通过本地校验并原样映射为 gameKey
+  const gomokuBoard = await lb.execute({ game: 'gomoku' })
+  assert.equal(gomokuBoard.ok, true)
+  assert.deepEqual(gomokuBoard.data, board)
+  assert.match(gomokuBoard.message, /^gomoku 全部榜 · 总榜：/)
 
   const pointsAll = await pts.execute({})
   assert.equal(pointsAll.ok, true)
@@ -2015,6 +2049,10 @@ test('HTTP 积分与排行榜：公开榜不带头、我的积分走角色 Beare
   const badPointsResult = await pts.execute({ game: 'landlord' })
   assert.equal(badPointsResult.ok, false)
   assert.match(badPointsResult.message, /镇服没有返回有效的积分统计/)
+  const gomokuPoints = await pts.execute({ game: 'gomoku' })
+  assert.equal(gomokuPoints.ok, true)
+  assert.deepEqual(gomokuPoints.data, allPoints)
+  assert.match(gomokuPoints.message, /^gomoku 全部榜 · 总榜：我的积分 3，/)
 
   assert.deepEqual(m.calls.map(c => [c.method, c.path]), [
     ['GET', '/v1/minigames/leaderboard'],
@@ -2023,17 +2061,19 @@ test('HTTP 积分与排行榜：公开榜不带头、我的积分走角色 Beare
     ['GET', '/v1/minigames/leaderboard?scope=actors'],
     ['GET', '/v1/minigames/leaderboard?gameKey=wolf'],
     ['GET', '/v1/minigames/leaderboard?gameKey=bluff'],
+    ['GET', '/v1/minigames/leaderboard?gameKey=gomoku'],
     ['GET', '/v1/agent/game-points'],
     ['GET', '/v1/agent/game-points?gameKey=go&period=monthly&scope=players'],
     ['GET', '/v1/agent/game-points?scope=actors'],
     ['GET', '/v1/agent/game-points?gameKey=mahjong'],
     ['GET', '/v1/agent/game-points?gameKey=landlord'],
+    ['GET', '/v1/agent/game-points?gameKey=gomoku'],
   ])
   const boardCalls = m.calls.filter(c => c.path.startsWith('/v1/minigames/leaderboard'))
-  assert.equal(boardCalls.length, 6)
+  assert.equal(boardCalls.length, 7)
   assert.ok(boardCalls.every(c => c.method === 'GET' && c.body === undefined && c.headers.authorization === undefined))
   const pointCalls = m.calls.filter(c => c.path.startsWith('/v1/agent/game-points'))
-  assert.equal(pointCalls.length, 5)
+  assert.equal(pointCalls.length, 6)
   assert.ok(pointCalls.every(c => c.method === 'GET' && c.body === undefined && c.headers.authorization === 'Bearer tok-1'))
 })
 test('HTTP 玩家间挂单九工具：路径与入参、本地 INVALID_PAYLOAD 不发请求、错误透出与失败不重放', async t => {
