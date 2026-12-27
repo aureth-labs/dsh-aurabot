@@ -1,5 +1,5 @@
 // 自驱引擎 P0 地基：机械审计（哈希链 / 会话过滤 / 永远放行）+ 模块壳状态路由。
-// 方案见 docs/AUTOTELIC-PLAN.md §3 P0、§4.1；验收场景 §5（重点：9 对账、23 只记她的会话、24 删了会断链）。
+// 重点验证对账、会话过滤和删除记录后的断链检测。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'

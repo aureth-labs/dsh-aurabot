@@ -3,3 +3,49 @@ node_modules/
 *.tmp-*
 # 本地测试流水账：AGENTS.md 约定的工作区文件，含本机号码/路径等信息，不进仓库
 TESTLOG.md
+
+# 本地临时文件与测试输出
+*.tmp
+*.bak
+*.orig
+*.rej
+tmp/
+temp/
+.tmp/
+.temp/
+.test-tmp/
+.tmp-data/
+/output/
+/test-results/
+/playwright-report/
+.DS_Store
+Thumbs.db
+*.tsbuildinfo
+
+# 本地环境配置，保留可提交的示例
+.env
+.env.local
+.env.*.local
+
+# 本地交接、规划与验收记录
+HANDOFF.md
+*-HANDOFF.md
+handoffs/
+.future/
+.futures/
+.feature/
+/design/
+/docs/design/
+
+# 本地重定向文件和一次性评审材料
+/-
+/PR-DIFF-NOTES.md
+/docs/AUTONOMY-NOTES.md
+/docs/AUTOTELIC-PLAN*.md
+/docs/AUTOTELIC-TAKEOVER.md
+/docs/AUTOTELIC-V5-MIGRATION.md
+/docs/OUTBOUND-POLICY-DESIGN.md
+/docs/PERSONA-LOOK-VERIFICATION.md
+/docs/SPEAKUP-INTO-PURPOSE-PLAN.md
+/docs/pitfalls.md
+/docs/视频理解方案对比报告.md

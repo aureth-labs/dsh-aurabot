@@ -2,7 +2,7 @@
 // 出站策略源：主动发言的「门闸判定」与「额度账本」（B 线）
 //
 // 来源：
-//   · 接口契约 —— 见 docs/OUTBOUND-POLICY-DESIGN.md §4「策略源接口」；
+//   · 策略源接口契约：
 //     tick 里的 `awake && idleOk && count < maxPerDay && Date.now() >= nextAt`；
 //     reserve 复用同一判定，commit 成功才 `count++` 并重排 nextAt；
 //   · 「目的引擎」判定口径 —— `src/purpose/engine.js` 的 evaluatePurposeTick（L324-348，只判不扣）

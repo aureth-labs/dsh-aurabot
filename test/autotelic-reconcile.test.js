@@ -1,4 +1,4 @@
-// 对账（场景 9，docs/AUTOTELIC-PLAN.md §5）：「她可以骗主人，但不能骗账本」的证明用例。
+// 对账：核对自述与账本是否一致。
 // 纯逻辑单测：输入假数据，不碰文件系统。哈希链校验复用 verifyAuditChain，这里只测对账规则本身。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

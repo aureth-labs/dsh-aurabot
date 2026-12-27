@@ -1,4 +1,4 @@
-// 浏览模块接管（docs/AUTOTELIC-TAKEOVER.md）：探测 / 备份压制 / 还原 / 重压 / 兜底。
+// 浏览模块接管：探测 / 备份压制 / 还原 / 重压 / 兜底。
 // 全 fake 内存配置，不碰真文件系统、不碰真模块——纯逻辑单测。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

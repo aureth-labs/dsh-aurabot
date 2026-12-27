@@ -458,7 +458,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
   const disposedError = () => Object.assign(new Error('Aurabot 插件已卸载'), { code: 'AURABOT_DISPOSED' })
   const assertActive = () => { if (disposed) throw disposedError() }
 
-  // 主动发言出站门闸（见 docs/OUTBOUND-POLICY-DESIGN.md / CONTRACT §4）。
+  // 主动发言出站门闸。
   // 宿主装配时经 setOutboundGuard 注入；未注入时（纯测试 / 旧环境）这里是 null，
   // 所有发送路径与改造前逐字节等价，零额外开销。
   // 约定：guard(ask) 返回 null 表示「拦下」（调用方据此按失败处理）；
@@ -866,7 +866,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     return chat.userId === getConfig().ownerQQ ? `QQ · ${who}${owner}私聊` : `QQ 私聊 · ${who}${chat.nickname || chat.userId}`
   }
 
-  // 后台会话点名 preset（自驱引擎 P0.2，docs/AUTOTELIC-PLAN.md §3/§4.2）：
+  // 后台会话点名 preset（自驱引擎 P0.2）：
   // 只有主人明确开了 ext.autotelic.presetIdOverride 才接受 chat.presetId 覆盖（默认关，最坏情况也只是「她不会动」）；
   // noTools 永远压过 presetId——purpose/qzone 的纯文本回合不许借机拿到 preset 工具。
   // 注意：system 会话的 level 判定与 access.presetFor 都不改（改了 system 会话会拿到主人专属工具）。

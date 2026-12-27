@@ -1,10 +1,9 @@
 // 来源：本仓库自研（2026-11-03 主动发言出站策略接线回归）
 // 许可：随插件本体（MIT 口径见 THIRD-PARTY-NOTICES.md）
-// 作用：验证 docs/OUTBOUND-POLICY-DESIGN.md 的接线层——
+// 作用：验证主动发言出站策略的接线层——
 //   hub 门闸注入/撤销、模块来源标记生效、被拦返回 null（旧调用口真值语义不变）、
 //   未注入门闸时完全惰性、门闸自身出错按放行（治理故障不得阻断正常回复）、
 //   模块包装层（api 快捷发送 / scopedHub）的治理、api.proactive 降级、面板读写路由。
-// 契约：见 docs/OUTBOUND-POLICY-DESIGN.md §4~§8。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'
