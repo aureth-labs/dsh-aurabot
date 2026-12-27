@@ -1054,6 +1054,7 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
       { id: 'connect', label: '连接' },
       { id: 'character', label: '人格' },
       { id: 'access', label: '权限' },
+      { id: 'whitelist', label: '白名单' },
       { id: 'group', label: '聊天', flag: 'group' },
       { id: 'model', label: '模型' },
       { id: 'voice', label: '语音', flag: 'voice.enabled' },
@@ -1088,7 +1089,7 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
       { id: 'self', label: '人设', icon: 'M12 12.5a4.25 4.25 0 1 0 0-8.5 4.25 4.25 0 0 0 0 8.5zM4.5 20.5c.9-3.6 3.9-5.5 7.5-5.5s6.6 1.9 7.5 5.5', tabs: ['character', 'group', 'speakup', 'autotelic', 'mood', 'memory'] },
       { id: 'express', label: '表达', icon: 'M20.5 11.5a8 8 0 0 1-11.7 7.1L4 20l1.4-4.4A8 8 0 1 1 20.5 11.5zM9 13.2s1.1 1.5 3 1.5 3-1.5 3-1.5M9.5 9.6h.01M14.5 9.6h.01', tabs: ['voice', 'stickers', 'imagegen', 'video', 'song', 'pet'] },
       { id: 'platform', label: '平台', icon: 'M3.5 6.5h17v11h-17zM10.5 9.8v4.4l3.8-2.2z', tabs: ['diary', 'content'] },
-      { id: 'system', label: '系统', icon: 'M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1M15 5v4M9 10v4M17 15v4', tabs: ['connect', 'model', 'access', 'browser', 'security', 'backup', 'about', 'logs'] },
+      { id: 'system', label: '系统', icon: 'M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1M15 5v4M9 10v4M17 15v4', tabs: ['connect', 'model', 'access', 'whitelist', 'browser', 'security', 'backup', 'about', 'logs'] },
       { id: 'market', label: '模块', icon: 'M4 9.5 5.5 4h13L20 9.5M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0M5.5 12.5V20h13v-7.5M10 20v-4.5h4V20', tabs: ['market', 'modules', 'local'] },
     ]
     // 自己写的模块：名字像逛平台的放「平台」，其余放「系统」（排在「日志」前面）
@@ -1098,7 +1099,7 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
       (t.ext && PLATFORM_EXT.test(t.label) ? NAV_GROUPS[3] : NAV_GROUPS[4])
     const navOrder = (g, t) => { const i = g.tabs.indexOf(t.id); return i >= 0 ? i : g.tabs.length - (g.tabs.includes('logs') ? 1.5 : 0) }
     const NAV_ALIAS = {
-      overview: '首页 状态', manage: '管理功能 开关 启用 停用 可选功能', connect: 'qq 网关 snowluma onebot 登录 工作区', character: '人设 性格 设定 头像', access: '主人 白名单 权限 群管 改资料',
+      overview: '首页 状态', manage: '管理功能 开关 启用 停用 可选功能', connect: 'qq 网关 snowluma onebot 登录 工作区', character: '人设 性格 设定 头像', access: '主人 白名单 权限 群管 改资料', whitelist: '白名单 通用 私聊 权限 群管 好友 添加 移除 批量',
       group: '群聊 发言 白名单 仅模块 主动 窗口 插话 旁听 静默 合并 不回应 不理 屏蔽 黑名单 通用设置 继续回应 回复方式 权限与限制', model: 'ai 大模型 视觉 思考强度', voice: '语音 tts 说话 音色 edge 语音识别 听语音 转文字 asr 语音转文本', stickers: '表情 小黄脸 gif 商城表情',
       imagegen: '画图 图片', video: '视频 生视频 拍视频', diary: '空间 说说 日记', speakup: '搭话 主动 目的引擎 目的 素材 立目标 小闹钟 追问', autotelic: '自驱 自主 后台 账本 审计 做梦 立项', mood: '心情', memory: '记忆 星图 联想 翻一翻 向量 重排 人物 画像 小档案 群印象 梗概 时间轴 相处经验 说话方式', song: '唱歌 翻唱 rvc 点歌',
       content: '内容平台 抖音 b站 bilibili 小黑盒 短视频 私信 刷视频', pet: '桌宠 宠物 悬浮窗 气泡 electron', local: '本地 接口 sd sovits', browser: '浏览器 侧边 侧边栏 ego 共享 独立窗口', security: '安全 防护 ssrf 内网 图片 下载 更新 镜像 github', modules: '扩展 自己写 模板 安全模式', market: '模块 市场 插件 社区 下载 安装 桌宠 抖音 小黑盒 群管', logs: '日志 报错', about: '关于 关于我们 版本 许可 鸣谢 开源', backup: '备份 恢复 换电脑 迁移 导入 导出',
@@ -2440,6 +2441,90 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
           : rows)
     }
 
+    // ===== 通用白名单：单独一页，方便增删 =====
+    function WhitelistPage({ st, toast, reload }) {
+      const [friends, setFriends] = useState([])
+      const [friendsMsg, setFriendsMsg] = useState('')
+      const [quickQQ, setQuickQQ] = useState('')
+      const [batchText, setBatchText] = useState('')
+      const [friendQ, setFriendQ] = useState('')
+      const [busy, setBusy] = useState(false)
+      const cfg = st.config
+      const owner = String(cfg.ownerQQ || '')
+      const allow = (cfg.allow.private || []).map(String)
+      const names = new Map(friends.map(({ id, name }) => [id, name]))
+      const members = allow.filter((qq) => qq !== owner)
+      const loadFriends = async () => {
+        setFriendsMsg('读取中…')
+        try {
+          const r = await get('/permissions/friends')
+          if (r.ok) { setFriends(r.friends || []); setFriendsMsg(`读到 ${(r.friends || []).length} 个好友`) }
+          else setFriendsMsg(r.message || '读取好友失败')
+        } catch (error) { setFriendsMsg(error.message || '读取好友失败') }
+      }
+      useEffect(() => { loadFriends() }, [])
+      const send = async (path, body, okMsg) => {
+        if (busy) return false
+        setBusy(true)
+        try {
+          const r = await post(path, body)
+          if (!r.ok) { toast(r.message || '操作失败', 'err'); return false }
+          toast(okMsg || r.message || '好了', 'ok')
+          await reload()
+          return true
+        } catch (error) { toast(error.message || '操作失败', 'err'); return false } finally { setBusy(false) }
+      }
+      const validQQ = (v) => /^\d{5,12}$/.test(String(v))
+      const addOne = async (raw) => {
+        const qq = String(raw ?? '').trim()
+        if (!validQQ(qq)) { toast('QQ 号不对：要 5~12 位数字', 'err'); return false }
+        if (qq === owner) { toast('主人本来就能私聊，不用加', 'err'); return false }
+        if (allow.includes(qq)) { toast(`${qq} 已经在白名单里了`, 'err'); return false }
+        return send('/permissions/subject', { id: qq, kind: 'private', changes: { chat: true } }, `已把 ${names.get(qq) || qq} 加进通用白名单`)
+      }
+      const addQuick = async () => { if (await addOne(quickQQ)) setQuickQQ('') }
+      const removeOne = (qq) => send('/permissions/subject', { id: String(qq), kind: 'private', changes: { chat: false } }, `已把 ${names.get(String(qq)) || qq} 移出通用白名单`)
+      const tokens = batchText.split(/[\s,，;；、]+/).filter(Boolean)
+      const bad = tokens.filter((v) => !validQQ(v)).length
+      const fresh = [...new Set(tokens.filter(validQQ))].filter((v) => v !== owner && !allow.includes(v))
+      const batchAdd = async () => {
+        if (!fresh.length) { toast('没有可以加的新号码', 'err'); return }
+        if (await send('/permissions/private-batch', { ids: fresh }, `已把 ${fresh.length} 个号加进通用白名单`)) setBatchText('')
+      }
+      const fq = friendQ.trim().toLowerCase()
+      const candidates = friends.filter(({ id, name }) => !allow.includes(id) && id !== owner && (!fq || id.includes(fq) || String(name || '').toLowerCase().includes(fq)))
+      const shown = candidates.slice(0, 30)
+      const rowStyle = { alignItems: 'center', gap: 8, padding: '6px 0', borderBottom: '1px solid rgba(127,127,127,.15)' }
+      return h('div', { className: 'ab-grid' },
+        h(Card, { title: '通用白名单', desc: '名单里的人私聊她时，指令和 QQ 工具基本和你一样（群管指令也能发）；但用不了本机 shell、读写文件、子智能体和联网抓取这些开发用的工具。不是好友的 QQ 照旧不理。' },
+          h('div', { className: 'ab-flex', style: { gap: 6, flexWrap: 'wrap', alignItems: 'center' } },
+            h('input', { className: 'ab-input', style: { flex: 1, minWidth: 160 }, inputMode: 'numeric', placeholder: '输入 QQ 号', value: quickQQ, onChange: (e) => setQuickQQ(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter') addQuick() } }),
+            h(Btn, { kind: 'primary', disabled: busy, onClick: addQuick }, '加进白名单')),
+          h('div', { className: 'ab-muted ab-small', style: { marginTop: 8 } }, `主人 ${owner} 不用加，本来就全权限`),
+          members.length === 0
+            ? h('div', { className: 'ab-muted ab-small', style: { marginTop: 10 } }, '白名单现在是空的')
+            : h('div', { style: { marginTop: 10 } }, members.map((qq) => h('div', { key: qq, className: 'ab-flex', style: rowStyle },
+              h('span', { style: { minWidth: 110 } }, qq),
+              h('span', { className: 'ab-muted ab-small', style: { flex: 1 } }, names.get(qq) || ''),
+              h(Btn, { small: true, kind: 'ghost', disabled: busy, onClick: () => removeOne(qq) }, '移出'))))),
+        h(Card, { title: '从好友里加', desc: '读一下 QQ 好友列表，点一下就能加；已经是白名单的不再列出来。', right: h(Btn, { small: true, kind: 'ghost', onClick: loadFriends }, '刷新好友') },
+          friendsMsg ? h('div', { className: 'ab-muted ab-small', style: { marginBottom: 8 } }, friendsMsg) : null,
+          h('input', { className: 'ab-input wide', placeholder: '搜好友昵称或 QQ 号', value: friendQ, onChange: (e) => setFriendQ(e.target.value) }),
+          shown.length === 0
+            ? h('div', { className: 'ab-muted ab-small', style: { marginTop: 8 } }, friends.length ? '没有可加的好友了' : '好友列表还没读到')
+            : h('div', { style: { marginTop: 8 } }, shown.map(({ id, name }) => h('div', { key: id, className: 'ab-flex', style: rowStyle },
+              h('span', { style: { minWidth: 110 } }, id),
+              h('span', { className: 'ab-muted ab-small', style: { flex: 1 } }, name || ''),
+              h(Btn, { small: true, kind: 'primary', disabled: busy, onClick: () => addOne(id) }, '加入')))),
+          candidates.length > shown.length ? h('div', { className: 'ab-muted ab-small', style: { marginTop: 6 } }, `还有 ${candidates.length - shown.length} 个，搜一下缩小范围`) : null),
+        h(Card, { title: '批量添加', desc: '一次粘多个 QQ 号，用空格、逗号或换行隔开都行，最多 500 个。' },
+          h('textarea', { className: 'ab-textarea', style: { width: '100%', minHeight: 90, boxSizing: 'border-box' }, placeholder: '每行一个 QQ 号', value: batchText, onChange: (e) => setBatchText(e.target.value) }),
+          h('div', { className: 'ab-flex', style: { marginTop: 8, flexWrap: 'wrap', gap: 8, alignItems: 'center' } },
+            h('span', { className: 'ab-muted ab-small', style: { flex: 1 } }, `可新增 ${fresh.length} 人` + (bad ? ` · 格式不对 ${bad} 条` : '') + (tokens.length && !fresh.length && !bad ? ' · 都已经在名单里了' : '')),
+            h(Btn, { kind: 'primary', disabled: busy || !fresh.length, onClick: batchAdd }, '批量加入'))),
+      )
+    }
+
     function Access(props) {
       const [tab, setTab] = useState('global')
       return h('div', { className: 'ab-grid' },
@@ -2538,7 +2623,7 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
           h(Switch, { on: has(key), title: label, disabled: busy, onChange: (value) => apply(id, 'private', { [key]: value }) }))
       }
       return h('div', { className: 'ab-permission-grid' },
-        h(Card, { title: '私聊用户', className: 'ab-permission-card', desc: '按昵称选好友，或输入 QQ 号添加。', right: h('div', { className: 'ab-flex', style: { gap: 6, flexWrap: 'wrap' } },
+        h(Card, { title: '私聊用户', className: 'ab-permission-card', desc: '按昵称选好友，或输入 QQ 号添加。加进白名单就是通用白名单，默认全权限（本机开发工具除外），下面的旧开关不用再开。', right: h('div', { className: 'ab-flex', style: { gap: 6, flexWrap: 'wrap' } },
           h(Btn, { small: true, kind: 'ghost', onClick: loadFriends }, friends.length ? '刷新好友' : '读取 QQ 好友'),
           h(Btn, { small: true, kind: 'primary', onClick: () => setBatchOpen(!batchOpen) }, batchOpen ? '收起' : '批量添加')) },
           h('input', { className: 'ab-input wide', value: query, 'aria-label': '搜索已授权用户或好友昵称', placeholder: '搜索已授权用户或好友昵称', onChange: (e) => setQuery(e.target.value) }),
@@ -2571,7 +2656,8 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
             h('div', { className: 'ab-permission-options' }, toggle({ key: 'chat', label: '允许私聊', description: '关闭会暂停这个人的其他授权，重新开启即可恢复。' })),
             !open ? h('p', { className: 'ab-muted ab-small' }, '这个人目前无法私聊。可以先选好功能，开启私聊后授权生效。') : null,
             catalog?.ok === false ? h('p', { className: 'ab-note err' }, catalog.message || '读取可授权项失败') : null,
-            catalog?.ok ? h(Fragment, null,
+            open ? h('p', { className: 'ab-muted ab-small', style: { margin: '10px 0' } }, '白名单成员默认全权限：所有指令和 QQ 工具、群管、生图、点歌、视频都能用，不用单独开下面的开关；要收回权限直接把人移出白名单。')
+            : catalog?.ok ? h(Fragment, null,
               h('div', { className: 'ab-flex', style: { margin: '10px 0', flexWrap: 'wrap' } },
                 h(Btn, { small: true, disabled: busy || (open && has('help') && has('reset')), onClick: () => apply(id, 'private', { chat: true, help: true, reset: true }) }, open ? '授予会话自助' : '开放私聊和会话自助'),
                 h('span', { className: 'ab-muted ab-small' }, '包含 /help、/reset')),
@@ -10839,7 +10925,7 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
       const curTab = tabs.find((t) => t.id === tab) || tabs[0]
       const voiceExtensions = curTab.id === 'voice' ? mods.filter(m => hasUi(m) && tabOf(m) === 'voice') : []
       const body = curTab.ext ? ExtPage : {
-        overview: Overview, manage: Manage, connect: Connect, character: Persona, access: Access, group: Group, model: Model, voice: VoiceTab,
+        overview: Overview, manage: Manage, connect: Connect, character: Persona, access: Access, whitelist: WhitelistPage, group: Group, model: Model, voice: VoiceTab,
         stickers: Stickers, imagegen: ImageGen, video: Video, diary: Diary, speakup: SpeakUp, autotelic: Autotelic, pet: PetPanel, mood: Mood, memory: MemoryTab, song: Song, content: ContentTab, local: LocalApi, browser: Browser, security: Security, market: Market, modules: Modules, logs: Logs, about: About, backup: Backup,
       }[curTab.id] || Overview
       // 哪些标签有没保存的改动

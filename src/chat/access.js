@@ -8,14 +8,14 @@ export const LEVELS = ['full', 'social', 'chat']
  * @param {{kind:'private'|'group', userId:string, groupId:string}} msg
  * @returns {{allowed: boolean, reason: string}}
  */
-export function checkAllowed(cfg, msg) {
+export function checkAllowed(cfg, msg, opts = {}) {
   const owner = String(cfg.ownerQQ || '')
   if (msg.kind === 'private') {
     if (msg.userId === owner) return { allowed: true, reason: '主人' }
     const list = (cfg.allow?.private || []).map(String)
-    return list.includes(msg.userId)
-      ? { allowed: true, reason: '私聊白名单' }
-      : { allowed: false, reason: '不在私聊白名单' }
+    if (list.includes(msg.userId)) return { allowed: true, reason: '私聊白名单' }
+    if (cfg.allow?.privateOpen === true && opts.isFriend === true) return { allowed: true, reason: '好友私聊（已开放）' }
+    return { allowed: false, reason: '不在私聊白名单' }
   }
   const groups = (cfg.allow?.groups || []).map(String)
   return groups.includes(msg.groupId)
@@ -61,6 +61,8 @@ export function levelFor(cfg, chat) {
   if (chat.kind === 'private' && chat.userId === owner) {
     return LEVELS.includes(cfg.ownerLevel) ? cfg.ownerLevel : 'full'
   }
+  // 通用白名单（私聊白名单里的人）：和主人一样用全套指令和工具
+  if (chat.kind === 'private' && isGeneralWhitelist(cfg, chat)) return 'full'
   // group-full 不叫 full：插件自己的工具还要按 social 语义挂（模块里到处是 level === 'full' 判主人私聊），
   // 真正的开关由 hub 按这一轮说话的人做（tools.restrict 收走核心工具）。
   if (chat.kind === 'group' && groupOwnerTools(cfg, chat) !== 'off') return 'group-full'
@@ -79,11 +81,20 @@ export function isOwner(cfg, userId) {
   return String(userId || '') !== '' && String(userId) === String(cfg.ownerQQ || '')
 }
 
+/** 通用白名单：私聊白名单里的人（不含主人）。指令和工具基本和主人一样，少数几样由调用处另外拦。 */
+export function isGeneralWhitelist(cfg, msg) {
+  if (msg?.kind !== 'private') return false
+  const userId = String(msg.userId || '')
+  return Boolean(userId && userId !== String(cfg.ownerQQ || '') && (cfg.allow?.private || []).map(String).includes(userId))
+}
+
 /** 授权名单只作用于已获准聊天的私聊对象。 */
 export function privateCapabilityAllowed(cfg, chat, capability) {
   if (chat?.kind !== 'private') return false
   const userId = String(chat.userId || '')
   if (!userId || !(cfg.allow?.private || []).map(String).includes(userId)) return false
+  // 通用白名单：私聊白名单里的人默认全开，不再看旧的逐人授权表（那些开关已废弃）
+  if (userId !== String(cfg.ownerQQ || '')) return true
   return (cfg.capabilityAllow?.[capability] || []).map(String).includes(userId)
 }
 

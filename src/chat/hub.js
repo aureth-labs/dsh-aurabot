@@ -21,7 +21,7 @@ import { isDefiniteFailure } from '../onebot/client.js'
 import { parseMessageEvent, gifFrames, segmentsOf } from './inbound.js'
 import { parseReply, bubbleDelay, wantsVoice, itemsToLine, cleanOutboundText, cleanOutboundSegments, capOutboundSegments, clockLabel, tidyPunctuation, stripAcpLeak, hasSuspectTagShape } from './reply.js'
 import { decideGroupReply, engagedHint, pickAutoReply, pickDirectRequester, policyFor, sameNameNote, topicRelevance } from './group-policy.js'
-import { checkAllowed, groupResponseMode, shouldObserveGroup, levelFor, presetFor, isOwner, groupOwnerTools } from './access.js'
+import { checkAllowed, groupResponseMode, shouldObserveGroup, levelFor, presetFor, isOwner, groupOwnerTools, isGeneralWhitelist } from './access.js'
 import { fetchImage, segmentBytes } from '../core/net.js'
 import { toMono16k } from '../voice/wav.js'
 import { asrConfigured, transcribeAudio } from '../voice/asr.js'
@@ -1338,6 +1338,12 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
       log.debug('挂上下文失败：', error.message)
     }
     if (chat.kind === 'group' && level === 'group-full') {
+      groupGates.set(sid, { agent, off: null })
+      applyGroupGate(sid, false)
+    }
+    // 通用白名单（私聊白名单，非主人）：照样用完整预设和全部 QQ 工具/指令，但全局本机工具（shell、文件、网络抓取、子智能体）一律收起，
+    // 只能让她在 QQ 里做事，不能拿她当开发机写项目代码。
+    if (chat.kind === 'private' && level === 'full' && isGeneralWhitelist(getConfig(), chat)) {
       groupGates.set(sid, { agent, off: null })
       applyGroupGate(sid, false)
     }
@@ -2785,7 +2791,13 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
       groupBuf.set(msg.groupId, buf)
     }
 
-    const allowed = checkAllowed(cfg, msg)
+    let isFriendMsg = event.sub_type === 'friend'
+    if (msg.kind === 'private' && cfg.allow?.privateOpen === true && !isFriendMsg && !isOwner(cfg, msg.userId)) {
+      await refreshFriends()
+      if (disposed) return
+      isFriendMsg = friendIds.has(String(msg.userId))
+    }
+    const allowed = checkAllowed(cfg, msg, { isFriend: isFriendMsg })
     if (msg.kind === 'private' && (allowed.allowed || event.sub_type === 'friend')) {
       privateSources.delete(msg.userId)
       if (allowed.allowed && msg.sourceGroupId) privateSources.set(msg.userId, msg.sourceGroupId)

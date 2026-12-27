@@ -13,6 +13,9 @@ const COMMAND_GRANTS = {
 
 export const DELEGATED_COMMANDS = Object.keys(COMMAND_GRANTS)
 
+/** 通用白名单也不能用的命令：切模型/思考强度、总开关、权限和群设置。 */
+export const WHITELIST_DENIED_COMMANDS = ['model', 'effort', 'on', 'off', 'permissions', 'groupsettings']
+
 export function delegatedCommandCatalog(extra = []) {
   return [
     ...DELEGATED_COMMANDS.map((key) => ({ key, label: `/${key}`, description: COMMAND_GRANTS[key], group: '命令' })),

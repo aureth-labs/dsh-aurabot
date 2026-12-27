@@ -580,7 +580,7 @@ export function normalize(raw) {
   }))
   // 旧版 douyinDm 是「回别人私信」的权限，含义已不同（现在是主动发私信），老配置一律回到默认「仅主人」
   if (isObj(raw?.profilePerms) && 'douyinDm' in raw.profilePerms) c.profilePerms.douyinDm = profilePermDefault('douyinDm')
-  c.allow = { private: qqList(c.allow.private), groups: qqList(c.allow.groups) }
+  c.allow = { private: qqList(c.allow.private), groups: qqList(c.allow.groups), privateOpen: c.allow.privateOpen === true }
   // 发文件：开关、大小上限、额外允许的目录（只认绝对路径；空行忽略）
   if (!isObj(c.files)) c.files = {}
   if (!isObj(c.security)) c.security = {}
