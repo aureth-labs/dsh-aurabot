@@ -5126,6 +5126,19 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     const st = turnState.get(key) || { lastTurn: -1, text: '', senders: new Set() }
     turnState.set(key, st)
     if (event.type === 'user/message') {
+      // 工具轮产出无工具完整正文后若被同轮 steer（next-step）续跑，DSH 不会触发 turn/end；
+      // 立刻先发出已攒好的完成回复并清空缓冲区，避免被后续过程提示插队或中途报错丢失。
+      if (st.awaitingTurnEndFlush && st.mergedText && !st.suppressDelivery && !st.system && !String(chatId).startsWith('system:')) {
+        const flushText = st.mergedText
+        const onDelivered = st.onDelivered
+        const incomingReply = Boolean(st.turnToken)
+        st.mergedText = ''
+        st.text = ''
+        st.awaitingTurnEndFlush = false
+        clearSlowNotices(key)
+        log.info(`${chatId}：本轮被 steer 续跑，先把前一步已完成的回复发出去（${flushText.length} 字）`)
+        chainSend(chatId, () => deliver(chatId, flushText, { own: true, interim: true, onDelivered, incomingReply }), 'steer-flush')
+      }
       // 主人在 DSH 会话窗口里直接打字（不是从 QQ 转进来的，#58）：只有主人能操作 DSH，
       // 这一轮按「主人说的」算；不然重开会话后在面板里让她改资料会报没权限。
       const src = event.data && event.data.source
@@ -5175,15 +5188,23 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
       if (everyStepOn(getConfig().chat?.everyStep, st)) {
         st.text = raw || st.text
         st.mergedText = ''
+        st.awaitingTurnEndFlush = false
       } else if (st.sawToolCall) {
         // 'auto' 中途翻成并条（先说话、随后调了工具）时，把还没发出去的那段先收回来，别整段丢。
         const adopted = adoptInterim(st, { turn: d.turn, step: d.step })
         if (adopted) st.mergedText = mergeStepText(st.mergedText, adopted)
         if (raw) st.mergedText = mergeStepText(st.mergedText, raw)
         st.text = st.mergedText || st.text
+        if (hasToolCall) st.awaitingTurnEndFlush = false
+        else if (raw) st.awaitingTurnEndFlush = true
       } else {
         // 普通对话关闭逐段回复时仍只发最终正文。保留草稿以备后续工具轮合并。
-        if (raw) st.mergedText = mergeStepText(st.mergedText, raw)
+        if (raw) {
+          st.mergedText = mergeStepText(st.mergedText, raw)
+          st.awaitingTurnEndFlush = true
+        } else {
+          st.awaitingTurnEndFlush = false
+        }
         st.text = raw
       }
       // chat.everyStep：一轮里分几段说就发几条（默认关，只发最后一段）。发的是「上一段」——
@@ -5219,6 +5240,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
     }
     if (event.type === 'turn/end') {
       st.sawToolCall = false
+      st.awaitingTurnEndFlush = false
       slowNoticeSent.delete(key)
       clearSlowNotices(key)
       const turnToken = st.turnToken
