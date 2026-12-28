@@ -718,12 +718,12 @@ function visibleContent(text) {
 }
 
 /** 所有投递路径共用这一份清洗，区间也交给消息段出口使用。 */
-export function cleanOutboundText(text, { warn, promptSources, fingerprint, userText, ownerPrivate = false, allowPromptEcho = false, onPromptDecision, onRanges } = {}) {
+export function cleanOutboundText(text, { warn, promptSources, fingerprint, userText, ownerPrivate = false, allowPromptEcho = false, onPromptDecision, onRanges, exemptHtmlTags } = {}) {
   const active = currentPromptSources()
   const sources = promptSources ?? [...(active?.system.values() || []), active?.context || '', ...(active?.memory || [])]
   const raw = String(text || '')
   // 先剥 HTML 残片：它们和工具调用、提示词复读互不重叠，按原文坐标并进同一份区间表。
-  const { cuts: htmlCuts } = stripHtmlFragments(raw)
+  const { cuts: htmlCuts } = stripHtmlFragments(raw, { exemptTags: exemptHtmlTags })
   // 假媒体动作（「（图片发出）」「（拍了一张新的）」）是纯文字描写，按原文坐标并进同一份区间表。
   const mediaCuts = fakeMediaActionRanges(raw)
   // time-context 注入不是提示词复读，主人私聊的复读豁免不该放过它，这里直接并进必删区间。

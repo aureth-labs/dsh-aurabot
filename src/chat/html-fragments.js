@@ -96,7 +96,7 @@ export function fenceRanges (text) {
  * 返回 `{ out, dropped }`，`dropped` 是相对行首的删除区间（供整条消息坐标映射用），
  * `out === ''` 且原行非空表示整行只剩标签、应当删掉。
  */
-export function stripLineTags (line) {
+export function stripLineTags (line, { exemptTags } = {}) {
   const tags = []
   for (const m of line.matchAll(TAG_RE)) {
     const name = m[2].toLowerCase()
@@ -110,13 +110,16 @@ export function stripLineTags (line) {
 
   // 配对：`<br>` / `<br/>` 是合法出站标记，直接放行；`</br>` 这种落单闭标签照剥。
   const keep = new Set()
+  const exemptKeep = new Set()
   const stack = []
   for (const t of tags) {
     // ACP 标记是传输层包装，成对出现也没有任何「给人看」的语义：开了也不留、不压栈，
     // 于是开闭两个标签统统落进下面的 drop 列表（模型真会聊 `<div>内容</div>`，但绝不会聊 `<acp>`）。
     if (ALWAYS_DROP.has(t.name)) continue
-    if (inlineCodes.some((c) => t.start > c.start && t.end < c.end)) {
+    if (inlineCodes.some((c) => t.start > c.start && t.end < c.end)
+      || (exemptTags && exemptTags.has(line.slice(t.start, t.end).toLowerCase()))) {
       keep.add(t)
+      exemptKeep.add(t)
       continue
     }
     if (t.name === 'br') {
@@ -157,17 +160,46 @@ export function stripLineTags (line) {
     : out.replace(TAG_RE, (m0, _slash, name) =>
         BLOCK_NAMES.has(String(name).toLowerCase()) ? '' : m0,
       )
-  if (!visible.trim()) return { out: '', dropped, whole: true }
+  if (!exemptKeep.size && !visible.trim()) return { out: '', dropped, whole: true }
   return { out, dropped }
 }
 
+/**
+ * 收集本轮被代码围栏或行内反引号主动包裹的 HTML 块级标签字面量（小写，排除 ALWAYS_DROP）。
+ * 供下游 parseReply() 剥掉反引号后的二次出站清洗继续放行。
+ */
+export function collectExemptHtmlTags (text) {
+  const raw = String(text || '')
+  const out = new Set()
+  const addFrom = (seg) => {
+    for (const m of seg.matchAll(TAG_RE)) {
+      const name = m[2].toLowerCase()
+      if (!BLOCK_NAMES.has(name) || ALWAYS_DROP.has(name)) continue
+      out.add(m[0].toLowerCase())
+    }
+  }
+  const fences = fenceRanges(raw)
+  let last = 0
+  const scanOutside = (end) => {
+    if (end <= last) return
+    const chunk = raw.slice(last, end)
+    for (const m of chunk.matchAll(/`[^`\n]+`/g)) addFrom(m[0])
+  }
+  for (const f of fences) {
+    scanOutside(f.start)
+    addFrom(raw.slice(f.start, f.end))
+    last = f.end
+  }
+  scanOutside(raw.length)
+  return out
+}
 /**
  * 清洗整段文本，返回 `{ value, cuts }`：
  *   - `value`：清洗后的文本；
  *   - `cuts`：原文坐标下的删除区间（含被整行删掉的换行），
  *     供 `cleanOutboundSegments()` 把结果映射回原消息的分段。
  */
-export function stripHtmlFragments (text) {
+export function stripHtmlFragments (text, opts = {}) {
   const raw = String(text || '')
   if (!raw) return { value: raw, cuts: [] }
   const fences = fenceRanges(raw)
@@ -176,7 +208,7 @@ export function stripHtmlFragments (text) {
   let last = 0
   const flush = (end) => {
     if (end <= last) return
-    const piece = cleanChunk(raw.slice(last, end), last, raw.length, cuts)
+    const piece = cleanChunk(raw.slice(last, end), last, raw.length, cuts, opts)
     pieces.push(piece)
   }
   for (const f of fences) {
@@ -189,13 +221,13 @@ export function stripHtmlFragments (text) {
 }
 
 /** 处理围栏外的一段文本：逐行剥标签，整行删时连换行和相邻空行一起剪。 */
-function cleanChunk (chunk, base, total, cuts) {
+function cleanChunk (chunk, base, total, cuts, opts) {
   const from = cuts.length
   const lines = chunk.split('\n')
   const spans = []
   let pos = base
   for (const line of lines) {
-    spans.push({ start: pos, end: pos + line.length, line, ...stripLineTags(line) })
+    spans.push({ start: pos, end: pos + line.length, line, ...stripLineTags(line, opts) })
     pos += line.length + 1
   }
   for (let i = 0; i < spans.length; i++) {

@@ -22,6 +22,7 @@ import { isDefiniteFailure } from '../onebot/client.js'
 import { parseMessageEvent, gifFrames, segmentsOf } from './inbound.js'
 import { parseReply, bubbleDelay, wantsVoice, itemsToLine, cleanOutboundText, cleanOutboundSegments, capOutboundSegments, clockLabel, tidyPunctuation, stripAcpLeak, hasSuspectTagShape } from './reply.js'
 import { partsToSegmentsFallback } from './part-fallback.js'
+import { collectExemptHtmlTags } from './html-fragments.js'
 import { decideGroupReply, engagedHint, pickAutoReply, pickDirectRequester, policyFor, sameNameNote, topicRelevance } from './group-policy.js'
 import { checkAllowed, groupResponseMode, shouldObserveGroup, levelFor, presetFor, isOwner, isOwnerPrivateChat, isOwnerChatMuted, groupOwnerTools } from './access.js'
 import { fetchImage, segmentBytes } from '../core/net.js'
@@ -861,6 +862,7 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
         if (scope?.chatId === chatId) scope.blocked = true
       },
       allowPromptEcho: outputScope.getStore()?.chatId === chatId && outputScope.getStore().allowPromptEcho,
+      exemptHtmlTags: outputScope.getStore()?.chatId === chatId ? outputScope.getStore().exemptHtmlTags : undefined,
       promptSources: [...(sources?.system.size ? sources.system.values() : hooks?.secrets?.({ chatId }) || []), sources?.context || '', ...(sources?.memory || [])],
       userText: sources?.userText || '',
       ownerPrivate: isOwnerPrivateChat(ownerRef(), chatId),
@@ -4784,6 +4786,9 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
       .filter((item) => item && allowedRichKinds.has(item.kind))
       .map((item) => (item.replyTo ? (({ replyTo: _drop, ...rest }) => rest)(item) : item))
 
+    const exemptHtmlTags = collectExemptHtmlTags(text)
+    const scope = outputScope.getStore()
+    if (scope?.chatId === chatId && exemptHtmlTags.size) scope.exemptHtmlTags = exemptHtmlTags
     const r = parseReply(text, { ...cleaningFor(chatId), voice: opts.voice === true, wantVoice: opts.wantVoice === true })
     if (r.silent) return silenceTurn(chatId)
     let items = rich ? filterRichItems(r.items) : r.items
