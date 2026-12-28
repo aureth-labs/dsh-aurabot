@@ -10,6 +10,7 @@
  *   - **落单**的开/闭标签（`</p>`、`你好</p>世界`、只写一半的 `<div>`）→ 剥；
  *   - `<br>` 是合法出站标记（`parseReply` 会转成换行），永远不剥；`</br>` 照剥；
  *   - ``` / ~~~ 围栏内一律不动（模型可能在教人写 HTML）；
+ *   - 行内反引号（`</div>`）内的 HTML 标签同样保留（<acp> 除外），下游 stripMarkdown 会去掉反引号还原字面量；
  *   - 剥完某行只剩块级标签（`<div><br></div>`、`</p></p>`）→ 整行删掉；
  *     行内标签（`<span>`、`<b>`）不算噪音，不陪葬。
  *
@@ -104,6 +105,9 @@ export function stripLineTags (line) {
   }
   if (!tags.length) return { out: line, dropped: [] }
 
+  // 行内反引号包裹的 HTML 标签视作主动引用的字面量，放行由下游 stripMarkdown 去掉反引号。
+  const inlineCodes = [...line.matchAll(/`[^`\n]+`/g)].map((m) => ({ start: m.index, end: m.index + m[0].length }))
+
   // 配对：`<br>` / `<br/>` 是合法出站标记，直接放行；`</br>` 这种落单闭标签照剥。
   const keep = new Set()
   const stack = []
@@ -111,6 +115,10 @@ export function stripLineTags (line) {
     // ACP 标记是传输层包装，成对出现也没有任何「给人看」的语义：开了也不留、不压栈，
     // 于是开闭两个标签统统落进下面的 drop 列表（模型真会聊 `<div>内容</div>`，但绝不会聊 `<acp>`）。
     if (ALWAYS_DROP.has(t.name)) continue
+    if (inlineCodes.some((c) => t.start > c.start && t.end < c.end)) {
+      keep.add(t)
+      continue
+    }
     if (t.name === 'br') {
       if (!t.close) keep.add(t)
       continue

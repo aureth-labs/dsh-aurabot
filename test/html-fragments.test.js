@@ -91,3 +91,20 @@ test('整条只有残片时按沉默处理，不发出空气泡', () => {
   assert.equal(cleanOutboundText('</p></p>\n'), '')
   assert.equal(cleanOutboundText('<div><br></div>'), '')
 })
+
+test('行内反引号主动豁免落单 HTML 块级标签，下游剥去反引号还原字面量', () => {
+  const msg = '我就漏了个 `</div>`，怎么连我也关不上嘴了啊！'
+  assert.equal(stripHtmlFragments(msg).value, msg)
+  const parsed = parseReply(cleanOutboundText(msg))
+  assert.equal(parsed.silent, false)
+  assert.deepEqual(parsed.items, [{ kind: 'text', value: '我就漏了个 </div>，怎么连我也关不上嘴了啊！' }])
+
+  const solo = '`</div>`'
+  assert.equal(stripHtmlFragments(solo).value, solo)
+  assert.deepEqual(parseReply(cleanOutboundText(solo)).items, [{ kind: 'text', value: '</div>' }])
+
+  // 裸写落单标签仍照常剥掉
+  assert.equal(stripHtmlFragments('我就漏了个 </div>！').value, '我就漏了个 ！')
+  // acp 即使包在反引号里也照常剥掉
+  assert.equal(stripHtmlFragments('`<acp tokens="1">m1</acp>`').value, '`m1`')
+})
