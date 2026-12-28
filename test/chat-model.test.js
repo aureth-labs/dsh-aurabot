@@ -179,6 +179,33 @@ test('聊天里的人说「换模型」换不了：只有主人的设置能改',
   assert.equal(lastSel(`private:${FRIEND}`).model, 'fake-1')
 })
 
+test('App 里按会话调的思考强度，不会被下一条 QQ 消息盖回面板默认；按聊天指定仍优先', async () => {
+  const chatId = `private:${OWNER}`
+  await fake.call('/save', { chatEfforts: {}, chatModels: { privates: {} } })
+  await expectModel(chatId, privMsg(OWNER, '先确保会话在'), 'fake-1', 'low')
+  const agent = agentOf(chatId)
+  const state = { effort: 'high' }
+  agent.model = {
+    current: () => ({ provider: 'fake', model: 'fake-1', reasoningEffort: state.effort }),
+    recordedSelection: () => ({ provider: 'fake', model: 'fake-1', reasoningEffort: state.effort }),
+    select(sel) {
+      state.effort = sel.reasoningEffort || ''
+      agent.session.append('model/selection', sel)
+    },
+  }
+  // 模拟 App 在这个会话里选了 high，下一条 QQ 消息应沿用 high，不被全局 low 覆盖
+  agent.events.length = 0
+  await expectModel(chatId, privMsg(OWNER, 'App 调高之后再发一句'), 'fake-1', 'high')
+  // 按聊天用 /effort 指定的档位仍高于会话里的选择
+  await fake.call('/save', { chatModels: { privates: { [OWNER]: sel('fake-1', 'max') } } })
+  agent.events.length = 0
+  await expectModel(chatId, privMsg(OWNER, '按聊天指定'), 'fake-1', 'max')
+  await fake.call('/save', { chatModels: { privates: {} } })
+  // 清掉按聊天指定后，沿用会话当前的档位（刚才被切到的 max），仍不被全局 low 盖回去
+  agent.events.length = 0
+  await expectModel(chatId, privMsg(OWNER, '清掉指定之后'), 'fake-1', 'max')
+})
+
 test('/effort 读取当前 DSH 模型档位并用于下一轮，切换模型后更新选项', async () => {
   const chatId = `private:${OWNER}`
   let currentModel = 'fake-1'

@@ -39,13 +39,15 @@ export async function runEffortCommand(arg, msg, { getConfig, setConfig, hub, re
     const cfg = getConfig()
     if (!canChange(cfg)) return '这个命令的授权已撤销。'
     saveEffort(cfg, chatId, target, '', setConfig)
-    return `本聊天的 ${target.model} 已恢复跟随面板，发 /effort 查看当前档位。`
+    return `本聊天的 ${target.model} 已恢复跟随 App 里这个会话的推理等级，发 /effort 查看当前档位。`
   }
   const { provider, model } = target
   const metadata = await reasoningFor(provider, model)
   const cfg = getConfig()
   if (!canChange(cfg)) return '这个命令的授权已撤销。'
-  const current = hub.modelFor(msg)
+  const panelTarget = hub.modelFor(msg)
+  const live = typeof hub.currentModelFor === 'function' ? hub.currentModelFor(msg) : null
+  const current = live && live.provider === panelTarget.provider && live.model === panelTarget.model ? live : panelTarget
   if (current?.provider !== provider || current?.model !== model) return '当前模型刚刚切换，请重新发送 /effort 查看可选档位。'
   const choices = [...new Set((metadata?.efforts || []).filter(effortId))]
   if (!choices.length) return `当前模型 ${model} 在 DSH 中没有可选的思考档位。`
@@ -53,10 +55,10 @@ export async function runEffortCommand(arg, msg, { getConfig, setConfig, hub, re
   if (!input) {
     const effective = choices.includes(current.reasoningEffort) ? current.reasoningEffort : metadata.default
     const saved = chatEffortFor(cfg, chatId, current)
-    const mode = !saved ? '跟随面板' : choices.includes(saved) ? '本聊天设置' : '已保存的档位不适用于当前模型'
+    const mode = !saved ? '跟随 App 会话' : choices.includes(saved) ? '本聊天设置' : '已保存的档位不适用于当前模型'
     const applied = choices.includes(effective) ? effective : '模型默认'
     const options = choices.map((choice, i) => `${i + 1}. ${choice}${choice === effective ? ' ← 当前' : ''}`)
-    return [`当前模型 ${model}`, `思考强度 ${applied}（${mode}）`, ...options, '发 /effort 序号 或 /effort 档位名切换，发 /effort 默认恢复跟随。'].join('\n')
+    return [`当前模型 ${model}`, `思考强度 ${applied}（${mode}）`, ...options, '发 /effort 序号 或 /effort 档位名切换，发 /effort 默认跟随 App 会话。'].join('\n')
   }
 
   const choice = choices.find((value) => value.toLowerCase() === input.toLowerCase())
