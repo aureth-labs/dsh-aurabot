@@ -22,7 +22,7 @@ import { isDefiniteFailure } from '../onebot/client.js'
 import { parseMessageEvent, gifFrames, segmentsOf } from './inbound.js'
 import { parseReply, bubbleDelay, wantsVoice, itemsToLine, cleanOutboundText, cleanOutboundSegments, capOutboundSegments, clockLabel, tidyPunctuation, stripAcpLeak, hasSuspectTagShape } from './reply.js'
 import { partsToSegmentsFallback } from './part-fallback.js'
-import { collectExemptHtmlTags } from './html-fragments.js'
+import { collectExemptHtmlTags, htmlTagLiteralInstruction } from './html-fragments.js'
 import { decideGroupReply, engagedHint, pickAutoReply, pickDirectRequester, policyFor, sameNameNote, topicRelevance } from './group-policy.js'
 import { checkAllowed, groupResponseMode, shouldObserveGroup, levelFor, presetFor, isOwner, isOwnerPrivateChat, isOwnerChatMuted, groupOwnerTools } from './access.js'
 import { fetchImage, segmentBytes } from '../core/net.js'
@@ -3513,6 +3513,8 @@ export function createHub({ dsh, getConfig, log, onebot, outbox, stickers, tts, 
             // 贴代码要加围栏：guard 对 ``` 整段豁免，模型得知道包起来才不会被当成超长思考。
             const canPoke = isDefaultInstanceChat(chat.chatId, chatPlatform(chat)) && gateway?.caps?.(chat.chatId)?.poke !== false
             if (getConfig().chat?.thinkingGuard?.enabled !== false) parts.push(codeFenceInstruction({ poke: canPoke }))
+            // 行内反引号豁免 HTML 标签清洗：不受 thinkingGuard 开关影响，所有会话（含老会话）无条件注入。
+            parts.push(htmlTagLiteralInstruction())
           } catch (error) {}
           for (const p of contextProviders || []) {
             try {

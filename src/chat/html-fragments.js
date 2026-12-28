@@ -257,3 +257,11 @@ function cleanChunk (chunk, base, total, cuts, opts) {
   }
   return out + chunk.slice(last)
 }
+
+/**
+ * 注入给模型的出站清洗豁免提醒（由 runtime-context 无条件注入，不动人格文件）。
+ * 老会话重启后也能立即看到；行内反引号包住的 HTML 标签会被豁免并在发出去时去掉反引号。
+ */
+export function htmlTagLiteralInstruction () {
+  return '【发 HTML 标签时】故意发单个 HTML 标签字面量请用行内反引号包住（例如 `</div>`），发出去时反引号会自动去掉，否则会被出站清洗删掉。'
+}

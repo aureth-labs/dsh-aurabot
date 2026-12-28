@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stripHtmlFragments, stripLineTags, fenceRanges, collectExemptHtmlTags } from '../src/chat/html-fragments.js'
+import { stripHtmlFragments, stripLineTags, fenceRanges, collectExemptHtmlTags, htmlTagLiteralInstruction } from '../src/chat/html-fragments.js'
 import { cleanOutboundText, cleanOutboundSegments, parseReply } from '../src/chat/reply.js'
 
 const clean = (text) => stripHtmlFragments(text).value
@@ -131,4 +131,10 @@ test('二次出站清洗保留本轮反引号已豁免的 HTML 标签字面量�
   // 未豁免标签（如钩子追加的 </p> 或 <acp>）在二次清洗时仍照常剥离
   const injected = cleanOutboundSegments([{ type: 'text', data: { text: '好的</p><acp tokens="1">m1</acp></div>' } }], { exemptHtmlTags })
   assert.deepEqual(injected.map((seg) => seg.data.text), ['好的</div>'])
+})
+
+test('htmlTagLiteralInstruction 含固定前缀与反引号标签示例', () => {
+  const text = htmlTagLiteralInstruction()
+  assert.ok(text.startsWith('【发 HTML 标签时】'))
+  assert.ok(text.includes('`</div>`'))
 })
