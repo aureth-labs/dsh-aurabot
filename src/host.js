@@ -44,9 +44,9 @@ import { createUsageFx } from './core/usage-fx.js'
 import { initUsage, usageReport, closeUsage } from './core/usage.js'
 import { createUpdateChecker, createUpdateApplier, installV2, reloadAuraBot, changelogSection, hostEnv, resolveMirror, MIRROR_PRESETS } from './core/update.js'
 import { parseCommand, runCommand, createMutes, commandList } from './chat/commands.js'
-import { isOwner, groupResponseMode } from './chat/access.js'
+import { isOwner, groupResponseMode, isGeneralWhitelist } from './chat/access.js'
 import { changePermissions, changePrivateWhitelist, privatePermissionCatalog } from './chat/permission-policy.js'
-import { canUseDelegatedCommand, delegatedCommandKey, runPersonalModelCommand } from './chat/delegated-commands.js'
+import { canUseDelegatedCommand, delegatedCommandKey, runPersonalModelCommand, WHITELIST_DENIED_COMMANDS } from './chat/delegated-commands.js'
 import { listPersonas, readPersona, savePersona, deletePersona, currentPersonaText, resolvePersonaId, rulesText, seedPersonas, safeId, dataOwner, claimPending, hasRootData, personaDataDir, personaNow } from './persona/personas.js'
 import { readLook, lookImage, lookImages, lookReferences, configureLookImage, lookMime, saveLookImage, deleteLookImage, saveAppearance, appearanceBlock, describeLook } from './persona/persona-look.js'
 import { createModules, API_VERSION } from './core/modules.js'
@@ -66,7 +66,7 @@ import { createOutboundPolicy } from './chat/outbound-policy.js'
 import { createPurposePolicy, createSharedBudget } from './features/proactive-policy.js'
 
 export const name = 'aurabot'
-export const inject = ['agents', 'sessions', 'webServer', 'timer', 'workspaceRegistry', 'attachments', 'systemPrompt', 'llm']
+export const inject = ['agents', 'sessions', 'webServer', 'std:timer', 'workspaceRegistry', 'attachments', 'systemPrompt', 'llm']
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const PKG = (() => {
@@ -542,7 +542,11 @@ export function apply(ctx) {
       if (!cmd) return null
       if (!ownerStillCurrent()) {
         const key = delegatedCommandKey(cmd)
-        if (!canUseDelegatedCommand(getConfig(), msg, key)) return '这条命令没有执行，你当前没有使用权限。'
+        const general = isGeneralWhitelist(getConfig(), msg)
+        if (general && !cmd.ext && WHITELIST_DENIED_COMMANDS.includes(cmd.name)) return '这条命令只有主人能用。'
+        if (!general) {
+          // 模块声明 public: true 的命令（如 /表情 表情制作）所有人都能用，不走私聊委托授权
+          if (cmd.ext?.public !== true && !canUseDelegatedCommand(getConfig(), msg, key)) return '这条命令没有执行，你当前没有使用权限。'
         if (key === 'help') {
           const list = commandList(commands).filter((item) => canUseDelegatedCommand(getConfig(), msg, delegatedCommandKey(parseCommand('/' + item.name, commands))))
           return '你可以使用的命令：\n' + list.map((item) => {
@@ -551,6 +555,7 @@ export function apply(ctx) {
           }).join('\n')
         }
         if (key === 'model') return runPersonalModelCommand(cmd, msg, { getConfig, setConfig, listModels, defaultModel: () => defaultModel(ctx, getConfig()) })
+        }
       }
       if (cmd.ext) {
         if (cmd.ext.sensitive === true && !markSensitive(cmd.name)) return ''
@@ -2779,7 +2784,7 @@ export function apply(ctx) {
     const { sent } = await hub.capture(async () => {
       if (text) {
         const cmd = (owner || chat.kind === 'private') && /^\s*[/／]/.test(text) ? parseCommand(text, mods.commands()) : null
-        if (cmd && !owner && !canUseDelegatedCommand(cfg, msg, delegatedCommandKey(cmd))) {
+        if (cmd && !owner && cmd.ext?.public !== true && !canUseDelegatedCommand(cfg, msg, delegatedCommandKey(cmd))) {
           steps.push('这个私聊对象没有使用该命令的权限')
         } else if (cmd && cmd.ext) {
           const reply = String((await cmd.ext.run(cmd.arg, msg)) ?? '')

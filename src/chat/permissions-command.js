@@ -2,7 +2,7 @@ import { isOwner, PROFILE_PERM_KEYS, PROFILE_PERM_LEVELS, permOf } from './acces
 import { changePermissions, privatePermissionCatalog } from './permission-policy.js'
 
 const HELP = [
-  '权限管理（仅主人私聊）',
+  '权限管理（仅主人，私聊和群聊里都能用）',
   '/权限 QQ号  查看这个人的授权',
   '/权限 授权 QQ号 私聊 生图 reset  一次授予多项权限',
   '/权限 撤销 QQ号 reset model  一次撤销多项权限',
@@ -23,7 +23,8 @@ const hasId = (list, id) => (list || []).map(String).includes(id)
 
 export function runPermissionsCommand(arg, msg, { getConfig, setConfig, extraCommands = [] }) {
   const cfg = getConfig()
-  if (msg?.kind !== 'private' || !isOwner(cfg, msg.userId)) return '权限管理只能由主人私聊使用。'
+  // 只认主人：私聊能用，主人本人在群里发 /权限 也能用；群里其他人一律拦下
+  if (!isOwner(cfg, msg?.userId)) return '权限管理只能由主人使用。'
   const catalog = privatePermissionCatalog(extraCommands)
   const labels = new Map(catalog.map(({ key, label }) => [key, label]))
   const labelOf = (key) => labels.get(key) || '/' + key

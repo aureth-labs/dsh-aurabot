@@ -201,14 +201,40 @@ export function cardText(raw) {
       return `[联系人${id !== undefined && id !== null && String(id).trim() ? '：' + String(id).trim() : ''}]`
     }
     const m = meta.detail_1 || meta.news || meta.music || Object.values(meta)[0] || {}
-    const title = String(m.desc || m.title || j.prompt || '').trim()
-    const url = String(m.qqdocurl || m.jumpUrl || m.url || '').trim()
+    let title = String(m.desc || m.title || j.prompt || '').trim()
+    // 查询串不能丢：抖音的分享链接（视频 / 评论 / 图文）常常只有 ?modal_id= 里才带内容 id
+    let url = String(m.qqdocurl || m.jumpUrl || m.url || '').trim()
     const from = String(m.title && m.desc ? m.title : m.tag || '').trim()
+    // 抖音「分享评论」这类卡片的 meta 结构和普通分享不一样，标题和链接常常不在上面那几个字段里，
+    // 所以再整体扫一遍原始结构：先找任何像标题的字符串、再找任何 http 链接、最后从全文里捞视频 id。
+    if (!title || !url) {
+      const raw2 = typeof raw === 'string' ? raw : JSON.stringify(j)
+      const deep = deepStrings(j)
+      if (!title) title = deep.find((s) => s.length >= 4 && s.length <= 120 && !/^https?:\/\//.test(s) && /[\u4e00-\u9fa5A-Za-z]/.test(s)) || ''
+      if (!url) url = deep.find((s) => /^https?:\/\//.test(s)) || ''
+      const id = (raw2.match(/modal_id=(\d{15,})/) || raw2.match(/douyin\.com\/(?:video|note)\/(\d{15,})/) || raw2.match(/"aweme_?id"\s*:\s*"?(\d{15,})/) || [])[1]
+      if (id && (!url || /douyin\.com/.test(url))) url = `https://www.douyin.com/video/${id}`
+      if (!title && id) title = `抖音视频 ${id}`
+    }
     if (!title && !url) return '[卡片消息]'
     return `[分享卡片${from ? '（' + from + '）' : ''}：${title}${url ? ' ' + url : ''}]`
   } catch (error) {
     return '[卡片消息]'
   }
+}
+
+/** 把 JSON 里所有字符串平铺出来（卡片结构千奇百怪，兜底用）。 */
+function deepStrings(value, out = [], depth = 0) {
+  if (depth > 6 || out.length > 400) return out
+  if (typeof value === 'string') {
+    const s = value.trim()
+    if (s) out.push(s)
+  } else if (Array.isArray(value)) {
+    for (const v of value) deepStrings(v, out, depth + 1)
+  } else if (value && typeof value === 'object') {
+    for (const v of Object.values(value)) deepStrings(v, out, depth + 1)
+  }
+  return out
 }
 
 /** GIF 有几帧：数图形控制扩展块，够判断是不是动图。 */

@@ -934,6 +934,43 @@ export function createSongStudio({ getConfig, log, sendVoiceFile, sendText, say,
     })
   }
 
+  // 网易云要会员的歌（只给试听）下不到完整音频时，去哔哩哔哩找原唱的音频
+  const BILI_HEADERS = { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36', referer: 'https://www.bilibili.com/' }
+  async function bilibiliAudio(query, dir) {
+    try {
+      const r = await fetch('https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=' + encodeURIComponent(query), { headers: BILI_HEADERS, signal: AbortSignal.timeout(20000) })
+      const j = await r.json()
+      const list = Array.isArray(j?.data?.result) ? j.data.result : []
+      const bad = /伴奏|钢琴|吉他|鼓谱|扒带|翻唱|cover|翻奏|纯音乐|remix|\bdj\b|片段|教学|和弦|reaction|现场|live|舞台|演唱会|串烧|混剪|鼓|速学|指弹|尤克里里|口琴/i
+      const secs = (d) => String(d || '').split(':').reduce((a, b) => a * 60 + Number(b), 0)
+      const good = list.filter((v) => !bad.test(String(v.title || '').replace(/<[^>]+>/g, '')) && secs(v.duration) >= 120 && secs(v.duration) <= 360)
+      // 官方 MV 排最前，其次按播放量
+      const official = (v) => (/官方|official/i.test(String(v.title || '')) ? 1 : 0)
+      good.sort((a, b) => (official(b) - official(a)) || ((b.play || 0) - (a.play || 0)))
+      const best = good[0]
+      if (!best) return null
+      const vj = await (await fetch('https://api.bilibili.com/x/web-interface/view?bvid=' + best.bvid, { headers: BILI_HEADERS, signal: AbortSignal.timeout(20000) })).json()
+      const cid = vj?.data?.cid
+      if (!cid) return null
+      const pj = await (await fetch(`https://api.bilibili.com/x/player/playurl?bvid=${best.bvid}&cid=${cid}&fnval=16&fourk=1`, { headers: BILI_HEADERS, signal: AbortSignal.timeout(20000) })).json()
+      const auds = (pj?.data?.dash?.audio || []).slice().sort((x, y) => (y.bandwidth || 0) - (x.bandwidth || 0))
+      if (!auds.length) return null
+      const ar = await fetch(auds[0].baseUrl, { headers: BILI_HEADERS, signal: AbortSignal.timeout(120_000) })
+      if (!ar.ok) return null
+      const raw = join(dir, 'song.src')
+      writeFileSync(raw, Buffer.from(await ar.arrayBuffer()))
+      const file = join(dir, 'song.mp3')
+      await run(P().ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', '-i', raw, '-vn', '-ac', '2', '-ar', '44100', '-b:a', '192k', file], { log })
+      if (!existsSync(file)) return null
+      const title = String(best.title || query).replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').trim()
+      log.info(`网易云下不到完整音频，改从哔哩哔哩取原唱：${best.bvid}「${title}」`)
+      return { file, title, bvid: best.bvid }
+    } catch (error) {
+      log.warn('哔哩哔哩找原唱失败：', error?.message || error)
+      return null
+    }
+  }
+
   async function download(job, dir) {
     const c = cfg()
     if (job.songId && noVocals().includes(String(job.songId))) throw new Error('这首没有人声（像是纯音乐或伴奏版），换一首吧')
@@ -945,12 +982,26 @@ export function createSongStudio({ getConfig, log, sendVoiceFile, sendText, say,
       const known = noVocals()
       const list = rankCandidates(found, job.query).filter((s) => !(job.skip || []).includes(String(s.id)) && !known.includes(String(s.id)))
       if (!list.length) throw new Error(`搜到的「${job.query}」都是没有人声的版本`)
+      // 先试歌名对得上的（不要拿同歌手的别的歌顶替）；太短的（几十秒的片段）排后面
+      const q0 = String(job.query || '').toLowerCase().replace(/\s+/g, '')
+      const hit = (s) => {
+        const n = String(s.name || '').toLowerCase().replace(/[（(].*?[)）]/g, '').replace(/\s+/g, '')
+        return n && q0.includes(n) ? 0 : 1
+      }
+      // 别人的翻唱（「原唱：xxx」这种）不算原唱，跳过——网易云下不到原唱就去哔哩哔哩找
+      const isCover = (s) => /原唱\s*[:：]|翻唱|翻自|cover/i.test(String(s.name || '') + ' ' + String(s.artists || ''))
+      const ordered = [...list].filter((s) => !isCover(s)).sort((a, b) => (hit(a) - hit(b)) || ((a.durationSec < 120 ? 1 : 0) - (b.durationSec < 120 ? 1 : 0)))
       // 按顺序找第一首拿得到完整音频的
-      for (const s of list) {
+      for (const s of ordered) {
         const u = await songUrl(s.id, { cookie: c.neteaseCookie })
         if (u.url && !u.trial) { pick = { ...s, url: u.url }; break }
       }
-      if (!pick) throw new Error(`「${job.query}」要会员或者有版权限制，下载不了${c.neteaseCookie ? '' : '（在面板里填网易云 Cookie 后可以下会员歌）'}`)
+      if (!pick) {
+        // 网易云全是会员歌 / 下不到完整版 → 去哔哩哔哩找原唱
+        const b = await bilibiliAudio(job.query, dir)
+        if (b) { job.title = b.title; job.songKey = 'bili:' + b.bvid; return b.file }
+        throw new Error(`「${job.query}」要会员或者有版权限制，下载不了${c.neteaseCookie ? '' : '（在面板里填网易云 Cookie 后可以下会员歌）'}`)
+      }
     } else {
       const u = await songUrl(pick.id, { cookie: c.neteaseCookie })
       if (!u.url || u.trial) throw new Error('这首歌下载不了（要会员或者有版权限制）')
@@ -990,8 +1041,12 @@ export function createSongStudio({ getConfig, log, sendVoiceFile, sendText, say,
       if (!existsSync(file)) throw new Error('本地换声脚本没写出文件：' + file)
       return file
     }
+    // 音色「像不像真人」主要看这两个：index-rate（越高越贴模型，越高也越容易出电音）、protect（越低越保留气息和咬字）
+    const cs = cfg()
+    const idxRate = voice.index ? String(Math.min(1, Math.max(0, Number(cs.indexRate ?? 0.3)))) : '0'
+    const protect = String(Math.min(0.5, Math.max(0, Number(cs.protect ?? 0.2))))
     await run(p.python, ['core.py', 'infer', '--input-path', vocals, '--output-path', out, '--pth-path', voice.pth, '--index-path', voice.index || '',
-      '--pitch', String(pitch), '--index-rate', voice.index ? '0.5' : '0', '--protect', '0.33', '--f0-method', 'rmvpe', '--export-format', 'WAV'],
+      '--pitch', String(pitch), '--index-rate', idxRate, '--protect', protect, '--f0-method', String(cs.f0Method || 'rmvpe'), '--export-format', 'WAV'],
     { cwd: p.applio, log, env: pyEnv(), timeoutMs: 20 * 60_000 })
     if (!existsSync(out)) throw new Error('变声没产出文件')
     return out
@@ -1077,7 +1132,7 @@ export function createSongStudio({ getConfig, log, sendVoiceFile, sendText, say,
     // 同一首歌、同一个音色、音高和截取方式做过的，直接复用
     // v3：副歌定位从固定 30% 改成音频分析，旧缓存（可能截在非副歌处）一律不用
     // v2：0.6.2 起才检查有没有人声，之前缓存的可能是只有伴奏的成品，一律不用
-    const key = createHash('md5').update(['v3', job.songKey || song, local?.active('song') ? 'local:' + (voice?.id || '') : voice.id, auto ? `auto:${c.selfVoice === 'male' ? 'male' : 'female'}` : pitch, ...clipCacheParts(job.clip, c), ...(job.acapella ? ['acapella'] : [])].join('|')).digest('hex').slice(0, 16)
+    const key = createHash('md5').update(['v3', job.songKey || song, local?.active('song') ? 'local:' + (voice?.id || '') : voice.id, auto ? `auto:${c.selfVoice === 'male' ? 'male' : 'female'}` : pitch, ...clipCacheParts(job.clip, c), c.indexRate ?? 0.3, c.protect ?? 0.2, c.f0Method || 'rmvpe', ...(job.acapella ? ['acapella'] : [])].join('|')).digest('hex').slice(0, 16)
     const cached = join(work(), 'cache', key + '.mp3')
     if (existsSync(cached)) {
       log.info(`翻唱：「${job.title}」做过了，直接用缓存`)
