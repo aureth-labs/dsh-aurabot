@@ -548,3 +548,14 @@ test('抗 ReDoS：长空白、重复软块与多行输入在毫秒级线性完�
   const elapsed = performance.now() - t0
   assert.ok(elapsed < 300, `正则扫描必须为线性时间，实际耗时 ${elapsed.toFixed(1)}ms`)
 })
+
+test('无 user 前缀单点漏网兜底：剥离【发 HTML 标签时】注入提示行且保留周边正常回复', () => {
+  const leaked = [
+    '漏了个标签',
+    '【发 HTML 标签时】故意发单个 HTML 标签字面量请用行内反引号包住（例如 `</div>`），发出去时反引号会自动去掉，否则会被出站清洗删掉。',
+    '现在应该没问题了',
+  ].join('\n')
+  for (const ownerPrivate of [false, true]) {
+    assert.equal(cleanOutboundText(leaked, { ownerPrivate }), '漏了个标签\n现在应该没问题了', `ownerPrivate=${ownerPrivate}`)
+  }
+})

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stripHtmlFragments, stripLineTags, fenceRanges } from '../src/chat/html-fragments.js'
-import { cleanOutboundText, parseReply } from '../src/chat/reply.js'
+import { stripHtmlFragments, stripLineTags, fenceRanges, collectExemptHtmlTags, htmlTagLiteralInstruction } from '../src/chat/html-fragments.js'
+import { cleanOutboundText, cleanOutboundSegments, parseReply } from '../src/chat/reply.js'
 
 const clean = (text) => stripHtmlFragments(text).value
 
@@ -90,4 +90,51 @@ test('整条只有残片时按沉默处理，不发出空气泡', () => {
   assert.equal(cleanOutboundText('</p>'), '')
   assert.equal(cleanOutboundText('</p></p>\n'), '')
   assert.equal(cleanOutboundText('<div><br></div>'), '')
+})
+
+test('行内反引号主动豁免落单 HTML 块级标签，下游剥去反引号还原字面量', () => {
+  const msg = '我就漏了个 `</div>`，怎么连我也关不上嘴了啊！'
+  assert.equal(stripHtmlFragments(msg).value, msg)
+  const parsed = parseReply(cleanOutboundText(msg))
+  assert.equal(parsed.silent, false)
+  assert.deepEqual(parsed.items, [{ kind: 'text', value: '我就漏了个 </div>，怎么连我也关不上嘴了啊！' }])
+
+  const solo = '`</div>`'
+  assert.equal(stripHtmlFragments(solo).value, solo)
+  assert.deepEqual(parseReply(cleanOutboundText(solo)).items, [{ kind: 'text', value: '</div>' }])
+
+  // 裸写落单标签仍照常剥掉
+  assert.equal(stripHtmlFragments('我就漏了个 </div>！').value, '我就漏了个 ！')
+  // acp 即使包在反引号里也照常剥掉
+  assert.equal(stripHtmlFragments('`<acp tokens="1">m1</acp>`').value, '`m1`')
+})
+
+test('二次出站清洗保留本轮反引号已豁免的 HTML 标签字面量，仍剥离未豁免标签', () => {
+  const msg = '（松开手）那我再试一次：`</div>`'
+  const exemptHtmlTags = collectExemptHtmlTags(msg)
+  assert.deepEqual([...exemptHtmlTags], ['</div>'])
+  assert.equal(collectExemptHtmlTags('`<acp tokens="1">m1</acp>`').size, 0)
+
+  // 模拟 deliverTurn：cleanOutboundText → collectExemptHtmlTags → parseReply（去反引号）→ cleanOutboundSegments
+  const first = cleanOutboundText(msg)
+  const parsed = parseReply(first)
+  const after = cleanOutboundSegments(parsed.items.map((item) => ({ type: 'text', data: { text: item.value }, item })), { exemptHtmlTags })
+  assert.deepEqual(after.map((seg) => seg.data.text), ['（松开手）那我再试一次：</div>'])
+
+  // 整行仅一个被豁免标签在二次清洗时也不被当成噪音行整行删掉
+  const solo = '`</div>`'
+  const soloExempt = collectExemptHtmlTags(solo)
+  const soloParsed = parseReply(cleanOutboundText(solo))
+  const soloAfter = cleanOutboundSegments(soloParsed.items.map((item) => ({ type: 'text', data: { text: item.value }, item })), { exemptHtmlTags: soloExempt })
+  assert.deepEqual(soloAfter.map((seg) => seg.data.text), ['</div>'])
+
+  // 未豁免标签（如钩子追加的 </p> 或 <acp>）在二次清洗时仍照常剥离
+  const injected = cleanOutboundSegments([{ type: 'text', data: { text: '好的</p><acp tokens="1">m1</acp></div>' } }], { exemptHtmlTags })
+  assert.deepEqual(injected.map((seg) => seg.data.text), ['好的</div>'])
+})
+
+test('htmlTagLiteralInstruction 含固定前缀与反引号标签示例', () => {
+  const text = htmlTagLiteralInstruction()
+  assert.ok(text.startsWith('【发 HTML 标签时】'))
+  assert.ok(text.includes('`</div>`'))
 })

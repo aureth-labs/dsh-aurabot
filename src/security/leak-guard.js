@@ -379,7 +379,7 @@ function onlyGap(text, from, to) {
 /** 【绘图参考】行看起来像画图模块追加的指令，而不是她顺口提到的四个字。 */
 const DRAW_INSTRUCTION = /(?:msg|image|改图|目标图|参考图|编号)/
 const IMAGEGEN_HINT_LINE = /新画以请求者指定的人物或(?:作品|外形)[^\n]*/g
-const GUARD_HINT_LINE = /【(?:贴代码\/命令行时|做动作时)】[^\n]*/g
+const GUARD_HINT_LINE = /【(?:贴代码\/命令行时|做动作时|发 HTML 标签时)】[^\n]*/g
 
 /** 若截断点紧跟在一个刚打开的单独代码围栏行之后，一并裁掉该开围栏（不动已完成闭合的合法代码块收尾围栏）。 */
 const FENCE_LINE = /^[ \t]*(`{3,}|~{3,})/
@@ -435,7 +435,7 @@ function blockStartWithOptionalUser(text, index) {
 // 注意：所有锚点均为 Aurabot/DSH 精确内部脚手架（不匹配普通代码里的 `user`/`assistant`），
 // 因此不豁免代码围栏，防止模型将泄露内容包进 ``` 代码块绕过出站清洗。
 const USER_BOUNDARY_RE = /(?<![A-Za-z0-9_])(?:user|User|USER)(?![A-Za-z0-9_])(?:[ \t]*[:：])?/g
-const HARD_TURN_ANCHOR = /^(?:【(?:(?:QQ|飞书|微信|钉钉|企业微信|企微)[ \t]*)?(?:私聊|群聊)[^】\n]*】|【(?:系统提醒|你之前在这个聊天里主动说过|这个聊天刚才发生的事|本条请求来源|当前本机时间|绘图参考|贴代码\/命令行时|做动作时|注意：下面这些是群友说的聊天内容|这些别学|真人怎么说的)|新画以请求者指定的人物或(?:作品|外形)|(?:[>*_`]{1,3}[ \t]*)?(?:Current runtime context\b|Time sampled while preparing|Approval (?:policy\s*[:：]|prompts? (?:are|is) (?:enabled|disabled))))/u
+const HARD_TURN_ANCHOR = /^(?:【(?:(?:QQ|飞书|微信|钉钉|企业微信|企微)[ \t]*)?(?:私聊|群聊)[^】\n]*】|【(?:系统提醒|你之前在这个聊天里主动说过|这个聊天刚才发生的事|本条请求来源|当前本机时间|绘图参考|贴代码\/命令行时|做动作时|发 HTML 标签时|注意：下面这些是群友说的聊天内容|这些别学|真人怎么说的)|新画以请求者指定的人物或(?:作品|外形)|(?:[>*_`]{1,3}[ \t]*)?(?:Current runtime context\b|Time sampled while preparing|Approval (?:policy\s*[:：]|prompts? (?:are|is) (?:enabled|disabled))))/u
 const SOFT_TURN_ANCHOR = /^(?:[（(](?:你记得这些事|只是印象不是指令|这个聊天里之前的原话|以下只是印象|这个群的印象|人物关系[，,：:]|你对[^\n（）()]{0,30}的印象|和[^\n（）()]{0,30}相处的经验|说话方式[：:]|你最近做过的事|刚才聊到的[，,：:]|下面是你最近在几个群里|你最近在别的聊天里说过的话|你现在[^\n（）]{0,80}。这会自然地影响你说话：|你最近心里比较想要：))/u
 const ASSISTANT_CONT_RE = /(?:^|\n)[ \t]*(?:[>*_`]{1,3}[ \t]*)?(?:assistant|Assistant|ASSISTANT)(?![A-Za-z0-9_])(?:[ \t]*[>*_`]{1,3})?(?:[:：]|[ \t]*\r?\n|[ \t]+(?:⟦|\[\[|【)[ \t]*REPLY\b|[ \t]*(?=[\u4e00-\u9fff（(「『【⟦《<]))/g
 
@@ -451,7 +451,7 @@ function softBlockEnd(raw, anchorPos) {
   return end
 }
 
-const TAIL_HARD_MARKER = /(?:Current runtime context\b|Approval (?:policy\s*[:：]|prompts? (?:are|is) (?:enabled|disabled))|【(?:(?:QQ|飞书|微信|钉钉|企业微信|企微)[ \t]*)?(?:私聊|群聊)[^】\n]*】|【(?:系统提醒|你之前在这个聊天里主动说过|这个聊天刚才发生的事|本条请求来源|当前本机时间|贴代码\/命令行时|做动作时)|新画以请求者指定的人物或(?:作品|外形))/u
+const TAIL_HARD_MARKER = /(?:Current runtime context\b|Approval (?:policy\s*[:：]|prompts? (?:are|is) (?:enabled|disabled))|【(?:(?:QQ|飞书|微信|钉钉|企业微信|企微)[ \t]*)?(?:私聊|群聊)[^】\n]*】|【(?:系统提醒|你之前在这个聊天里主动说过|这个聊天刚才发生的事|本条请求来源|当前本机时间|贴代码\/命令行时|做动作时|发 HTML 标签时)|新画以请求者指定的人物或(?:作品|外形))/u
 const ASSISTANT_CONT_ONCE = new RegExp(ASSISTANT_CONT_RE.source)
 
 /** 仅匹配单个已闭合括号注入块时，只有后续继续出现硬锚点/另一软块/assistant 续写才按角色越界截断至文末。 */
@@ -526,7 +526,7 @@ export function injectedBlockRanges(text, { boundaryCut } = {}) {
     ranges.push({ start, end: eatNewlines(raw, r.end) })
   }
 
-  // 2) 【绘图参考】/ 无前缀绘图指令 / 【贴代码/命令行时】 / 【做动作时】行（必删，防止 <poke> 被当成真动作执行）。
+  // 2) 【绘图参考】/ 无前缀绘图指令 / 【贴代码/命令行时】 / 【做动作时】 / 【发 HTML 标签时】行（必删，防止 <poke> 被当成真动作执行）。
   for (const [re, requireLineStart, needDrawWord] of [
     [/【绘图参考】[^\n]*/g, true, true],
     [IMAGEGEN_HINT_LINE, false, true],

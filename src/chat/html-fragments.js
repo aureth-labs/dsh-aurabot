@@ -10,6 +10,7 @@
  *   - **落单**的开/闭标签（`</p>`、`你好</p>世界`、只写一半的 `<div>`）→ 剥；
  *   - `<br>` 是合法出站标记（`parseReply` 会转成换行），永远不剥；`</br>` 照剥；
  *   - ``` / ~~~ 围栏内一律不动（模型可能在教人写 HTML）；
+ *   - 行内反引号（`</div>`）内的 HTML 标签同样保留（<acp> 除外），下游 stripMarkdown 会去掉反引号还原字面量；
  *   - 剥完某行只剩块级标签（`<div><br></div>`、`</p></p>`）→ 整行删掉；
  *     行内标签（`<span>`、`<b>`）不算噪音，不陪葬。
  *
@@ -95,7 +96,7 @@ export function fenceRanges (text) {
  * 返回 `{ out, dropped }`，`dropped` 是相对行首的删除区间（供整条消息坐标映射用），
  * `out === ''` 且原行非空表示整行只剩标签、应当删掉。
  */
-export function stripLineTags (line) {
+export function stripLineTags (line, { exemptTags } = {}) {
   const tags = []
   for (const m of line.matchAll(TAG_RE)) {
     const name = m[2].toLowerCase()
@@ -104,13 +105,23 @@ export function stripLineTags (line) {
   }
   if (!tags.length) return { out: line, dropped: [] }
 
+  // 行内反引号包裹的 HTML 标签视作主动引用的字面量，放行由下游 stripMarkdown 去掉反引号。
+  const inlineCodes = [...line.matchAll(/`[^`\n]+`/g)].map((m) => ({ start: m.index, end: m.index + m[0].length }))
+
   // 配对：`<br>` / `<br/>` 是合法出站标记，直接放行；`</br>` 这种落单闭标签照剥。
   const keep = new Set()
+  const exemptKeep = new Set()
   const stack = []
   for (const t of tags) {
     // ACP 标记是传输层包装，成对出现也没有任何「给人看」的语义：开了也不留、不压栈，
     // 于是开闭两个标签统统落进下面的 drop 列表（模型真会聊 `<div>内容</div>`，但绝不会聊 `<acp>`）。
     if (ALWAYS_DROP.has(t.name)) continue
+    if (inlineCodes.some((c) => t.start > c.start && t.end < c.end)
+      || (exemptTags && exemptTags.has(line.slice(t.start, t.end).toLowerCase()))) {
+      keep.add(t)
+      exemptKeep.add(t)
+      continue
+    }
     if (t.name === 'br') {
       if (!t.close) keep.add(t)
       continue
@@ -149,17 +160,46 @@ export function stripLineTags (line) {
     : out.replace(TAG_RE, (m0, _slash, name) =>
         BLOCK_NAMES.has(String(name).toLowerCase()) ? '' : m0,
       )
-  if (!visible.trim()) return { out: '', dropped, whole: true }
+  if (!exemptKeep.size && !visible.trim()) return { out: '', dropped, whole: true }
   return { out, dropped }
 }
 
+/**
+ * 收集本轮被代码围栏或行内反引号主动包裹的 HTML 块级标签字面量（小写，排除 ALWAYS_DROP）。
+ * 供下游 parseReply() 剥掉反引号后的二次出站清洗继续放行。
+ */
+export function collectExemptHtmlTags (text) {
+  const raw = String(text || '')
+  const out = new Set()
+  const addFrom = (seg) => {
+    for (const m of seg.matchAll(TAG_RE)) {
+      const name = m[2].toLowerCase()
+      if (!BLOCK_NAMES.has(name) || ALWAYS_DROP.has(name)) continue
+      out.add(m[0].toLowerCase())
+    }
+  }
+  const fences = fenceRanges(raw)
+  let last = 0
+  const scanOutside = (end) => {
+    if (end <= last) return
+    const chunk = raw.slice(last, end)
+    for (const m of chunk.matchAll(/`[^`\n]+`/g)) addFrom(m[0])
+  }
+  for (const f of fences) {
+    scanOutside(f.start)
+    addFrom(raw.slice(f.start, f.end))
+    last = f.end
+  }
+  scanOutside(raw.length)
+  return out
+}
 /**
  * 清洗整段文本，返回 `{ value, cuts }`：
  *   - `value`：清洗后的文本；
  *   - `cuts`：原文坐标下的删除区间（含被整行删掉的换行），
  *     供 `cleanOutboundSegments()` 把结果映射回原消息的分段。
  */
-export function stripHtmlFragments (text) {
+export function stripHtmlFragments (text, opts = {}) {
   const raw = String(text || '')
   if (!raw) return { value: raw, cuts: [] }
   const fences = fenceRanges(raw)
@@ -168,7 +208,7 @@ export function stripHtmlFragments (text) {
   let last = 0
   const flush = (end) => {
     if (end <= last) return
-    const piece = cleanChunk(raw.slice(last, end), last, raw.length, cuts)
+    const piece = cleanChunk(raw.slice(last, end), last, raw.length, cuts, opts)
     pieces.push(piece)
   }
   for (const f of fences) {
@@ -181,13 +221,13 @@ export function stripHtmlFragments (text) {
 }
 
 /** 处理围栏外的一段文本：逐行剥标签，整行删时连换行和相邻空行一起剪。 */
-function cleanChunk (chunk, base, total, cuts) {
+function cleanChunk (chunk, base, total, cuts, opts) {
   const from = cuts.length
   const lines = chunk.split('\n')
   const spans = []
   let pos = base
   for (const line of lines) {
-    spans.push({ start: pos, end: pos + line.length, line, ...stripLineTags(line) })
+    spans.push({ start: pos, end: pos + line.length, line, ...stripLineTags(line, opts) })
     pos += line.length + 1
   }
   for (let i = 0; i < spans.length; i++) {
@@ -216,4 +256,12 @@ function cleanChunk (chunk, base, total, cuts) {
     last = c.end
   }
   return out + chunk.slice(last)
+}
+
+/**
+ * 注入给模型的出站清洗豁免提醒（由 runtime-context 无条件注入，不动人格文件）。
+ * 老会话重启后也能立即看到；行内反引号包住的 HTML 标签会被豁免并在发出去时去掉反引号。
+ */
+export function htmlTagLiteralInstruction () {
+  return '【发 HTML 标签时】故意发单个 HTML 标签字面量请用行内反引号包住（例如 `</div>`），发出去时反引号会自动去掉，否则会被出站清洗删掉。'
 }
