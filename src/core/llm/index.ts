@@ -107,6 +107,9 @@ export async function modelReasoning(
   return value
 }
 
+/** 思考档从低到高的顺序；所选档位模型没有时，按此顺序向下兼容。 */
+const EFFORT_FALLBACK_ORDER = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+
 export async function pickReasoningEffort(dsh, provider, model, want) {
   const llm = dsh.llm || dsh.get('llm')
   const canProbe = Boolean(llm && typeof llm.resolveModelInfo === 'function')
@@ -117,6 +120,11 @@ export async function pickReasoningEffort(dsh, provider, model, want) {
   }
   const w = String(want || '')
   if (w && r.efforts.includes(w)) return w
+  // 模型没有所选思考档时，向下取最接近的一档（例如最高 max → xhigh）
+  const start = EFFORT_FALLBACK_ORDER.indexOf(w)
+  for (let i = start - 1; i >= 0; i--) {
+    if (r.efforts.includes(EFFORT_FALLBACK_ORDER[i])) return EFFORT_FALLBACK_ORDER[i]
+  }
   return r.default && r.efforts.includes(r.default) ? r.default : undefined
 }
 

@@ -106,7 +106,7 @@ test('查不到能力（适配器报错）也当作不支持', async () => {
   assert.equal('reasoningEffort' in calls[0], false)
 })
 
-test('支持的模型：按能力取值，越界就退回模型默认', async () => {
+test('支持的模型：按能力取值，没有所选档位时向下兼容', async () => {
   clearReasoningCache()
   const { dsh } = fakeDsh({
     reasoning: { efforts: [{ id: 'low' }, { id: 'high' }], defaultEffort: 'high' },
@@ -116,8 +116,21 @@ test('支持的模型：按能力取值，越界就退回模型默认', async ()
     default: 'high',
   })
   assert.equal(await pickReasoningEffort(dsh, 'p', 'm', 'low'), 'low', '想要的档位支持就用')
-  assert.equal(await pickReasoningEffort(dsh, 'p', 'm', 'max'), 'high', '不支持的档位退回模型默认')
+  assert.equal(await pickReasoningEffort(dsh, 'p', 'm', 'max'), 'high', '不支持的档位向下兼容到最接近的可用档')
   assert.equal(await pickReasoningEffort(dsh, 'p', 'm', ''), 'high', '没指定就用模型默认')
+})
+
+test('支持的模型：没有所选档位时向下兼容到下一档', async () => {
+  clearReasoningCache()
+  const { dsh } = fakeDsh({
+    reasoning: {
+      efforts: [{ id: 'off' }, { id: 'low' }, { id: 'high' }, { id: 'xhigh' }],
+      defaultEffort: 'off',
+    },
+  })
+  assert.equal(await pickReasoningEffort(dsh, 'p', 'm', 'max'), 'xhigh', '最高 max 不存在时取下一档 xhigh')
+  assert.equal(await pickReasoningEffort(dsh, 'p', 'm', 'high'), 'high', '存在的档位照常使用')
+  assert.equal(await pickReasoningEffort(dsh, 'p', 'm', ''), 'off', '没指定档位仍用模型默认')
 })
 
 test('支持的模型：askModel 会把档位传下去', async () => {
