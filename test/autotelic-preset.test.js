@@ -1,5 +1,5 @@
 // 自驱引擎 P0.2~0.4：后台会话点名 preset（chat.presetId）。
-// 口径（docs/AUTOTELIC-PLAN.md §3 P0 / §4.2）：
+// 生效条件：
 // - 只有主人开了 ext.autotelic.presetIdOverride 才生效（默认关，行为完全不变）；
 // - noTools 永远压过 presetId；
 // - level 判定与 presetFor 都不动（system 会话不许拿到主人专属工具）；

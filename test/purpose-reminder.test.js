@@ -1,5 +1,5 @@
 // 她的小闹钟（P2b 迁 purpose）：设定、上限、到点触发、失败重试、手动关闭、旧数据兼容读。
-// 方案 docs/SPEAKUP-INTO-PURPOSE-PLAN.md §2.2-A / §7.1 P2b；场景照旧 speakup-reminder.test.js 改写为 purpose 入口。
+// 沿用 speakup-reminder.test.js 的场景，改用 purpose 入口。
 // 落盘测试 AURABOT_DATA_DIR 隔离；不引入新依赖。
 import { test, before, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'

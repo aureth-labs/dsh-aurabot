@@ -1,5 +1,4 @@
 // P1（speakup → purpose 迁移）配置翻转与播种的回归。
-// 方案：docs/SPEAKUP-INTO-PURPOSE-PLAN.md §3（配置迁移）/ §7.1（P1 用例清单）。
 // 覆盖五条验收：新装默认开、显式 false 不被洗回、老用户 speakUp.enabled=true 播种开、
 // 播种只发生一次、nudge 写读一致（双层 fallback）。
 // 播种用例走真实模块壳（src/modules/purpose/index.js）+ createModules 最小 harness；

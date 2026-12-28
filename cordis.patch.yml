@@ -267,7 +267,7 @@
             config:
               fetch: true
               searchTimeoutMs: 60000
-    # 自驱引擎专用：她自己的后台会话（system:autotelic*）用（docs/AUTOTELIC-PLAN.md §3 P0.1）。
+    # 自驱引擎专用，仅用于 system:autotelic* 后台会话。
     # 必须插在 preset-aurabot-social 之后：test/subagent-delegation.test.js 从 subagent 切到
     # 第一个 social，插前面会打挂那条切片断言。首期不给 bash / pwsh（lethal trifecta，§4.7 选 A）：
     # 只留 fs / fs-search / compaction，不带任何 QQ 社交工具。人格照 social（她还是她，只是换了手）。

@@ -1,7 +1,6 @@
 // 来源：本仓库自研（2026-11-03 主动发言出站策略）
 // 作用：验证 src/chat/outbound-policy.js 的档位语义、故障语义、因果分类、
 //       账本状态机与上限行为，以及 submit 的「落账 + 投递」完整链路。
-// 契约：设计稿 docs/OUTBOUND-POLICY-DESIGN.md §4/§6/§8。
 // 说明：被测文件零依赖（只 import node 内置），因此本测试也零依赖仓库其它模块。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

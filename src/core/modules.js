@@ -164,7 +164,7 @@ export function rewriteImports(code, fromKey, keep = new Set()) {
  * @param {string} o.version     插件版本
  * @param {object[]} o.builtins  内置模块定义（按启动顺序）
  */
-// ── 出站治理（主动发言策略的模块侧接线，见 docs/OUTBOUND-POLICY-DESIGN.md / CONTRACT §5）──
+// ── 出站治理（主动发言策略的模块侧接线）──
 // 第一道判定放在**模块包装层**：模块的每次发送都带上宿主绑定的 moduleId 去问策略，
 // 放行才真的调 hub；hub 侧的 setOutboundGuard 是第二道保险（覆盖任何绕过包装层的直调）。
 // 未注入服务（core.outbound 缺失：旧环境 / 纯测试）时全部返回放行 —— 完全惰性、零开销。
@@ -710,7 +710,7 @@ export function createModules({ ctx, core, getConfig, setConfig, logger, version
       ask: writable('ask', (opts) => core.ask(typeof opts === 'string' ? { text: opts, module: id } : { ...opts, module: id })),
       think: writable('think', (prompt, opts = {}) => core.hub.runSystemTurn(`ext-${id}`, opts.title || def.name || id, String(prompt), opts)),
       onebot: writable('onebot', (action, params, opts) => core.onebot.call(action, params, opts)),
-      // 出站治理面（主动发言策略，见 docs/OUTBOUND-POLICY-DESIGN.md）。
+      // 出站治理面（主动发言策略）。
       // 宿主注入 core.outbound 才有；旧环境/纯测试下 available=false，模块据此降级，
       // 绝不因此抛错。moduleId 由宿主闭包绑定，模块无法伪造他人身份。
       proactive: {
