@@ -216,6 +216,7 @@ export function createAppPlugins(
     getConfig,
     connections: configuredConnections,
     getMessageStats: messageCounts.snapshot,
+    getVoiceFailure: messaging.recentVoiceFailure,
     mods: app.mods,
     coreIsReady: () => app.panelCoreReady,
     http,

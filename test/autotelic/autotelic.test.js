@@ -3,7 +3,7 @@ import { normalize } from '../../src/core/config/index.ts'
 import { schemaDefaults, schemaToSettings } from '../../src/core/config/shape/schema.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, mkdirSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAuditor } from '../../packages/modules/autotelic/impl/observe/audit.ts'
@@ -75,6 +75,93 @@ async function collectEmotions(t, snapshots) {
   }
   return observe.list({ source: 'emotion' })
 }
+
+function journalFixture(t, time, settings = {}) {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(time).getTime() })
+  const routes = {}
+  const ctx = contextFor(tmpDir(t, 'journal'), routes)
+  ctx.config = settings
+  ctx.server.query = req => req
+  let heartbeat, book
+  ctx.setInterval = (fn, ms) => { if (ms === 60_000) heartbeat = fn }
+  const start = () => { book = apply(ctx, ctx.config).getBook() }
+  start()
+  return {
+    ctx, start,
+    beat: async () => { await heartbeat(); return routes['/autotelic/journal']() },
+    day: date => routes['/autotelic/day']({ date }),
+    add(title, status = 'done') {
+      const { task } = book.addTask({ title, reason: '按观察立项' })
+      if (status !== 'active') book.close(task.id, status, '测试')
+    },
+  }
+}
+
+test('#848 旧配置通过实际心跳写每日复盘，凌晨回看昨晚的任务，重载不覆盖原文', async t => {
+  const f = journalFixture(t, '2026-12-31T21:00:00')
+  f.add('未结束的任务', 'active')
+  f.add('已完成任务')
+  f.add('未能完成', 'blocked')
+  assert.equal((await f.beat()).daily.length, 0)
+  f.add('尝试失败', 'failed')
+  mkdirSync(f.ctx.dataDir('audit'), { recursive: true })
+  writeFileSync(f.ctx.dataDir('audit', '2026-12-31.jsonl'),
+    ['tool/call', 'tool/result', 'autotelic/review'].map(kind =>
+      JSON.stringify({ kind, at: new Date().toISOString() })).join('\n'))
+  const j = await f.beat()
+  assert.equal(j.daily.length, 1)
+  assert.match(j.daily[0].text, /已完成任务.*办成/)
+  assert.match(j.daily[0].text, /未能完成.*卡住/)
+  assert.match(j.daily[0].text, /尝试失败.*失败/)
+  assert.match(j.daily[0].text, /1 次工具调用/)
+  assert.equal(j.dreams.length, 0)
+  assert.equal((await f.day('2026-12-31')).daily, j.daily[0].text)
+  writeFileSync(f.ctx.dataDir('daily', '2026-12-31.md'), '用户修订的原文')
+  t.mock.timers.tick(6 * 3600_000)
+  f.start()
+  const next = await f.beat()
+  assert.deepEqual(next.daily, [{ day: '2026-12-31', text: '用户修订的原文' }])
+  assert.equal(next.dreams[0].day, '2027-01-01')
+  assert.match(next.dreams[0].text, /未能完成/)
+  assert.match(next.dreams[0].text, /已完成任务/)
+  assert.equal((await f.day('2027-01-01')).dream, next.dreams[0].text)
+  assert.deepEqual(await f.beat(), next)
+})
+
+test('#848 自定义时间按本地日期计算，跨夜做梦只写一次，无活动不开空页', async t => {
+  const settings = normalize({ ext: { autotelic: {
+    '': { dailyReviewHour: 22, minBatchForReview: 5, dreamFrom: '23:30', dreamTo: '01:30' },
+    dailyReviewHour: 21,
+  } } }).ext.autotelic
+  assert.equal(settings.dailyReviewHour, 21)
+  assert.equal(settings.minBatchForReview, 5)
+  const f = journalFixture(t, '2026-12-30T20:30:00', { ...schemaDefaults(config), ...settings })
+  f.add('回访进展')
+  assert.equal((await f.beat()).daily.length, 0)
+  t.mock.timers.tick(3 * 3600_000)
+  const j = await f.beat()
+  assert.equal(j.daily[0].day, '2026-12-30')
+  assert.equal(j.dreams[0].day, '2026-12-30')
+  t.mock.timers.tick(3600_000)
+  assert.deepEqual(await f.beat(), j)
+  t.mock.timers.tick(24 * 3600_000)
+  assert.deepEqual(await f.beat(), j)
+})
+
+test('#848 昨天漏掉的记录可以补写，保留显式关闭的做梦时段，写失败后下次重试', async t => {
+  const f = journalFixture(t, '2026-12-30T22:50:00', { dreamFrom: '', dreamTo: '' })
+  f.add('昨晚完成')
+  t.mock.timers.tick(5 * 3600_000)
+  writeFileSync(f.ctx.dataDir('daily'), '模拟同名文件')
+  const error = await f.beat()
+  assert.match(error.error, /无法写入/)
+  assert.equal(error.daily.length, 0)
+  unlinkSync(f.ctx.dataDir('daily'))
+  const j = await f.beat()
+  assert.equal(j.error, '')
+  assert.equal(j.daily[0].day, '2026-12-30')
+  assert.equal(j.dreams.length, 0)
+})
 
 test('#831 首次心跳忽略已经衰减到阈值以下的情绪残值', async (t) => {
   const file = join(tmpDir(t, 'mood'), 'mood.json')

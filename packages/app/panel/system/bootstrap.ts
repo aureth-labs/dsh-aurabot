@@ -71,6 +71,7 @@ export function registerBootstrap({
   getConfig,
   connections,
   getMessageStats = undefined,
+  getVoiceFailure = undefined,
   mods,
   coreIsReady,
   http,
@@ -123,6 +124,7 @@ export function registerBootstrap({
       controls: controlsView(),
       connections: connectionsView(),
       stats: getMessageStats?.(),
+      voiceFailure: getVoiceFailure?.() ?? null,
     }
   })
   const { node, electron, chrome, v8, modules, napi, uv, openssl, icu } = process.versions

@@ -298,6 +298,7 @@ export function registerRoutes(deps: Record<string, any>) {
     ok: true,
     daily: journal.list('daily'),
     dreams: journal.list('dreams'),
+    error: deps.journalError?.() || '',
   }))
   ctx.server.get('/autotelic/day', async (req) => {
     const q = ctx.server.query(req)
@@ -305,7 +306,7 @@ export function registerRoutes(deps: Record<string, any>) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, message: '日期格式要 YYYY-MM-DD' }
     const audit = await readAuditDay(auditDir(), date)
     const dayTs = new Date(`${date}T00:00:00`).getTime()
-    const dayEnd = dayTs + 24 * 3600_000
+    const dayEnd = new Date(dayTs).setHours(24, 0, 0, 0)
     const inDay = (ts) => ts >= dayTs && ts < dayEnd
     const taskId = String(q.taskId || '').trim()
     const book = getBook()

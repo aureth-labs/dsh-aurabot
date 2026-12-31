@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { buildWav } from '../../src/core/message/media/wav.ts'
 
 let L
 let cfg
@@ -45,15 +46,16 @@ test('默认都关着；生成模板（带说明，不覆盖已有的）', () =>
   assert.equal(st.exists, true)
   assert.match(st.prompt, /README-本地接口\.md/)
   assert.match(st.prompt, /只改这一个脚本/)
+  assert.match(st.prompt, /测试 QQ 编码/)
+  assert.doesNotMatch(local.status().find(x => x.slot === 'image').prompt, /测试 QQ 编码/)
 })
 
 test('开关打开就接管；脚本改完不用重启；出错有记录', async () => {
   const local = L.createLocal({ getConfig: () => cfg, log })
   cfg.local.tts = true
-  writeFileSync(
-    local.pathOf('tts'),
-    'export default async ({ text, outDir }) => ({ file: outDir + "/a-" + text + ".wav" })',
-  )
+  writeFileSync(join(local.dir(), 'a-一.wav'), buildWav(new Int16Array(2400), 24000))
+  writeFileSync(local.pathOf('tts'),
+    'export default ({ text, outDir }) => ({ file: outDir + "/../a-" + text + ".wav" })')
   assert.equal(local.active('tts'), true)
   assert.match(L.fileOf(await local.call('tts', { text: '一' })), /a-一\.wav$/)
 
@@ -147,9 +149,11 @@ test('五种脚本存在即接管，可替换模板，修改后的文件不会�
     assert.equal(local.active(slot), false)
     local.template(slot)
     assert.equal(local.active(slot), true)
-    const source = 'export default () => "ok"'
+    const expected = slot === 'tts' ? join(local.dir(), 'ok.wav') : 'ok'
+    if (slot === 'tts') writeFileSync(expected, buildWav(new Int16Array(2400), 24000))
+    const source = 'export default () => ' + JSON.stringify(expected)
     const hash = local.install(slot, source)
-    assert.equal(await local.call(slot, {}), 'ok')
+    assert.equal(await local.call(slot, {}), expected)
     writeFileSync(local.pathOf(slot), '// 我改过的')
     assert.equal(local.remove(slot, hash).ok, false)
     assert.throws(() => local.install(slot, source), /已有其他/)

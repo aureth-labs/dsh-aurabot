@@ -83,11 +83,15 @@ export function toolTag(token) {
     return { key: 'thinking', closing: /^end/i.test(bare) }
   if (/^think(?:ing)?$/i.test(bare)) return { key: 'thinking', closing }
 
+  // 只在协议名后接受 :调用编号，保留 <at:123> 等聊天标签和普通冒号文本。
+  const colon = body.indexOf(':')
+  if (colon > 0 && /^\s*[a-z0-9][a-z0-9_-]{2,63}(?:\s*$|\s+[\w-]+\s*=)/i.test(body.slice(colon + 1))) {
+    const key = body.slice(0, colon).replace(/[\s_-]+/g, '').toLowerCase()
+    if (PROTO_NAMES.includes(key)) return { key, closing }
+  }
   const eq = body.indexOf('=')
-  const head = FULLWIDTH(eq >= 0 ? body.slice(0, eq) : body)
-    .replace(/[\s\u3000_:-]+/g, '')
-    .toLowerCase()
-  for (const name of [...PROTO_NAMES].sort((a, b) => b.length - a.length)) {
+  const head = (eq >= 0 ? body.slice(0, eq) : body).replace(/[\s_:-]+/g, '').toLowerCase()
+  for (const name of PROTO_NAMES) {
     if (!head.startsWith(name)) continue
     const rest = head.slice(name.length)
     if (!rest || PROTO_ATTRS.test(rest)) return { key: name, closing }

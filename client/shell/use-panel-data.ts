@@ -256,12 +256,13 @@ export function usePanelData(tab, toast) {
             : prev,
         )
       }
-      if (r.connections || r.stats) {
+      if (r.connections || r.stats || 'voiceFailure' in r) {
         setSt((prev) => {
           if (!prev) return prev
           return {
             ...prev,
             connections: r.connections ?? prev.connections,
+            voice: 'voiceFailure' in r ? { ...prev.voice, lastFailure: r.voiceFailure } : prev.voice,
             stats: r.stats ? { ...prev.stats, ...r.stats, errors: prev.stats?.errors ?? r.stats.errors } : prev.stats,
           }
         })

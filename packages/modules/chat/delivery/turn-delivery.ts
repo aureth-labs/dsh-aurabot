@@ -1,6 +1,7 @@
 import { recordStep } from '../../../../src/core/message/receipt.ts'
 import { stripGlimpses } from '../../../../src/chat/reply/format/glimpse.ts'
 import { reviewCategories } from '../../../../src/core/bot/review.ts'
+import { voiceFallbackText, voiceReasons } from '../../../../src/core/bot/voice-feedback.ts'
 import { isSharedRoom, roomOf, targetOfRoom } from '../../../../src/core/bot/room.ts'
 import { isOwnerRoom } from '../../../../src/core/config/owners.ts'
 import { permits } from '../../../../src/core/config/permissions.ts'
@@ -149,6 +150,7 @@ export function createTurnDelivery({
     const hasCodeBlock = /```|~~~/.test(text)
     const voiceCfg = cfg.voice
     const allowVoice = () => {
+      // 内置语音关闭后，当前分组仍可能有独立的社区渲染器。
       if (!deps.canRenderVoice) return voiceCfg.enabled
       return deps.canRenderVoice({ target: targetOfRoom(chatId), bot: deps.botOf?.() })
     }
@@ -310,6 +312,7 @@ export function createTurnDelivery({
           log.debug(`${chatId}：引用的编号 ${it.replyTo} 对不上，正常发`)
 
         const sentBefore = completeCount()
+        let voiceAsText = false
         if (it.kind === 'elements') {
           it.value = await sendReplyElements(
             chatId,
@@ -328,9 +331,17 @@ export function createTurnDelivery({
           await sendText(chatId, it.value, replyId, missedAt, undefined, textOptions)
         else if (it.kind === 'voice') {
           const asVoice = allowVoice()
-          if (asVoice) await sendVoice(chatId, it.value, replyId, opts)
-          else if (opts.voice && !/<voice[\s>/]/i.test(text))
-            await sendText(chatId, it.value, replyId, missedAt, undefined, textOptions)
+          if (asVoice) voiceAsText = !(await sendVoice(chatId, it.value, replyId, opts))
+          else {
+            voiceAsText = true
+            // 显式标签被过滤时不得把标签里的内容转发出去。仅保留旧工具的纯文字兜底。
+            const reason = voiceCfg.enabled === false ? '语音发送已关闭' : voiceReasons.unavailable
+            if (opts.voice && !/<voice[\s>/]/i.test(text))
+              await sendText(chatId, voiceFallbackText(it.value, 'unavailable'), replyId, missedAt, undefined, textOptions)
+            scope.voiceNotice = reason + (completeCount() > sentBefore ? '，已改发文字' : '，语音未发送')
+            scope.textChanged = true
+            if (!opts.simulate) log.warn(scope.voiceNotice)
+          }
 
           const next = items[i + 1]
           if (
@@ -359,7 +370,7 @@ export function createTurnDelivery({
           if (selected?.uid) interacted.add(String(selected.uid))
           if ((it.kind === 'text' || it.kind === 'voice') && String(it.value || '').trim())
             sentTexts.push(it.value)
-          sentItems.push(it)
+          sentItems.push(voiceAsText ? { kind: 'text', value: scope.bubbles?.at(-1) ?? it.value } : it)
         }
         if (outputScope.getStore().review) break
         if (i < items.length - 1 && !opts.simulate)
@@ -370,6 +381,14 @@ export function createTurnDelivery({
     }).finally(finishDelivery)
     if (isDisposed()) return
     if (opts.replyToken?.superseded && !sentItems.length) return { silent: true }
+    if (scope.voiceNotice && !scope.review && !opts.simulate && !opts.replyToken?.superseded) {
+      recordStep(token, scope.voiceNotice)
+      deps.reportVoice?.(scope.voiceNotice)
+      if (opts.modelReply && !opts.interim) {
+        deps.recordReview?.(chatId, '上一条语音的投递结果为「' + scope.voiceNotice +
+          '」。不要声称对方收到了语音，不要自动重发。', true)
+      }
+    }
     if (scope.review && !opts.simulate) {
       recordStep(token, '输出审查拦截')
       const category = Object.hasOwn(reviewCategories, scope.review) ? reviewCategories[scope.review] : '敏感内容'
@@ -400,6 +419,7 @@ export function createTurnDelivery({
     const receipt = {
       sentTypes: [...scope.sentTypes],
       queuedTypes: [...scope.queuedTypes],
+      ...(scope.voiceNotice && { voiceNotice: scope.voiceNotice }),
       ...(scope.partialCount && { partial: true }),
     }
     if (failures.length && !sentItems.length)
@@ -482,7 +502,7 @@ export function createTurnDelivery({
 
     noteTurnActivity(chatId, sentItems)
     if (said)
-      onActivity?.({ kind: 'out', chatId, reply: said, rawReply: scope.review || scope.partialCount ? said : rawReply, userText: opts.userText || '',
+      onActivity?.({ kind: 'out', chatId, reply: said, rawReply: scope.review || scope.partialCount || scope.voiceNotice ? said : rawReply, userText: opts.userText || '',
         impressionSource: !failures.length && !opts.interim && !opts.simulate ? opts.impressionSource : undefined })
     return {
       missedAt,

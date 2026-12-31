@@ -108,7 +108,7 @@ export async function breezeSynth(text, c: BreezeSynthOptions = {}) {
       signal: AbortSignal.timeout(timeout),
     })
   } catch (error) {
-    throw new Error(`Breeze 连不上（${base}）：${error.message}`)
+    throw new Error('Breeze 连不上，请检查服务地址和网络连接')
   }
   if (!r.ok) {
     await r.body?.cancel().catch(() => {})
@@ -124,8 +124,8 @@ export async function breezeSynth(text, c: BreezeSynthOptions = {}) {
   }
   const type = r.headers.get('content-type') || ''
   if (!/^audio\//i.test(type)) {
-    const detail = (await r.text().catch(() => '')).slice(0, 160)
-    throw new Error(`Breeze 没返回音频（content-type=${type || '空'}）：${detail}`)
+    await r.body?.cancel().catch(() => {})
+    throw new Error('Breeze 没返回音频，请核对服务地址和音色 ID')
   }
   const buf = Buffer.from(await r.arrayBuffer())
   if (buf.length < 400) throw new Error('Breeze 返回的音频太短：' + buf.length + ' 字节')

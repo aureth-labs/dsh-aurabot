@@ -27,6 +27,7 @@ export function createHubDelivery({
     recordReview: chatLog.recordReview,
     botOf,
     canRenderVoice: tts?.canRender,
+    reportVoice: tts?.reportFailure,
     authorityOf: (scope, message) => services?.('session-authority')?.read(scope, message),
     getConfig,
     log,

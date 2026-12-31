@@ -1,12 +1,14 @@
 import type { RecordResolver } from './voice.ts'
 import { OneBotBot } from './bot.ts'
 import { createOneBotClient } from './client.ts'
+import { createPrivateRecovery } from './private-recovery.ts'
 import { startOneBotHeartbeat, type GatewayEvent } from './heartbeat.ts'
 import type { VoiceResolver } from '../../../../../src/core/message/element/voice-element.ts'
 
 interface ConnectionOptions {
   id?: string
   heartbeatSeconds?: number
+  recoverPrivateMessages?: boolean
   expandForwards?: boolean
   imageByPath?: boolean
   endpoint(): { httpUrl: string; wsUrl: string; httpToken: string; wsToken: string }
@@ -52,7 +54,8 @@ export function createOneBotConnection(options: ConnectionOptions) {
       return
     }
     heartbeat?.observe(event)
-    options.onEvent(event)
+    if (recovery) recovery.receive(event)
+    else options.onEvent(event)
   }
 
   const client = createOneBotClient({
@@ -74,6 +77,7 @@ export function createOneBotConnection(options: ConnectionOptions) {
         void verify(current).catch((error) => options.log.warn('处理登录事件失败', error))
       } else {
         const wasVerified = verified
+        if (wasVerified) recovery?.offline()
         verified = false
         login = { uin: '', nickname: '', at: login.at }
         bot.markOffline(state)
@@ -82,6 +86,9 @@ export function createOneBotConnection(options: ConnectionOptions) {
       options.onState(state, detail)
     },
   })
+  const recovery = options.recoverPrivateMessages === true
+    ? createPrivateRecovery(client, event => options.onEvent(event), options.log)
+    : undefined
   const bot = new OneBotBot({
     id: options.id,
     expandForwards: options.expandForwards,
@@ -147,6 +154,7 @@ export function createOneBotConnection(options: ConnectionOptions) {
     bot.setSelfId(uin, info.nickname)
     bot.markOnline()
     void bot.discoverNativeActions().catch((error) => options.log.debug(String(error)))
+    recovery?.online(uin)
     options.onOnline(bot)
     for (const event of pending.splice(0)) {
       if (current !== generation) return

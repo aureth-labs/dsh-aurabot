@@ -15,8 +15,10 @@ import {
   useField,
 } from '../../../../client/core/ui/ui.ts'
 import { useTaskList } from './TaskList.tsx'
+import { JOURNAL_DEFAULTS } from '../journal-settings.ts'
 
 const AUTOTELIC_DEFAULTS = {
+  ...JOURNAL_DEFAULTS,
   enabled: true,
   presetIdOverride: false,
   awakeFrom: 8,
@@ -46,15 +48,8 @@ function Autotelic({ st, draft, setDraft, toast, go }) {
         else setS(null)
       })
       .catch(() => setS(null))
-  const loadJournal = () =>
-    get('/autotelic/journal')
-      .then((r) => {
-        if (r.ok) setJr(r)
-      })
-      .catch(() => {})
   useEffect(() => {
     load()
-    loadJournal()
     const t = setInterval(load, 15000)
     return () => {
       clearInterval(t)
@@ -100,6 +95,18 @@ function Autotelic({ st, draft, setDraft, toast, go }) {
     </span>
   )
   const enabled = (st.modules || []).some((m) => m.id === 'autotelic' && m.running)
+  useEffect(() => {
+    let current = true
+    get('/autotelic/journal')
+      .then(r => {
+        if (!r?.ok) throw Error()
+        if (current) setJr(r)
+      })
+      .catch(() => {
+        if (current) setJr({ error: '复盘记录暂时无法读取，请检查插件状态。' })
+      })
+    return () => { current = false }
+  }, [enabled, lastBeat?.at])
   const pills = !s
     ? [pill('', enabled ? '等待读取运行状态' : '已停用')]
     : [
@@ -125,21 +132,26 @@ function Autotelic({ st, draft, setDraft, toast, go }) {
   const jLine = (kind, d) => {
     const open = openDay === kind + d.day
     const head = (
-      <div
+      <button
+        type="button"
+        aria-expanded={open}
         className="meta"
-        style={{ cursor: 'pointer' }}
         onClick={() => setOpenDay(open ? null : kind + d.day)}
       >
         <b>{(kind === 'daily' ? '每日一页' : '做梦') + ' · ' + d.day}</b>{' '}
-        <span className="ab-muted ab-small">{open ? '▲ 收起' : '▼ 展开'}</span>
-      </div>
+        <span className="ab-muted ab-small">{open ? '收起' : '展开'}</span>
+      </button>
     )
     return (
       <div key={kind + d.day} className="ab-li">
         {head}
         {open ? (
-          <div className="body ab-small" style={{ whiteSpace: 'pre-wrap' }}>
-            {d.text}
+          <div className="body ab-small">
+            {d.text.split('\n').map((line, i) =>
+              /^#{1,3} /.test(line)
+                ? <strong key={i}>{line.replace(/^#{1,3} /, '')}</strong>
+                : line.trim() ? <div key={i}>{line.replace(/^- /, '• ')}</div> : null,
+            )}
           </div>
         ) : null}
       </div>
@@ -147,9 +159,9 @@ function Autotelic({ st, draft, setDraft, toast, go }) {
   }
   const jAll = jr
     ? [
-        ...(jr.daily || []).map((d) => jLine('daily', d)),
-        ...(jr.dreams || []).map((d) => jLine('dream', d)),
-      ]
+        ...(jr.daily || []).map(d => ({ kind: 'daily', ...d })),
+        ...(jr.dreams || []).map(d => ({ kind: 'dream', ...d })),
+      ].sort((a, b) => b.day.localeCompare(a.day)).map(d => jLine(d.kind, d))
     : null
 
   const A = 'ext.autotelic'
@@ -183,6 +195,8 @@ function Autotelic({ st, draft, setDraft, toast, go }) {
         <div className="ab-range">
           <input
             type="range"
+            aria-label={label}
+            style={{ '--ab-range-fill': Math.max(0, Math.min(100, (Number(dv(k)) - min) * 100 / (max - min))) + '%' } as React.CSSProperties}
             min={min}
             max={max}
             step={step}
@@ -192,6 +206,7 @@ function Autotelic({ st, draft, setDraft, toast, go }) {
           <FieldControl
             className="ab-input"
             type="number"
+            aria-label={label}
             min={min}
             max={max}
             step={step}
@@ -402,14 +417,30 @@ function Autotelic({ st, draft, setDraft, toast, go }) {
       </Card>
       <Card
         title="复盘与做梦"
-        desc="每日一页必有一段「今天没敢说的」（段落在，内容不约束）；真实性靠账本对账。点条目展开全文。"
+        desc="根据任务账本在本地整理，每天各写一次。没有近期活动时跳过，不额外调用模型。"
       >
+        <details>
+          <summary className="ab-muted ab-small" style={{ cursor: 'pointer' }}>复盘与做梦时间</summary>
+          {NumRow({ label: '每日复盘', hint: '到点后整理当天的任务', k: 'dailyReviewHour', min: 0, max: 23, suffix: '点' })}
+          {NumRow({ label: '提前复盘', hint: '当天结束的任务达到这个数量即可提前记录', k: 'minBatchForReview', min: 1, max: 40, suffix: '件' })}
+          <Row label="做梦时段" hint="可跨午夜，留空或设为相同时间可关闭。">
+            <div className="ab-flex" style={{ flexWrap: 'wrap', gap: 6 }}>
+              {['dreamFrom', 'dreamTo'].map((k, i) => (
+                <BoundField key={k} path={A + '.' + k} draft={draft} setDraft={setDraft}>
+                  <FieldControl className="ab-input" type="time" aria-label={i ? '做梦结束时间' : '做梦开始时间'}
+                    value={dv(k)} onChange={e => ap({ [k]: e.target.value })} />
+                </BoundField>
+              ))}
+            </div>
+          </Row>
+        </details>
+        {jr?.error && <div className="ab-note warn" role="status">{jr.error}</div>}
         {!jr ? (
           <Empty icon="⏳" text="加载中…" />
         ) : jAll && jAll.length ? (
-          <div className="ab-list">{jAll}</div>
-        ) : (
-          <Empty icon="🌙" text="还没有复盘。攒够几件完结、或到了每日一页的点儿，她会自己写。" />
+          <div className="ab-list ab-plan-journal">{jAll}</div>
+        ) : jr.error ? null : (
+          <Empty icon="🌙" text="还没有复盘。达到任务数量或复盘时间后会在这里展示。" />
         )}
       </Card>
       {dayModal}

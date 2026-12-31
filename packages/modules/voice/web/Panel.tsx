@@ -1,4 +1,4 @@
-import { VoicePreview } from './VoicePreview.tsx'
+import { VoicePreview, ScriptVoiceCheck } from './VoicePreview.tsx'
 import React, { useState } from '../../../../client/core/ui/react.ts'
 import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
 import { post } from '../../../../client/core/api/api.ts'
@@ -10,6 +10,7 @@ import styles from './panel.css'
 
 function Voice({ st, draft, setDraft, toast, reload, go, extensions = [], runtimeHint = '' }) {
   const f = useField(draft, setDraft)
+  const scriptActive = st.voice?.scriptActive
   const voiceDirty =
     Boolean(st && st.config) && JSON.stringify(draft.voice) !== JSON.stringify(st.config.voice)
   const [txt, setTxt] = useState(
@@ -86,9 +87,16 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [], runtim
       <Card
         title="说话（文字转语音）"
         right={f.sw('voice.enabled', { title: '允许发送语音' })}
-        desc="选择供应商并调整音色。保存后，新的设置将用于聊天。"
+        desc={scriptActive ? '下方的供应商设置和试听不会改变当前的聊天语音。' : '选择供应商并调整音色。保存后，新的设置将用于聊天。'}
       >
-        {voiceDirty ? <div className="ab-note">有未保存的改动，聊天仍使用之前的声音。</div> : null}
+        {voiceDirty && !scriptActive ? <div className="ab-note">有未保存的改动，聊天仍使用之前的声音。</div> : null}
+        {st.voice?.lastFailure && (
+          <div className="ab-note warn" role="status">
+            最近一次异常 · {new Date(st.voice.lastFailure.at).toLocaleTimeString()} · {st.voice.lastFailure.message}
+            {' '}<Btn small onClick={() => go('logs')}>查看日志</Btn>
+          </div>
+        )}
+        {scriptActive && <ScriptVoiceCheck />}
         <Row label="选择供应商">
           <BoundField
             path="voice.engine"
@@ -144,7 +152,7 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [], runtim
             <VoiceKeyPool key={'pool:' + poolId} id={poolId} draft={draft} setDraft={setDraft} />
           </div>
         ) : null}
-        <Row className="ab-voice-preview-row" label="试听" hint={runtimeHint || '试听当前设置，不会发到聊天中。'}>
+        <Row className="ab-voice-preview-row" label="试听" hint={runtimeHint || '试听只验证合成。QQ 发送还需转码并取得回执，部分音频格式需要 FFmpeg。'}>
           <div className="voice-preview-input">
             <FieldControl
               className="ab-input"
@@ -164,20 +172,20 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [], runtim
                   if (!r.ok) throw Error(r.message || '试听失败')
                   setSrc('data:' + r.mime + ';base64,' + r.data)
                 } catch (error) {
-                  toast(String(error.message || error))
+                  toast(String(error.message || error), 'err')
                 } finally {
                   setBusy(false)
                 }
               }}
             >
-              {busy ? '正在生成…' : '播放试听'}
+              {busy ? '正在生成…' : scriptActive ? '试听供应商' : '播放试听'}
             </Btn>
           </div>
         </Row>
         {src && <VoicePreview src={src} start={start} />}
       </Card>
       <Card title="什么时候发语音" collapsible>
-        <Row label="短回复变语音的概率" hint="设为 0% 时，普通文字回复不会转成语音。模型仍可用 <voice> 标签主动发送语音。">{f.percent('voice.autoChance')}</Row>
+        <Row label="短回复变语音的概率" hint="设为 0% 时，普通文字不会自动转语音。模型仍可用 <voice> 请求语音，实际发送结果以平台回执为准。">{f.percent('voice.autoChance')}</Row>
         <Row label="多短算短回复">
           {f.range('voice.autoMaxChars', 10, 200, 5, (v) => v + ' 字')}
         </Row>

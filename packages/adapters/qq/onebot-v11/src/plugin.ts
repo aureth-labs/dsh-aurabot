@@ -20,9 +20,9 @@ export const config = createOneBotSchema()
 
 export function apply(ctx: PluginContext, config: Config) {
   if (config.connectionMode === 'notrainmeow') {
-    const { selfId, expandForwards, imageTransport, heartbeatSeconds } = config
+    const { selfId, expandForwards, imageTransport, heartbeatSeconds, recoverPrivateMessages } = config
     if (!selfId?.trim()) throw Error('请填写本机 QQ 号')
-    return applyOneBotAdapter(ctx, { selfId, expandForwards, imageTransport, heartbeatSeconds }, {
+    return applyOneBotAdapter(ctx, { selfId, expandForwards, imageTransport, heartbeatSeconds, recoverPrivateMessages }, {
       adapterName: name,
       mode: 'notrainmeow',
       probeOffline: probeLocalQQ,

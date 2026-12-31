@@ -19,11 +19,19 @@ test('沙盒聊天在发送前审查之后才调用内置渲染器，语音条�
   const bytes = buildWav(new Int16Array(3200).fill(55), 16000)
   const server = createServer((req, res) => {
     calls.push(new URL(req.url, 'http://localhost').searchParams.get('text'))
+    if (calls.length > 1) {
+      res.writeHead(503, { 'Content-Type': 'text/plain' })
+      return res.end('secret/token /internal/path')
+    }
     res.writeHead(200, { 'Content-Type': 'audio/wav' })
     res.end(bytes)
   })
   let answer = '<message><voice>测试语音</voice></message>'
-  const fake = createFakeDsh({ brain: async () => answer })
+  const prompts = []
+  const fake = createFakeDsh({ brain: async ({ inputText, ctxText }) => {
+    prompts.push(inputText + '\n' + ctxText)
+    return answer
+  } })
   t.after(() => {
     fake.dispose()
     server.close()
@@ -113,4 +121,31 @@ test('沙盒聊天在发送前审查之后才调用内置渲染器，语音条�
   assert.match(sent[1].content, /保留这句/)
   assert.doesNotMatch(sent[1].content, /禁止透出原文|voice|assets/)
   assert.deepEqual(calls, ['审查后的语音'])
+
+  await change({ type: 'move', id: tree.instances.find(row => row.moduleId === 'voice').id, groupId: tree.rootId })
+  const send = async (text, count) => {
+    const response = await fetch(state.url + '/_sandbox/send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'group', channelId: 'room', userId: '10001', userName: '小林',
+        text: '@' + self.name + ' ' + text }),
+    })
+    assert.ok(response.ok)
+    for (let i = 0; i < 180 && sent.length < count; i++) {
+      await delay(75)
+      sent = (await view()).messages.filter(m => m.direction === 'out')
+    }
+    assert.equal(sent.length, count, fake.logs.slice(-8).join('\n'))
+  }
+  answer = '<message><voice>听得到吗</voice></message>'
+  await send('试试合成失败', 3)
+  assert.match(sent[2].content, /审查后的语音.*语音合成失败，已改发文字/s)
+  assert.doesNotMatch(sent[2].content, /听得到吗|secret|internal|assets/)
+  const panel = await (await fake.call('/state')).json()
+  assert.match(panel.voice.lastFailure.message, /语音.*已改发文字/)
+  assert.deepEqual((await (await fake.call('/panel/pulse')).json()).voiceFailure, panel.voice.lastFailure)
+  assert.doesNotMatch(JSON.stringify(panel.voice.lastFailure), /secret|internal|审查后的语音/)
+  answer = '<message>我再检查一下</message>'
+  await send('刚才只收到文字', 4)
+  assert.match(prompts.at(-1), /已改发文字/)
+  assert.deepEqual(calls, ['审查后的语音', '审查后的语音'])
 })

@@ -17,6 +17,7 @@ import { prepareQQVoice, qqVoiceData } from '../../packages/adapters/qq/voice.ts
 import { QQOfficialBot } from '../../packages/adapters/qq/qq-official/src/bot.ts'
 import { recordFile } from '../../packages/adapters/qq/onebot-v11/src/voice.ts'
 import { OneBotBot } from '../../packages/adapters/qq/onebot-v11/src/bot.ts'
+import { isDefiniteFailure } from '../../src/core/bot/delivery.ts'
 
 test('独立 QQ 和 OneBot 包的 SILK Worker 可运行，托管网关不携带 Worker', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'aurabot-codec-'))
@@ -32,6 +33,31 @@ test('独立 QQ 和 OneBot 包的 SILK Worker 可运行，托管网关不携带 
     })
     const [result] = await once(worker, 'message')
     assert.equal(Buffer.from(result.data).toString('ascii', 1, 10), '#!SILK_V3')
+  }
+})
+
+test('非原生音频缺少 FFmpeg 时，内置和外接 OneBot 与官方 QQ 都在提交前返回转码原因', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'aurabot-missing-ffmpeg-'))
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }))
+  const ctx = {
+    root: { config: {} }, scope: createPluginScope(new AbortController().signal),
+    tempDir: name => join(dir, name),
+  }
+  const voice = h.voice('base64://' + Buffer.from('ID3-audio').toString('base64'))
+  const submit = () => assert.fail('文件还未准备好，绝不能向 QQ 发送')
+  const bots = [
+    ...['external', 'notrainmeow'].map(mode => new OneBotBot({
+      selfId: '1', isConnected: () => true, call: submit,
+      recordFile: (source, release) => recordFile(ctx, source, mode, release),
+    })),
+    new QQOfficialBot({ api: { request: submit }, voiceData: source => qqVoiceData(ctx, source) }),
+  ]
+  for (const bot of bots) {
+    bot.markOnline()
+    for (const send of ['sendMessage', 'sendPrivateMessage']) {
+      await assert.rejects(bot[send]('2', [voice], { replyTo: '1' }),
+        e => isDefiniteFailure(e) && e.voiceReason === 'ffmpeg')
+    }
   }
 })
 
@@ -59,6 +85,11 @@ test('真实音频编码、缓存、私聊和群语音上传以及 OneBot 的录
   const silk = await readFile(output)
   assert.equal(silk[0], 2)
   assert.equal(silk.toString('ascii', 1, 10), '#!SILK_V3')
+  const standard = join(dir, 'standard.silk')
+  await writeFile(standard, Buffer.concat([silk.subarray(1), Buffer.from([255, 255])]))
+  assert.deepEqual(await readFile(await codec.transfer(standard)), silk)
+  await writeFile(standard, silk.subarray(1, -1))
+  await assert.rejects(codec.transfer(standard), /帧不完整/)
   assert.equal(typeof codec, 'object')
   assert.equal(codec.isWav(wav), true)
   assert.equal(codec.getWavFileInfo(wav).fmt.sampleRate, 24000)

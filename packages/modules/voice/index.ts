@@ -73,6 +73,7 @@ export function asPcmWav(
 
 import { mergeFromPanel, normalize } from '../../../src/core/config/index.ts'
 import { findFfmpeg } from '../../../src/core/message/media/img.ts'
+import { renderVoiceFallback } from '../../../src/core/bot/send-events.ts'
 
 type AsPcmWavOptions = Partial<Record<'platform' | 'findFfmpegFn' | 'runFn', any>>
 type SpeakOptions = { useLocal?: boolean; bot?: BotRef; preview?: boolean }
@@ -80,7 +81,7 @@ type SpeakOptions = { useLocal?: boolean; bot?: BotRef; preview?: boolean }
 export const reusable = true
 export const name = '语音'
 export const usage =
-  '选择语音合成服务和音色，测试试听效果。没有匹配的渲染器时，语音块及其内容将被跳过。'
+  '模型写出 <voice> 表示请求语音。合成或发送明确失败时会提示并改发文字。未确认送达时不重复发送。没有匹配的语音服务时跳过语音内容。'
 
 export const version = '1.0.0'
 
@@ -148,7 +149,7 @@ export function apply(ctx, config) {
       const bot = session?.target ?? session?.bot
       const { file } = await speak(text, { bot })
       return 'base64://' + (await readFile(file)).toString('base64')
-    }, ctx.logger),
+    }, ctx.logger, renderVoiceFallback),
   )
 
   registerPanel(ctx, readVoiceConfig, speak, secondary, python)
@@ -165,7 +166,7 @@ export function apply(ctx, config) {
     edgeInstalled,
     checkService: () => configured(),
     async testService() {
-      const { file } = await speak('你好，今天晴天。')
+      const { file } = await speak('你好，今天晴天。', undefined, { preview: true })
       if (!readFileSync(file).length) throw Error('没有收到合成的语音')
     },
   }
@@ -189,7 +190,7 @@ function registerPanel(ctx, readVoiceConfig, speak, secondary, python) {
     const voice = voiceFromBody(body)
     const { file, engine } = await speak(String(body.text || '你好呀，我是大肥鱼'), voice, {
       useLocal: false,
-      preview: volcano || voice.engine === 'volcano',
+      preview: volcano || voice.engine === 'volcano' || voice.engine === 'breeze',
     })
     return {
       ok: true,
@@ -199,7 +200,13 @@ function registerPanel(ctx, readVoiceConfig, speak, secondary, python) {
     }
   }
 
-  ctx.server.post('/voice/test', async (req) => previewVoice(await http.body(req)))
+  ctx.server.post('/voice/test', async (req) => {
+    try {
+      return await previewVoice(await http.body(req))
+    } catch (error) {
+      return { ok: false, message: error.message || '语音试听失败' }
+    }
+  })
   ctx.server.post('/voice/volcano-preview', async (req) => {
     const b = await http.body(req)
     const volcano: Record<string, unknown> = {}

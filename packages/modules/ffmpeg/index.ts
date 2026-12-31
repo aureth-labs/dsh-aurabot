@@ -36,7 +36,9 @@ export function apply(ctx: PluginContext) {
       }: { timeoutMs?: number; signal?: AbortSignal; cwd?: string } = {},
     ) {
       const file = path()
-      if (!file) throw Error('未找到 FFmpeg，请在服务插件里安装或指定路径')
+      if (!file) throw Object.assign(Error('未找到 FFmpeg，请在服务插件里安装或指定路径'), {
+        code: 'FFMPEG_NOT_FOUND',
+      })
       if (!Array.isArray(args) || args.some((arg) => typeof arg !== 'string'))
         throw Error('FFmpeg 参数应为字符串数组')
       return ctx.scope.run(

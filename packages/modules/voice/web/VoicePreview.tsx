@@ -1,6 +1,34 @@
 import React, { useState } from '../../../../client/core/ui/react.ts'
 import { FlowNumber } from '../../../../client/core/ui/CountText.tsx'
 import { MediaPlayer } from '../../../../client/core/ui/MediaPlayer.tsx'
+import { Btn, Row } from '../../../../client/core/ui/ui.ts'
+import { post } from '../../../../client/core/api/api.ts'
+
+export function ScriptVoiceCheck() {
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState(null as { ok: boolean; message: string } | null)
+  async function check() {
+    if (busy) return
+    setBusy(true)
+    setResult(null)
+    try {
+      const r = await post('/local/test', { slot: 'tts', qq: true })
+      setResult({ ok: !!r.ok, message: r.message || '测试失败，请查看日志' })
+    } catch {
+      setResult({ ok: false, message: '未收到测试结果，请检查控制台连接' })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <>
+    <Row label="聊天由 tts.mjs 接管" hint="脚本优先于下方供应商。测试会用示例短句调用脚本，不会发送消息。">
+      <div className="ab-flex">
+        <Btn small disabled={busy} onClick={check}>{busy ? '正在测试…' : '测试 QQ 编码'}</Btn>
+      </div>
+    </Row>
+    {result && <div className={result.ok ? 'ab-note' : 'ab-note warn'} role="status">{result.message}</div>}
+  </>
+}
 
 export function VoicePreview({ src, start }: { src: string; start: number }) {
   const [seconds, setSeconds] = useState('')

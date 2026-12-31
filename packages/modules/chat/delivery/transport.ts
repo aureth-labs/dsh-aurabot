@@ -3,6 +3,7 @@ import { activeCapture, failStore } from '../context/context.ts'
 import { roomOf } from '../../../../src/core/bot/room.ts'
 import { confirmedActions, messageIds, partialIds, sentIds as receiptIds } from '../../../../src/core/bot/receipts.ts'
 import { captureSentContent, withSendTarget } from '../../../../src/core/bot/send-events.ts'
+import { voiceReasons } from '../../../../src/core/bot/voice-feedback.ts'
 import { DeliveryError, isDefiniteFailure } from '../../../../src/core/bot/delivery.ts'
 
 type SendSegmentsOptions = Record<string, any>
@@ -181,7 +182,7 @@ export function createTransport({
     try {
       const reply = scope?.chatId === chatId && scope.incomingReply ? scope.replyToken : undefined
       if (reply) reply.sending = true
-      const { result: r, elements, review } = await captureSentContent<any>(botOf(), tgt.id, () =>
+      const { result: r, elements, review, voiceReason } = await captureSentContent<any>(botOf(), tgt.id, () =>
         transmit(
           tgt,
           message,
@@ -209,6 +210,12 @@ export function createTransport({
       if (scope?.chatId === chatId && scope.incomingReply && scope.replyToken)
         scope.replyToken.sent = true
       message = elements ?? message
+      // 语音渲染发生在发送前审查之后。收到编号只说明消息发出，类型要看实际元素。
+      opts.onVoiceReceipt?.(message.some(part => part.type === 'voice'), voiceReason)
+      if (voiceReason && !opts.onVoiceReceipt && scope?.chatId === chatId && !review) {
+        scope.voiceNotice = voiceReasons[voiceReason] + '，已改发文字'
+        scope.textChanged = true
+      }
       let rendered = ''
       if (scope?.chatId === chatId && !sensitive && scope.bubbles) {
         if (attempted !== textOf(message)) scope.textChanged = true

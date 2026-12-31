@@ -208,6 +208,16 @@ function AurabotPage() {
     } catch {}
     return true
   }
+  const lastVoiceAlert = useRef(undefined as number | undefined)
+  useEffect(() => {
+    if (!st?.voice) return
+    const failure = st.voice.lastFailure
+    const previous = lastVoiceAlert.current
+    lastVoiceAlert.current = failure?.at ?? 0
+    if (!failure || previous === undefined || previous >= failure.at) return
+    toast(failure.message, 'err', { label: '查看语音设置', run: () => go('voice') })
+  }, [st?.voice?.lastFailure?.at, Boolean(st?.voice)])
+
   const popRoute = useRef(null)
   popRoute.current = async (event) => {
     const destination = event.state?.aurabotRoute

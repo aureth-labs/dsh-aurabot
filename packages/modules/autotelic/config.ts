@@ -1,4 +1,5 @@
 import { Schema } from '../../../src/core/config/shape/schema.ts'
+import { JOURNAL_DEFAULTS } from './journal-settings.ts'
 
 export const config = Schema.object({
   awakeFrom: Schema.natural()
@@ -7,6 +8,10 @@ export const config = Schema.object({
     .title('醒着窗口 从（点）')
     .description('回味只排在醒着窗口内；安静时段连点火都只攒不触发'),
   awakeTo: Schema.natural().max(24).default(23).title('醒着窗口 到（点）'),
+  dailyReviewHour: Schema.natural().max(23).default(JOURNAL_DEFAULTS.dailyReviewHour).title('每日复盘时间（点）'),
+  minBatchForReview: Schema.natural().min(1).default(JOURNAL_DEFAULTS.minBatchForReview).title('提前复盘的任务数'),
+  dreamFrom: Schema.string().default(JOURNAL_DEFAULTS.dreamFrom).title('做梦开始时间'),
+  dreamTo: Schema.string().default(JOURNAL_DEFAULTS.dreamTo).title('做梦结束时间'),
   minIntervalMinutes: Schema.natural().min(5).max(2880).default(90).title('回味间隔下限（分钟）'),
   maxIntervalMinutes: Schema.natural()
     .min(5)

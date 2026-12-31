@@ -31,7 +31,9 @@
 
 ### tts.mjs
 - 参数：`{ text, outDir, log }`
-- 返回：音频文件路径（wav / mp3 / silk），或 `{ file }`
+- 写完音频文件后，返回本地路径或 `{ file }`。可以使用 WAV、MP3 或 SILK。遇到服务报错时请抛出异常，避免把 JSON 错误信息或网页保存成音频。
+- QQ 适配器会处理 SILK 编码。推荐使用 24 kHz 单声道 PCM16 WAV。MP3 等格式需要启用 FFmpeg。
+- 在「本地接口」点「测试 QQ 编码」可用示例短句检查脚本和转码，测试不会给联系人发消息。语音设置里的「试听供应商」只测试所选服务。
 
 ### image.mjs
 - 参数：`{ prompt, size, image?, images?, outDir, log }`（`size` 形如 `"1024x1024"`，`prompt` 已带上面板里的固定风格）

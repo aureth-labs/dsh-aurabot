@@ -67,7 +67,7 @@ test('支持语音的平台：<voice>文字</voice> 先合成成语音再发', a
   assert.equal(toText(sent[0].content), '听这句')
 })
 
-test('TTS 失败：语音降成文字，整条消息照发', async () => {
+test('TTS 失败时保留原文并在同一条消息中说明原因，不泄露异常内容', async () => {
   const { bot, sent } = fakeBot(['text', 'voice'])
   const wrapped = wrapAdapterBot(bot, {
     allowed: () => true,
@@ -78,7 +78,7 @@ test('TTS 失败：语音降成文字，整条消息照发', async () => {
   })
   await wrapped.sendMessage('c1', '<voice>念不出来</voice>')
   assert.equal(sent.length, 1)
-  assert.equal(toText(sent[0].content), '念不出来')
+  assert.equal(toText(sent[0].content), '念不出来\n（语音合成失败，已改发文字）')
 })
 
 test('未知标签整块丢掉，不把半截 XML 当文字发出去', async () => {

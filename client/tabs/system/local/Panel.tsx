@@ -71,7 +71,7 @@ function LocalApi({ draft, setDraft, toast }) {
               )}
               {x.last && (
                 <span className="ab-small">
-                  {'上次' + (x.last.ok ? '成功，' : '出错：') + x.last.message}
+                  {x.slot === 'tts' ? '上次脚本' : '上次'}{(x.last.ok ? '成功，' : '出错：') + x.last.message}
                 </span>
               )}
             </div>
@@ -90,7 +90,12 @@ function LocalApi({ draft, setDraft, toast }) {
               </Btn>
               {x.active && (x.slot === 'tts' || x.slot === 'image') && (
                 <Btn small disabled={!!busy} onClick={() => act('/local/test', x.slot, 'x')}>
-                  {busy === x.slot + 'x' ? '正在试…' : '试一下'}
+                  {busy === x.slot + 'x' ? '正在试…' : x.slot === 'tts' ? '测试合成' : '试一下'}
+                </Btn>
+              )}
+              {x.active && x.slot === 'tts' && (
+                <Btn small disabled={!!busy} onClick={() => act('/local/test', x.slot, 'q', { qq: true })}>
+                  {busy === x.slot + 'q' ? '测试中…' : '测试 QQ 编码'}
                 </Btn>
               )}
             </div>

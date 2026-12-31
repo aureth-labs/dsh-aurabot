@@ -201,7 +201,11 @@ export function createMessaging(environment: AppEnvironment) {
       labels: () => library()?.labels,
     }
   }
+  let voiceFailure: { at: number; message: string } | undefined
   const tts = {
+    reportFailure(message: string) {
+      voiceFailure = { at: Date.now(), message }
+    },
     canRender: input => app.mods?.hasRenderer('voice', input) ?? false,
     renderInTransport: () => true,
     speak: async (text, opts?) => {
@@ -308,6 +312,7 @@ export function createMessaging(environment: AppEnvironment) {
 
   return {
     messageCounts, directory, botProfiles, pairing, flushOutbox, botRegistry, adapterRegistry,
+    recentVoiceFailure: () => voiceFailure && Date.now() - voiceFailure.at < 30 * 60_000 ? voiceFailure : undefined,
     pipeline, dispatchInbound, closeQuoteHistory, local, mutes, listModels, use, generate, engines,
     contextUsage, http, outbound, wirePolicySources, deliverModule, attention,
   }

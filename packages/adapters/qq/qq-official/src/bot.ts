@@ -10,6 +10,7 @@ import type {
 import type { QQOpenApi } from './common/openapi.ts'
 import { Bot, BotStateError } from '../../../../../src/core/bot/index.ts'
 import { voiceUrl } from '../../../../../src/core/message/element/voice-element.ts'
+import { VoicePreparationError } from '../../../../../src/core/bot/voice-feedback.ts'
 import { MessageEncoder } from '../../../../../src/core/message/element/encoder.ts'
 import { readImageSource } from '../../../messaging.ts'
 import { mimeOf } from '../../../../../src/core/message/media/inspect.ts'
@@ -271,7 +272,9 @@ class QQOfficialMessageEncoder extends MessageEncoder {
         file_info = await this.upload(type, source)
       } catch (error) {
         if (type === 'image') throw error
-        this.attachmentError = error
+        this.attachmentError = error instanceof VoicePreparationError
+          ? error
+          : new VoicePreparationError('upload', error.message)
         this.log?.warn('官方 QQ 语音上传失败：' + error.message)
         return
       }

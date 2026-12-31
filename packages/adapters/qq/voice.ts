@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { fileLimitBytes } from '../../../src/core/message/media/limits.ts'
 import type { PluginContext } from '../../../src/types/plugin/ctx.ts'
 import { audioFormat } from '../../../src/core/message/media/audio-input.ts'
+import { VoicePreparationError } from '../../../src/core/bot/voice-feedback.ts'
 
 export type ReleaseFile = (remove: () => Promise<void>) => void
 
@@ -35,7 +36,12 @@ export async function prepareQQVoice(
     release(() => rm(file, { force: true, maxRetries: 3 }))
   }
   const { silkCodec } = await import('./silk/index.ts')
-  return silkCodec(ctx).transfer(file)
+  try {
+    return await silkCodec(ctx).transfer(file)
+  } catch (error) {
+    if (error instanceof VoicePreparationError) throw error
+    throw new VoicePreparationError('convert', error.message)
+  }
 }
 
 export async function qqVoiceData(ctx: PluginContext, source: string): Promise<string> {

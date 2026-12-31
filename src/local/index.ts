@@ -17,6 +17,8 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dataDir } from '../core/store/index.ts'
 import { selfName } from '../persona/personas.ts'
+import { checkScriptVoice, ScriptVoiceError } from './tts.ts'
+import { redact } from '../core/support/log/redact.ts'
 
 const TEMPLATES = fileURLToPath(new URL('./templates', import.meta.url))
 const README = 'README-本地接口.md'
@@ -218,17 +220,26 @@ export function createLocal({ getConfig, log }) {
           )
         }),
       ]).finally(() => clearTimeout(timer))
+      let output = result
+      if (slot === 'tts') {
+        const path = fileOf(result)
+        const file = await checkScriptVoice(path, getConfig())
+        if (file !== path) output = typeof result === 'string' ? file : { ...result, file }
+      }
       last[slot] = {
         ok: true,
         at: Date.now(),
         message: `用时 ${((Date.now() - t) / 1000).toFixed(1)} 秒`,
       }
-      return result
-    } catch (error) {
+      return output
+    } catch (cause) {
+      const error = slot === 'tts' && !(cause instanceof ScriptVoiceError)
+        ? new ScriptVoiceError('script', redact(cause?.message || cause))
+        : cause
       last[slot] = {
         ok: false,
         at: Date.now(),
-        message: String(error.message || error).slice(0, 300),
+        message: String(error?.message || error).slice(0, 300),
       }
 
       const say = typeof log.warn === 'function' ? log : log.child('local')
@@ -259,7 +270,10 @@ export function createLocal({ getConfig, log }) {
       `帮我修改 Aurabot（${selfName(getConfig())}）的本地接口脚本：${pathOf(slot)}\n` +
       `先读同一个文件夹里的「${README}」了解参数和返回值的约定，再把这个脚本改成调用我电脑上的${s.title}：\n` +
       `【这里写你用的是什么、地址、模型和关键参数，例如：${s.example}】\n` +
-      '只改这一个脚本，不要动插件本身的代码；改完告诉我怎么测试。'
+      '只改这一个脚本，不要动插件本身的代码。' +
+      (slot === 'tts'
+        ? '检查合成接口的实际响应，遇到错误页或 JSON 报错时抛出异常，写完音频再返回文件路径。可以直接返回 24 kHz 单声道 PCM16 WAV，QQ 适配器会负责转码。改完告诉我如何在「本地接口」测试 QQ 编码。'
+        : '改完告诉我怎么测试。')
     )
   }
 

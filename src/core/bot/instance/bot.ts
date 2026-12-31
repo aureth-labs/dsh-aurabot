@@ -4,6 +4,7 @@ import type { SendEvent } from '../send-events.ts'
 import type { BotLike, SendOptions } from '../../../types/adapter/bot.ts'
 import type { createSendEvents } from '../send-events.ts'
 import { blockedReceipt, collectSends, sentIds } from '../receipts.ts'
+import { renderVoiceFallback } from '../send-events.ts'
 import { isElement, normalize } from '../../message/element/element.ts'
 import {
   needsVoiceResolve,
@@ -41,7 +42,7 @@ export function wrapAdapterBot(bot: AdapterBot, options: WrapAdapterBotOptions):
     assertSendable()
     const rendered = options.transform ? await options.transform(nodes, wrapped, session) : nodes
     return needsVoiceResolve(rendered)
-      ? resolveVoice(rendered, supports('voice') ? options.speak : undefined)
+      ? resolveVoice(rendered, supports('voice') ? options.speak : undefined, undefined, renderVoiceFallback)
       : rendered
   }
 

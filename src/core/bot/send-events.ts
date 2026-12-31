@@ -9,6 +9,7 @@ import type { Target } from '../../types/core/target.ts'
 import type { SessionLike } from '../../types/core/session.ts'
 import type { Element } from '../../types/core/element.ts'
 import type { ReviewCategory } from './review.ts'
+import { synthesisFailure, voiceFallbackText, type VoiceReason } from './voice-feedback.ts'
 
 export interface SendEvent {
   bot: BotLike
@@ -47,12 +48,19 @@ export function knownChannel(bot: BotLike, id: string) {
   return conversations.get(bot)?.get(id)
 }
 
-type DeliveredContent = { bot: BotLike; id: string; elements?: Element[]; review?: ReviewCategory }
+type DeliveredContent = { bot: BotLike; id: string; elements?: Element[]; review?: ReviewCategory; voiceReason?: VoiceReason }
 const deliveryContent = new AsyncLocalStorage<DeliveredContent>()
+// 将失败阶段只关联到这一次发送。保留静态原因，不向消息元素写入异常或文件路径。
+export function renderVoiceFallback(text: string, error: unknown) {
+  const reason = synthesisFailure(error)
+  const record = deliveryContent.getStore()
+  if (record) record.voiceReason = reason
+  return voiceFallbackText(text, reason)
+}
 export async function captureSentContent<T>(bot: BotLike, id: string, send: () => Promise<T>) {
   const record: DeliveredContent = { bot, id }
   const result = await deliveryContent.run(record, send)
-  return { result, elements: record.elements, review: record.review }
+  return { result, elements: record.elements, review: record.review, voiceReason: record.voiceReason }
 }
 
 const current = new AsyncLocalStorage<SendContext>()

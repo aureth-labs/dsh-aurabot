@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url'
 import { createHub } from '../../helpers/hub.js'
 import { normalize } from '../../../src/core/config/index.ts'
 import { OneBotError } from '../../../packages/adapters/qq/onebot-v11/src/client.ts'
+import { VoicePreparationError } from '../../../src/core/bot/voice-feedback.ts'
+import { beginReceipt, readReceipt } from '../../../src/core/message/receipt.ts'
 
 function setup(t, failure, { ttsFailure = false, files = { enabled: true } } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'aurabot-send-fallback-'))
@@ -86,6 +88,8 @@ for (const [name, make] of [
     assert.equal(s.calls[0].params.message[0].type, 'record')
     assert.equal(result.failed, 1)
     assert.ok(result.errors[0])
+    assert.match(result.voiceNotice, /语音送达未确认/)
+    assert.deepEqual(result.sentTypes, [])
     assert.ok(s.logs.some((line) => line.includes('不再改发文字')))
   })
   test(`本机文件${name}：不改用 base64 重发`, async (t) => {
@@ -108,6 +112,8 @@ for (const [name, make] of [
       s.calls.map((c) => c.params.message[0].type),
       ['record', 'text'],
     )
+    assert.match(s.calls[1].params.message[0].data.text, /你好.*语音发送失败，已改发文字/s)
+    assert.deepEqual(result.sentTypes, ['text'])
     assert.equal(result.failed, 0)
   })
   test(`文件${name}：改用 base64`, async (t) => {
@@ -145,7 +151,32 @@ test('语音合成失败时仍然回落到文字', async (t) => {
   const result = await hub.deliver('private:1#qq/adapter-onebot', '<voice>你好</voice>')
   assert.equal(sent.length, 1)
   assert.equal(sent[0].message[0].type, 'text')
+  assert.match(sent[0].message[0].data.text, /语音合成失败，已改发文字/)
+  assert.equal(result.voiceNotice, '语音合成失败，已改发文字')
   assert.equal(result.failed, 0)
+})
+
+test('模型的 voice 在平台转码前失败时，提示实际阶段并将真实类型记入回执，不外发异常细节', async t => {
+  const s = setup(t, new VoicePreparationError('ffmpeg', 'secret/token D:/private'))
+  const token = {}, row = {}
+  beginReceipt(token, row)
+  const r = await s.hub.deliver('private:1#qq/adapter-onebot',
+    '<message><voice>你听得到吗</voice></message>', { modelReply: true, replyToken: token })
+  assert.deepEqual(s.calls.map(c => c.params.message[0].type), ['record', 'text'])
+  assert.deepEqual(r.sentTypes, ['text'])
+  assert.match(r.sent, /你听得到吗.*语音转码需要启用 FFmpeg，已改发文字/s)
+  assert.deepEqual(readReceipt(row).steps, [r.voiceNotice])
+  assert.doesNotMatch(r.sent + r.voiceNotice, /secret|token|private/)
+})
+
+test('未知送达状态不再发文字，提示中不包含网关错误原文', async t => {
+  const s = setup(t, new Error('timeout secret/token'))
+  const r = await s.hub.deliver('group:9#qq/adapter-onebot', '<message><voice>喂喂</voice></message>',
+    { modelReply: true })
+  assert.equal(s.calls.length, 1)
+  assert.equal(r.failed, 1)
+  assert.match(r.voiceNotice, /未确认/)
+  assert.doesNotMatch(r.voiceNotice, /secret|token/)
 })
 
 test('NotRainMeow 明确报上传前探测或解码失败时仅补一次文字，普通回执超时不补发', async (t) => {

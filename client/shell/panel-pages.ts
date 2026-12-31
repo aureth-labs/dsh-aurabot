@@ -231,7 +231,9 @@ export function resolvePanelPage({
   const contributions = curTab.instance
     ? pageMod?.instances?.find((row) => row.id === curTab.instance)
     : databaseContribution(pageMod, mods)
-  const notice = serviceNotice(contributions)
+  // 脚本接管时，这里的“本地检查”只针对下方的供应商，不能说明当前聊天语音的状态。
+  const notice = pageMod?.id === 'voice' && st.voice?.scriptActive && contributions?.serviceState === 'configured'
+    ? null : serviceNotice(contributions)
   const pageConnection =
     pageMod?.kind === 'adapter' &&
     st.connections?.find((row) => row.instanceId === curTab.id.slice(4))

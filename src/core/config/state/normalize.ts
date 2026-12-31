@@ -378,6 +378,14 @@ export function normalize(raw: RawConfig | null | undefined): AurabotConfig {
     m.useBuiltin = bool(m.useBuiltin, false)
   }
   if (!isObj(c.ext)) c.ext = {}
+  // 旧面板曾把作息写在 ext.autotelic[""]。在插件默认值覆盖前读取，显式的新值优先。
+  const planning = c.ext.autotelic
+  if (isObj(planning) && isObj(planning[''])) {
+    for (const key of ['dailyReviewHour', 'minBatchForReview', 'dreamFrom', 'dreamTo']) {
+      if (!Object.hasOwn(planning, key) && Object.hasOwn(planning[''], key))
+        planning[key] = planning[''][key]
+    }
+  }
   const satori = c.ext['adapter-satori']
   if (isObj(satori)) {
     const migrate = (settings, botId, inherited = '') => {

@@ -104,7 +104,11 @@ export function registerPanel(
       purpose: purposeOverview(),
       memory: { lastConsolidate: memory?.lastConsolidate?.() ?? 0 },
       avatar: avatarInfo(),
-      voice: { edgeInstalled: use('voice')?.edgeInstalled?.() ?? false },
+      voice: {
+        edgeInstalled: use('voice')?.edgeInstalled?.() ?? false,
+        scriptActive: local.active('tts'),
+        lastFailure: messaging.recentVoiceFailure(),
+      },
       ...(includeDiagnostics && { song: use('song')?.status?.() ?? null }),
       sessions: hub.sessions(),
       ...(includeDiagnostics && { chatInstanceSessions: engines.instanceSessions() }),
@@ -394,7 +398,7 @@ export function registerPanel(
     http, ctx, getConfig, workspaceList,
     busy: () => app.unloaded || versionBusy() || dataBusy() || app.backup?.restoreBusy?.(),
   })
-  registerLocalRoutes({ http, local, openFolder, getConfig })
+  registerLocalRoutes({ http, local, openFolder, getConfig, getFFmpeg: () => mods.services.get('ffmpeg') })
   registerContributors({ http, log })
   registerModuleRoutes({
     taskReady: () => canStartTasks(ctx.get?.('subagents') ?? ctx.subagents),

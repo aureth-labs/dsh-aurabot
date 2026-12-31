@@ -28,6 +28,7 @@ export async function resolveVoice(
   source: ElementSource,
   speak?: VoiceResolver,
   log?: { warn: (...args: any[]) => void },
+  fallback: (text: string, error: unknown) => string = text => text,
 ): Promise<Element[]> {
   const elements = normalize(source)
   const walk = async (list: Element[]): Promise<Element[]> => {
@@ -55,7 +56,7 @@ export async function resolveVoice(
       } catch (error) {
         if (error instanceof MissingVoiceRenderer) continue
         log?.warn(`语音没合成出来，这条改发文字：${String((error as Error)?.message ?? error)}`)
-        out.push({ type: 'text', attrs: { content: text } })
+        out.push({ type: 'text', attrs: { content: fallback(text, error) } })
       }
     }
     return out

@@ -18,6 +18,7 @@ import { fetchImage } from '../../../../../../src/core/net/index.ts'
 import { readImageSource } from '../../../../messaging.ts'
 import { acknowledged, actionReceipt, collectSends, partialDelivery } from '../../../../../../src/core/bot/receipts.ts'
 import { DeliveryError, isDefiniteFailure } from '../../../../../../src/core/bot/delivery.ts'
+import { renderVoiceFallback } from '../../../../../../src/core/bot/send-events.ts'
 import { planPokes, sendPoke } from './poke.ts'
 
 type Target = { group_id?: string; user_id?: string }
@@ -89,7 +90,7 @@ export class OneBotMessageEncoder extends MessageEncoder {
   protected async visit(element: Element) {
     const elements =
       this.speak && needsVoiceResolve([element])
-        ? await resolveVoice([element], this.speak, this.log)
+        ? await resolveVoice([element], this.speak, this.log, renderVoiceFallback)
         : [element]
     for (const segment of toOneBot(elements)) {
       try {
@@ -108,6 +109,7 @@ export class OneBotMessageEncoder extends MessageEncoder {
       await this.prepareSegment(segment)
     } catch (error) {
       this.signal?.throwIfAborted()
+      if (isDefiniteFailure(error)) throw error
       throw new DeliveryError(error.message, 'rejected')
     }
   }

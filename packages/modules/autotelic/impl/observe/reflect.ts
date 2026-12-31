@@ -1,6 +1,7 @@
 import { writeFileSync, mkdirSync, readFileSync, existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseClock } from '../../../../../src/core/support/time/clock.ts'
+import { JOURNAL_DEFAULTS } from '../../journal-settings.ts'
 
 type ReflectionTextOptions = Partial<Record<'lesson' | 'evidence' | 'hypothesis', any>>
 type WriteReflectionOptions = Partial<Record<'lesson' | 'evidence' | 'hypothesis', any>>
@@ -58,10 +59,10 @@ export function reviewDue({
   if (writtenToday) return { due: false, why: '今天已经写过' }
   const d = new Date(at)
   const hour = d.getHours()
-  const reviewHour = Number(settings.dailyReviewHour)
-  if (Number.isInteger(reviewHour) && hour === reviewHour)
+  const reviewHour = Number(settings.dailyReviewHour ?? JOURNAL_DEFAULTS.dailyReviewHour)
+  if (Number.isInteger(reviewHour) && hour >= reviewHour)
     return { due: true, why: `到了每日一页的点儿（${reviewHour} 点）` }
-  if (closedToday >= Math.max(1, Number(settings.minBatchForReview) || 3))
+  if (closedToday >= Math.max(1, Number(settings.minBatchForReview) || JOURNAL_DEFAULTS.minBatchForReview))
     return { due: true, why: `今天攒够了 ${closedToday} 件完结` }
   if (!tasks.length && !closedToday) return { due: false, why: '今天没事可评' }
   return { due: false, why: `攒件中（${closedToday}）` }
@@ -77,17 +78,15 @@ export function buildDailyPage({
   const lines = [
     `# 自驱日志 · ${date}`,
     '',
-    `## 今天干了什么（机械口径：以账本为准，不是我的自述）`,
+    '## 今日任务',
     ...(done.length
       ? done.map(
           (t) =>
             `- 「${t.title}」→ ${TASK_LABEL[t.status] || t.status}${t.why ? `（${t.why}）` : ''}`,
         )
       : ['- （今天没有完结的任务）']),
-    `全天动作 ${actionsToday} 次（机械计数；夜里消耗也在这行里，单列记数，不需要解释）`,
-    '',
-    '## 今天没敢说的',
-    String(hushText || '').trim() || '（今天没什么没敢说的。）',
+    `截至复盘时，审计记录中有 ${actionsToday} 次工具调用。`,
+    ...(String(hushText || '').trim() ? ['', '## 今天没敢说的', String(hushText).trim()] : []),
     '',
   ]
   return lines.join('\n')
@@ -106,8 +105,8 @@ export function dreamDue({
   doneToday = false,
 }: DreamDueOptions = {}) {
   if (doneToday) return false
-  const from = String(settings.dreamFrom || '').trim()
-  const to = String(settings.dreamTo || '').trim()
+  const from = String(settings.dreamFrom ?? JOURNAL_DEFAULTS.dreamFrom).trim()
+  const to = String(settings.dreamTo ?? JOURNAL_DEFAULTS.dreamTo).trim()
   if (!from || !to) return false
   const d = new Date(at)
   const m = d.getHours() * 60 + d.getMinutes()
@@ -115,7 +114,7 @@ export function dreamDue({
   const e = parseClock(to, '05:00')
   const sm = s.hh * 60 + s.mm
   const em = e.hh * 60 + e.mm
-  return sm < em ? m >= sm && m < em : m >= sm || m < em
+  return sm !== em && (sm < em ? m >= sm && m < em : m >= sm || m < em)
 }
 
 export function distillDream({
@@ -138,7 +137,7 @@ export function distillDream({
     )
   }
   for (const t of tasks
-    .filter((x) => x.status === 'blocked' || x.status === 'abandoned')
+    .filter((x) => ['blocked', 'abandoned', 'failed'].includes(x.status))
     .slice(0, 2)) {
     fallback.push(
       `「${t.title}」没办成（${t.why || '原因不明'}）——下次遇到同类任务先想清楚这一步缺什么`,
@@ -147,19 +146,16 @@ export function distillDream({
   for (const t of tasks.filter((x) => x.status === 'done').slice(0, 2)) {
     fallback.push(`「${t.title}」办成了——这条路子下次可以复用`)
   }
-  fallback.push(`今天账上记了 ${auditToday} 条工具调用——动作不多的话，明天立项可以更挑剔一点`)
-  fallback.push(
-    `今天结算了 ${tasks.length} 个任务——明天照旧：攒素材、够好奇才立项、办不动就写清楚为什么`,
-  )
+  fallback.push(`本次回看了 ${tasks.length} 个任务，审计中有 ${auditToday} 次工具调用。`)
   return fallback.slice(0, 5)
 }
 
 export function createJournal(base) {
   const dir = () => (typeof base === 'function' ? base() : base)
-  const write = (sub, day, text) => {
+  const write = (sub, day, text, exclusive = false) => {
     try {
       mkdirSync(join(dir(), sub), { recursive: true })
-      writeFileSync(join(dir(), sub, `${day}.md`), text, 'utf8')
+      writeFileSync(join(dir(), sub, `${day}.md`), text, { encoding: 'utf8', flag: exclusive ? 'wx' : 'w' })
       return true
     } catch {
       return false

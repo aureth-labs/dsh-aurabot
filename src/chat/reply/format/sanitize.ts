@@ -107,6 +107,8 @@ export const PROTO_NAMES = [
   'parameter',
   'parameters',
   'invoke',
+  'argkey',
+  'argvalue',
   'calls',
   'call',
   'prompt',
@@ -116,7 +118,7 @@ export const PROTO_NAMES = [
   'result',
   'observations',
   'observation',
-]
+].sort((a, b) => b.length - a.length)
 
 export function stripToolText(text) {
   const raw = String(text || '')

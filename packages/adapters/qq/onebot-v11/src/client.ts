@@ -114,8 +114,10 @@ export function createOneBotClient({
   const recentMessages = new Map()
 
   function duplicateMessage(data) {
-    const key = messageDedupeKey(data)
-    if (!key) return false
+    const id = messageDedupeKey(data)
+    if (!id) return false
+    // 此处先于登录账号核对，不应吞掉另一个账号发来的同号事件。
+    const key = String(data.self_id ?? '') + '|' + id
     const now = Date.now()
     const expiresAt = recentMessages.get(key)
     if (expiresAt && expiresAt > now) return true

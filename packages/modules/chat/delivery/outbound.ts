@@ -13,6 +13,7 @@ import { activeCapture, failStore } from '../context/context.ts'
 import { sharedRoomId, isSharedRoom, roomOf } from '../../../../src/core/bot/room.ts'
 import { acknowledged } from '../../../../src/core/bot/receipts.ts'
 import { isDefiniteFailure } from '../../../../src/core/bot/delivery.ts'
+import { synthesisFailure, voiceFallbackText, voiceReasons, voiceRejection, type VoiceReason } from '../../../../src/core/bot/voice-feedback.ts'
 
 type SendOptions = Record<string, any>
 type SendTextOptions = SendOptions
@@ -123,9 +124,23 @@ export function createOutbound(deps: OutboundDeps) {
   async function synthesize(chatId, body, replyId, opts: SendVoiceOptions) {
     body = cleanOutboundText(body, cleaningFor(chatId))
     if (!body.trim()) return false
-    const fallback = () =>
-      sendText(chatId, body, replyId, undefined, undefined, { literal: opts.modelReply })
-    if (botOf()?.supports('voice', roomOf(chatId)?.kind) === false) return acknowledged(await fallback())
+    const scope = outputScope.getStore()
+    const report = (message: string) => {
+      if (opts.simulate || isDisposed() || opts.replyToken?.superseded || scope?.review) return
+      log.warn(message)
+      if (scope?.chatId === chatId) {
+        scope.voiceNotice = message
+        scope.textChanged = true
+      }
+    }
+    const fallback = async (reason: VoiceReason) => {
+      const r = await sendText(chatId, voiceFallbackText(body, reason), replyId, undefined, undefined,
+        { literal: opts.modelReply })
+      const status = acknowledged(r) ? '已改发文字' : r?.queued ? '文字已排队，尚未送达' : '文字也未确认送达'
+      report(voiceReasons[reason] + '，' + status)
+      return false
+    }
+    if (botOf()?.supports('voice', roomOf(chatId)?.kind) === false) return fallback('unsupported')
     const renderOnSend = !activeCapture() && tts?.renderInTransport?.()
     if (!renderOnSend && !activeCapture() && typeof hooks?.beforeVoice === 'function') {
       try {
@@ -152,7 +167,7 @@ export function createOutbound(deps: OutboundDeps) {
     try {
       const split = splitSpeakable(body)
       extras = split.extras
-      if (!split.spoken) throw new Error('这条语音里只有表情/符号，没有能念的字')
+      if (!split.spoken) return fallback('empty')
       if (renderOnSend) {
         part = { type: 'voice', attrs: {}, children: [{ type: 'text', attrs: { content: split.spoken } }] }
       } else {
@@ -161,20 +176,31 @@ export function createOutbound(deps: OutboundDeps) {
         part = voicePart(readFileSync(voice.file).toString('base64'))
       }
     } catch (error) {
-      if (error instanceof MissingVoiceRenderer) return false
-      log.warn('语音没合成出来，改发文字：', error.message)
-      await fallback()
-      return false
+      if (error instanceof MissingVoiceRenderer) {
+        report(voiceReasons.unavailable + '，语音未发送')
+        return false
+      }
+      log.warn('语音合成失败：', error.message)
+      return fallback(synthesisFailure(error))
     }
     if (replyId) log.debug(`语音条单独发，不带引用和 @：${chatId}`)
     try {
+      let voiceSent = true
+      let reason: VoiceReason | undefined
       const r = await sendSegments(
         chatId,
         [part],
         renderOnSend ? '[语音]' : `[语音·${engine}] ${body.slice(0, 40)}`,
-        { throwOnError: true, spoken: body },
+        { throwOnError: true, spoken: body, onVoiceReceipt: (sent: boolean, failure?: VoiceReason) => {
+          voiceSent = sent
+          reason = failure
+        } },
       )
       if (acknowledged(r) || activeCapture()) {
+        if (!voiceSent) {
+          report(reason ? voiceReasons[reason] + '，已改发文字' : '语音未生成，已改发文字')
+          return false
+        }
         if (extras && voiceCfg.emojiSeparate !== false) {
           try {
             if (getConfig().enabled && !opts.simulate) await pause(1200)
@@ -189,19 +215,20 @@ export function createOutbound(deps: OutboundDeps) {
         }
         return true
       }
-      if (r?.queued) return false
+      if (r?.queued) {
+        report('语音等待补发，尚未确认送达')
+        return false
+      }
       const message = '语音没有发送'
-      log.warn(message)
-      failStore.getStore()?.push(message)
+      if (!scope?.review) {
+        report(message)
+        failStore.getStore()?.push(message)
+      }
       return false
     } catch (error) {
-      if (isDefiniteFailure(error)) {
-        log.warn('语音没发出去，改发文字：', error.message)
-        await fallback()
-      } else {
-        log.warn('语音发送结果不确定，不再改发文字：', error.message)
-        failStore.getStore()?.push(error.message)
-      }
+      if (isDefiniteFailure(error)) return fallback(voiceRejection(error))
+      report('语音送达未确认，不再改发文字，请先核对聊天记录')
+      failStore.getStore()?.push(error.message)
       return false
     }
   }

@@ -44,3 +44,29 @@
   padding-top: 8px;
   white-space: pre-wrap;
 }
+
+.ab-root .ab-plan-journal > .ab-li {
+  display: block;
+  padding: 0;
+}
+.ab-root .ab-plan-journal button.meta {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 4px;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: start;
+}
+.ab-root .ab-plan-journal .body {
+  display: grid;
+  gap: 5px;
+  padding: 0 4px 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}

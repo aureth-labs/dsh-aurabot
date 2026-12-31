@@ -10,6 +10,7 @@ import { check as constraintCheck, parseConstraintRules, rulesText as rulesTextO
 import { createPrefixCache } from './impl/feedback/prefix.ts'
 import { findFlipped, repressTakeover, takeoverView } from './impl/exec/takeover.ts'
 import { createJournal } from './impl/observe/reflect.ts'
+import { writeDueJournal } from './impl/observe/journal.ts'
 import { dataDir, writeJson } from '../../../src/core/store/index.ts'
 import { ownerRoom, isSandboxBot, isSandboxRoom } from '../../../src/core/config/owners.ts'
 import { personaDataDir, personaNow, currentPersonaText } from '../../../src/persona/personas.ts'
@@ -118,6 +119,7 @@ export function apply(ctx, config) {
   const prefixCache = createPrefixCache()
 
   const journal = createJournal(() => own())
+  let journalError = ''
 
   let igniteQueuedAt = 0
   function queueIgnite() {
@@ -357,6 +359,19 @@ export function apply(ctx, config) {
       }
 
       try {
+        const dir = own()
+        await writeDueJournal({
+          tasks: getBook().list(), settings: s, journal, auditDir: auditDir(), note,
+          active: () => ctx.scope?.isActive !== false && own() === dir,
+        })
+        journalError = ''
+      } catch (error) {
+        const message = error?.message || '复盘写入失败'
+        if (message !== journalError) log.warn?.('自主计划：', message)
+        journalError = message
+      }
+      if (ctx.scope?.isActive === false) return
+      try {
         const c = ctxOf()
         c.feedback.tick()
         scanOwnerReplies()
@@ -394,6 +409,7 @@ export function apply(ctx, config) {
     ctxOf,
     getBook,
     journal,
+    journalError: () => journalError,
     exec,
     schedule,
     oldSkills,

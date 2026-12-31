@@ -84,8 +84,9 @@ export function createChatLog(deps: ChatLogDeps) {
   const reviews = new Map<string, { at: number; text: string }>()
   const deliveryKey = (room: string, identity = deps.logIdentity?.()) =>
     JSON.stringify([room, identity?.selfId || '', identity?.personaId || ''])
-  function recordReview(room: string, text: string) {
+  function recordReview(room: string, text: string, onlyIfEmpty = false) {
     const key = deliveryKey(room)
+    if (onlyIfEmpty && pendingReview(room)) return
     reviews.delete(key)
     reviews.set(key, { at: Date.now(), text })
     if (reviews.size > 2048) reviews.delete(reviews.keys().next().value)

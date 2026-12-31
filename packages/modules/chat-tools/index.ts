@@ -459,7 +459,7 @@ export function apply(ctx, config) {
               const expectedVoice = voice === true || /<voice>/.test(body)
               const fallback =
                 expectedVoice && !sentTypes.includes('voice')
-                  ? '本次没有发出语音；若已发文字，不要称为语音成功。'
+                  ? '本次没有发出语音。' + (r.voiceNotice ? r.voiceNotice + '。' : '请以实际消息类型为准。')
                   : ''
               const mentions = r.missedAt?.length
                 ? `但 ${r.missedAt.map((n) => '@' + n).join('、')} 没对上群里的人，只是文字、对方收不到提醒；真 @ 需要 <at id="用户ID"/>。`
