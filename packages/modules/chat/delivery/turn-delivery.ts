@@ -454,6 +454,8 @@ export function createTurnDelivery({
     if (said)
       await logChat(chatId, 'bot', said, '', {
         interaction: [...interacted],
+        messageIds: scope.messageIds,
+        directChannelId: scope.directChannelId,
         deliveryChanged: Boolean(
           opts.own &&
             opts.modelReply &&

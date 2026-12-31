@@ -81,6 +81,9 @@ function importSessions(cfg, file: string, state: SessionMap) {
 }
 
 const cutoffCache = new Map<string, Record<string, number>>()
+// Multiple adapters read the same journal through different hubs. A rejected input
+// must disappear from their projections together, even if another hub read first.
+const rejectedCache = new Map<string, Record<string, RejectionRecord>>()
 
 export function createSessionStore({ getConfig, scope, instance, instanceUuid, acceptHistory }: CreateSessionStoreOptions) {
   const pnow = () => personaNow(getConfig())
@@ -106,6 +109,7 @@ export function createSessionStore({ getConfig, scope, instance, instanceUuid, a
       }
       checked = file
       cutoffCache.set(file, state.memoryCutoffs || {})
+      rejectedCache.set(file, state.rejected || {})
       return state
     } finally {
       lock.close()
@@ -159,18 +163,19 @@ export function createSessionStore({ getConfig, scope, instance, instanceUuid, a
     if (instance) key.push(instanceUuid || instance)
     return 'account:' + createHash('sha256').update(JSON.stringify(key)).digest('hex')
   }
-  let rejected: Map<string, RejectionRecord> | undefined
   const empty: RejectionRecord = { failures: 0, ids: [], evidence: [] }
   function rejection(chatId: string) {
-    rejected ??= new Map(Object.entries(map().rejected || {}))
-    return rejected.get(chatId) ?? empty
+    const file = mapFile()
+    if (!rejectedCache.has(file)) rejectedCache.set(file, map().rejected || {})
+    const rejected = rejectedCache.get(file)!
+    return Object.hasOwn(rejected, chatId) ? rejected[chatId] : empty
   }
   function excluded(chatId: string, id: unknown) {
     return !!id && rejection(chatId).ids.includes(String(id))
   }
   function rejectInput(chatId: string, key: string, batch: Batch) {
     let result: { sessionId: string; failures: number } | undefined
-    const current = updateMap((state) => {
+    updateMap((state) => {
       const entry = state.chats[chatId]
       if (!entry || sessionKey(entry.sessionId) !== key) return false
       const previous = state.rejected?.[chatId] ?? empty
@@ -181,18 +186,16 @@ export function createSessionStore({ getConfig, scope, instance, instanceUuid, a
       result = { sessionId: entry.sessionId, failures: next.failures }
       return true
     })
-    rejected = new Map(Object.entries(current.rejected || {}))
     return result
   }
   function accepted(chatId: string, key: string) {
     if (!rejection(chatId).failures) return
-    const current = updateMap((state) => {
+    updateMap((state) => {
       const record = state.rejected?.[chatId]
       if (!record?.failures || sessionKey(state.chats[chatId]?.sessionId) !== key) return false
       record.failures = 0
       return true
     })
-    rejected = new Map(Object.entries(current.rejected || {}))
   }
   function filterHistory(chatId, messages) {
     return messages.filter(

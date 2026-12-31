@@ -152,6 +152,8 @@ export interface BotLike {
   getUserList(guildId: string): Promise<GuildMember[]>
 
   getChannel(channelId: string, type?: Message['channelType']): Promise<Channel>
+  /** Resolve a known DM channel locally when an edit or deletion omits the peer's user ID. */
+  directUserId?(channelId: string): string | undefined
   getChannelList(guildId: string): Promise<Channel[]>
 
   getMessage(channelId: string, messageId: string): Promise<Message>

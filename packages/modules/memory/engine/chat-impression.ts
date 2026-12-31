@@ -1,5 +1,5 @@
 import { isSandboxRoom } from '../../../../src/core/config/owners.ts'
-import { sharedGroup, receivesGroupMemory, type SharingPolicy } from '../../../../src/chat/memory-sharing.ts'
+import { sharedGroup, receivesGroupMemory, sharesPersonaHistory, type SharingPolicy } from '../../../../src/chat/memory-sharing.ts'
 import { roomOf, sameRoomAccount, isSharedRoom } from '../../../../src/core/bot/room.ts'
 import { parseGlimpse } from '../../../../src/chat/reply/format/glimpse.ts'
 
@@ -56,6 +56,7 @@ export function groupNews(
   const dest = roomOf(destination)
   if (!dest || !self || !persona || !cfg.memory?.enabled || cfg.memory.chatImpression === false) return ''
   const owner = receivesGroupMemory(cfg, destination)
+  if (!owner && dest.kind === 'private' && sharesPersonaHistory(cfg)) return ''
   const now = Date.now()
   const exchange = !isSandboxRoom(destination) && chats?.[destination]?.shareTopics === true &&
     sharedGroup(cfg, destination, self, persona)

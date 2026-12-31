@@ -107,13 +107,30 @@ test('主人私聊群聊摘要：显式关闭，不会把群聊流水补进私�
   logs.set(day(new Date()), [groupLog('777', '小明', '今晚开黑打本', Date.now() - 60_000)])
   cfg.owners = [{ platform: 'qq', userId: '10000001' }]
   cfg.memory.sharing = 'off'
-  assert.equal(normalize({}).memory.sharing, 'owner', '仅主人私聊')
+  assert.equal(normalize({}).memory.sharing, 'all', '同一人格默认公开')
   assert.equal(normalize({}).memory.sharedLines, 24, '本地默认 24 行')
   const hint = mem.recallHint(
     { kind: 'private', userId: '10000001', chatId: 'private:10000001#qq/adapter-onebot' },
     '群里今晚在聊什么',
   )
   assert.doesNotMatch(hint, /群「测试群」/)
+})
+
+test('跨会话共享：新旧默认配置全部公开，显式关闭和仅主人私聊在再次保存后保持原选择', () => {
+  for (const [raw, expected] of [
+    [{}, 'all'],
+    [{ memory: { sharing: 'owner' } }, 'all'],
+    [{ memory: { sharing: false } }, 'off'],
+    [{ group: { ownerBrief: { enabled: false } } }, 'off'],
+    [{ group: { ownerBrief: { enabled: false } }, memory: { sharing: 'owner' } }, 'off'],
+    [{ group: { ownerBrief: { enabled: false } }, memory: { sharing: 'all' } }, 'all'],
+    [{ memory: { sharing: 'off' } }, 'off'],
+    [{ memory: { sharing: 'owner-only' } }, 'owner-only'],
+  ]) {
+    const cfg = normalize(raw)
+    assert.equal(cfg.memory.sharing, expected, JSON.stringify(raw))
+    assert.equal(normalize(JSON.parse(JSON.stringify(cfg))).memory.sharing, expected)
+  }
 })
 
 test('主人私聊群聊摘要：开启后只在主人问群相关时补最近群聊', () => {

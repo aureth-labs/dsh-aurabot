@@ -398,7 +398,7 @@ export function createHub({
     personBusy, memoryResetAt, filterHistory, media, groupBuf, groupEngaged, ENGAGE_MS, scenes,
     personaOf, hubBusy, isOwnedSession, turnState, resetSessions, getConfig, conversationArchive,
     logChat, arrivals, chatLog, refreshFriends, isFriend, localTranscribe, ensureWorkspace,
-    chatLogOf, forgetChatLog, noteSaid, chatLogDays, deleteChatLog, map, groupName, stats,
+    chatLogOf, forgetChatLog, markRecalled, noteSaid, chatLogDays, deleteChatLog, map, groupName, stats,
     activity, saidElsewhere, proactiveFromChatLog, groupNames,
   })
 }

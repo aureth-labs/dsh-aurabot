@@ -53,6 +53,7 @@ test('同一 OneBot 账号多开，分群隔离、重合群只回复一次并在
       selfId, wsUrl: mock.wsUrl, wsToken: mock.token, connectionMode: 'external',
     } })) } },
     chat: { seedHistory: true, maxInputWaitSec: 1 },
+    memory: { sharing: 'off' },
     conversationContext: { enabled: true }, merge: { enabled: false },
     group: { proactiveEnabled: false, engagedEnabled: false, interjectChance: 0 },
     stickers: { autoChance: 0, collect: false }, voice: { enabled: false },
@@ -131,4 +132,14 @@ test('同一 OneBot 账号多开，分群隔离、重合群只回复一次并在
   assert.doesNotMatch(next.userText + next.ctxText, /拒绝样本/)
   assert.equal(mock.sent('send_private_msg').length, 1)
   assert.equal(fake.turns.length, 10)
+  const cfg = app.getConfig()
+  app.setConfig({ ...cfg, memory: { ...cfg.memory, sharing: 'all' } })
+  say(778, 21, '刚才另一个群发生了什么')
+  await until(() => fake.turns.length === 11)
+  const publicTurn = fake.turns.at(-1)
+  assert.notEqual(publicTurn.sessionId, b.sessionId)
+  assert.match(publicTurn.userText, /回到正常话题|晴天出发/)
+  assert.doesNotMatch(publicTurn.userText, /拒绝样本|范围外/)
+  await until(() => sends().length === 7)
+  assert.equal(String(sends().at(-1).params.group_id), '778')
 })

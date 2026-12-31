@@ -35,13 +35,14 @@ export function platformNotice(event: string, payload: unknown, bot: BotLike, ex
   if (!extension && !resourceEvents.has(event)) return
   const source = record(payload)
   const data =
-    event === 'message-deleted' && source.messageId != null && source.channelId != null
+    (event === 'message-deleted' || event === 'message-updated') &&
+      source.messageId != null && source.channelId != null
       ? {
           ...source,
           user: source.user ?? (source.userId != null ? { id: source.userId } : undefined),
           operator: source.operator ?? (source.operatorId != null ? { id: source.operatorId } : undefined),
-          message: { id: source.messageId },
-          channel: { id: source.channelId, type: source.type === 'private' ? 1 : 0 },
+          message: { ...record(source.message), id: source.messageId },
+          channel: { ...record(source.channel), id: source.channelId, type: source.type === 'private' ? 1 : 0 },
         }
       : source
   const guildId = id(data.guild)
@@ -53,7 +54,7 @@ export function platformNotice(event: string, payload: unknown, bot: BotLike, ex
     selfId: bot.selfId,
     event,
     data,
-    type: privateChannel ? ('private' as const) : ('group' as const),
+    type: privateChannel ? ('private' as const) : source.type === 'channel' ? ('channel' as const) : ('group' as const),
     userId: id(data.user),
     guildId,
     channelId: id(data.channel),

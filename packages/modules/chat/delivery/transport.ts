@@ -1,7 +1,7 @@
 import { cleanOutboundSegments, capOutboundSegments, stripAcpLeak } from '../../../../src/chat/reply/index.ts'
 import { activeCapture, failStore } from '../context/context.ts'
 import { roomOf } from '../../../../src/core/bot/room.ts'
-import { confirmedActions, partialIds, sentIds as receiptIds } from '../../../../src/core/bot/receipts.ts'
+import { confirmedActions, messageIds, partialIds, sentIds as receiptIds } from '../../../../src/core/bot/receipts.ts'
 import { captureSentContent, withSendTarget } from '../../../../src/core/bot/send-events.ts'
 import { DeliveryError, isDefiniteFailure } from '../../../../src/core/bot/delivery.ts'
 
@@ -228,6 +228,8 @@ export function createTransport({
           .trim()
         if (rendered) scope.bubbles.push(rendered)
       }
+      if (scope?.chatId === chatId && tgt.kind === 'private')
+        scope.directChannelId ??= messageIds(ids)[0]?.channelId
       for (const sentId of ids) {
         if (scope?.chatId === chatId) {
           scope.messageIds?.push(String(sentId))
@@ -250,7 +252,7 @@ export function createTransport({
       settleOutbound(verdict, 'sent')
       if (opts.proactive) {
         try {
-          await noteProactive(chatId, message, opts)
+          await noteProactive(chatId, message, { ...opts, messageIds: ids })
         } catch {
           log.warn('消息已发送，记录主动发言失败')
         }

@@ -2,6 +2,7 @@ import { inRange, type AdapterRange } from '../core/bot/adapter-range.ts'
 import type { Target } from '../types/core/target.ts'
 import { roomOf, targetOfRoom } from '../core/bot/room.ts'
 import { isOwnerRoom, type Owner } from '../core/config/owners.ts'
+import { resolveSharing } from '../core/config/shape/sharing.ts'
 import { listMembership, type InboundAccess } from './inbound/filter/global-access.ts'
 type PersonaResolver = (target: Target, selfId: string, sender?: string) => string[]
 const routes = Symbol('memoryPersonaRoutes')
@@ -13,7 +14,7 @@ export type SharingPolicy = {
   inboundAccess?: InboundAccess
   canvasPluginPresetsV3?: boolean
   modules?: Record<string, { enabled?: boolean; removed?: boolean }>
-  memory?: { enabled?: boolean; chatImpression?: boolean; sharing?: string; sharedGroups?: string[] }
+  memory?: { enabled?: boolean; chatImpression?: boolean; sharing?: string; sharedGroups?: string[]; sharedLines?: number }
   group?: { ownerBrief?: { enabled?: boolean; groups?: string[] } }
   debug?: boolean
 }
@@ -50,7 +51,11 @@ export function authorizedGroup(
 }
 
 export function sharingMode(cfg: SharingPolicy) {
-  return cfg.memory?.sharing ?? (cfg.group?.ownerBrief?.enabled === false ? 'off' : 'owner')
+  return resolveSharing(cfg.memory?.sharing, cfg.group?.ownerBrief?.enabled)
+}
+
+export function sharesPersonaHistory(cfg: SharingPolicy) {
+  return memoryEnabled(cfg) === true && !cfg.debug && sharingMode(cfg) === 'all'
 }
 
 export function memoryEnabled(cfg: SharingPolicy) {

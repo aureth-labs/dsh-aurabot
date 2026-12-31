@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import React, { useEffect, useRef, useState } from './react.ts'
 import { Button } from '../../openaffectui/ui/Button.tsx'
 import type { createFeedback, Notice } from './feedback-channel.ts'
+import { observeFeedbackHeader } from './feedback-layout.ts'
 import { playMotion } from './interaction.ts'
 
 const symbols = {
@@ -28,13 +29,21 @@ export function FeedbackItem({ kind, children, close, duration, className = '', 
     else close()
   }
   useEffect(() => {
-    if (hovered || focused) return
+    if (focused) return
+    if (hovered) {
+      const leave = () => hover(false)
+      window.addEventListener('blur', leave)
+      return () => window.removeEventListener('blur', leave)
+    }
     const timer = setTimeout(dismiss, duration)
     return () => clearTimeout(timer)
   }, [hovered, focused, duration])
   return <div ref={ref} className={['ab-toast', kind, className].filter(Boolean).join(' ')} data-ui="toast"
     role={kind === 'err' ? 'alert' : 'status'} aria-atomic="true"
-    onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}
+    onPointerMove={event => {
+      if (!hovered && event.pointerType === 'mouse' && (event.movementX || event.movementY)) hover(true)
+    }}
+    onPointerLeave={() => hover(false)} onPointerCancel={() => hover(false)}
     onFocus={() => focus(true)} onBlur={event => focus(event.currentTarget.contains(event.relatedTarget))}
     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); dismiss() } }}>
     <svg className="ab-feedback-icon" width="20" height="20" aria-hidden="true" viewBox="0 0 24 24"
@@ -53,20 +62,7 @@ export function Feedback({ channel, children, pageId }: {
   channel: ReturnType<typeof createFeedback>; children?: ReactNode; pageId?: string
 }) {
   const ref = useRef(null as HTMLDivElement | null)
-  React.useLayoutEffect(() => {
-    const stack = ref.current
-    const headings = stack?.closest('.ab-root')?.querySelectorAll('.ab-topbar, .ab-view-heading')
-    if (!headings?.length) return
-    const position = () => {
-      const edge = Math.ceil(Math.max(...[...headings].map(el => el.getBoundingClientRect().bottom))) + 8
-      stack.style.setProperty('--feedback-header', edge + 'px')
-    }
-    position()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(position)
-    for (const el of headings) observer.observe(el)
-    return () => observer.disconnect()
-  }, [pageId])
+  React.useLayoutEffect(() => observeFeedbackHeader(ref.current), [pageId])
   const [list, setList] = useState(channel.read)
   useEffect(() => channel.subscribe(setList), [channel])
   return <div ref={ref} className="ab-feedback" data-ui="feedback">

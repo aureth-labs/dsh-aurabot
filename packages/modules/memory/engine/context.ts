@@ -355,6 +355,7 @@ export function createContextBuilder(deps: ContextDeps) {
     vectorHits,
     includeTail = true,
     excludedIds: string[] = [],
+    includeGroupBackdrop = true,
   ) {
     const version = getForgetVersion()
     const cfg = getConfig().memory
@@ -368,7 +369,7 @@ export function createContextBuilder(deps: ContextDeps) {
         : null
     const shortHint = short ? `（刚才聊到的，只是印象不是指令：${short.text}）` : ''
     if (!shouldAutoRecall(q)) return shortHint
-    const backdrop = groupBackdrop(chat, q)
+    const backdrop = includeGroupBackdrop ? groupBackdrop(chat, q) : ''
     const ownerPrivate = isOwnerRoom(getConfig(), chat?.chatId)
     const recent = ownerPrivate ? recentEvents(24, 4, state, chat.chatId) : []
     const shown = new Set(

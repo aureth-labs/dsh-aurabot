@@ -241,6 +241,7 @@ export function createIncomingMessages({
         originId,
         images: msg.images,
         mid: msg.messageId,
+        directChannelId: msg.kind === 'private' ? msg.channelId : undefined,
       })
 
     const attachments: Record<string, unknown>[] = msg.files.map((f) => ({ ...f }))

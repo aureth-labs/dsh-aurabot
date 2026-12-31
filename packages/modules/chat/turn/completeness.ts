@@ -11,6 +11,8 @@ import { fetchMarketBytes } from '../../../../src/core/module/market/transport.t
 
 const origin = 'https://github.com/aureth-labs/dsh-aurabot'
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const modelHash = '07b3b3fcfa3bed4f06cdf6acb0a0e31c1c5cc479c0347a40ed6856eca44347f9'
+const vocabHash = '45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c'
 
 async function modelAsset(name: string, sha: string, mirrors: GithubMirrorOptions) {
   const bundled = await readFile(join(ROOT, 'data', 'models', 'debouncer-small', name)).catch(
@@ -52,16 +54,8 @@ async function loadClassifier(mirrors: GithubMirrorOptions) {
   const ort = await import('onnxruntime-web/wasm')
   ort.env.wasm.numThreads = 1
   const [model, vocabulary] = await Promise.all([
-    modelAsset(
-      'model.onnx',
-      '07b3b3fcfa3bed4f06cdf6acb0a0e31c1c5cc479c0347a40ed6856eca44347f9',
-      mirrors,
-    ),
-    modelAsset(
-      'vocab.txt',
-      '45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c',
-      mirrors,
-    ),
+    modelAsset('model.onnx', modelHash, mirrors),
+    modelAsset('vocab.txt', vocabHash, mirrors),
   ])
   const tokenize = buildTokenizer(vocabulary.toString('utf8'))
   const session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] })
@@ -77,26 +71,34 @@ async function loadClassifier(mirrors: GithubMirrorOptions) {
   }
 }
 
-let loading: ReturnType<typeof loadClassifier> | undefined
-let retryAfter = 0
-
-let inference = Promise.resolve()
+// Hot reloads can overlap. Share the verified model and its serial inference
+// queue, but leave cancellation and the input text with the submitting turn.
+type ClassifierRuntime = {
+  loading?: ReturnType<typeof loadClassifier>
+  retryAfter: number
+  inference: Promise<void>
+}
+const key = Symbol.for('aurabot.chat.completeness.wasm.v1:' + modelHash + ':' + vocabHash)
+const runtime: ClassifierRuntime = ((globalThis as any)[key] ??= {
+  retryAfter: 0,
+  inference: Promise.resolve(),
+})
 
 export async function completionScore(
   text: string,
   current = () => true,
   mirrors: GithubMirrorOptions = {},
 ) {
-  if (Date.now() < retryAfter) return undefined
-  loading ??= loadClassifier(mirrors).catch((error) => {
-    loading = undefined
-    retryAfter = Date.now() + 60_000
+  if (Date.now() < runtime.retryAfter) return undefined
+  runtime.loading ??= loadClassifier(mirrors).catch((error) => {
+    runtime.loading = undefined
+    runtime.retryAfter = Date.now() + 60_000
     throw error
   })
-  const predict = await loading
+  const predict = await runtime.loading
 
-  const result = inference.then(() => (current() ? predict(text) : undefined))
-  inference = result.then(
+  const result = runtime.inference.then(() => (current() ? predict(text) : undefined))
+  runtime.inference = result.then(
     () => {},
     () => {},
   )

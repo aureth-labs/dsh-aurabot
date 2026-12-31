@@ -54,6 +54,7 @@ export function createChatGateway({
             try {
               await hub.noteProactive(item.chatId, item.message || [], {
                 proactiveCause: item.proactive,
+                messageIds: sentIds(result),
               })
             } catch (error) {
               logger.child('outbox').warn('补发后补记主动发言失败：', error.message)
@@ -174,7 +175,7 @@ export function createChatGateway({
         if (notice.action === 'recall') return
         enqueue(() => deliver(notice))
       }
-      if (event === 'message-deleted') {
+      if (event === 'message-deleted' || event === 'message-updated') {
         const row = payload as {
           type: InboundMessage['type']
           channelId: string
@@ -183,12 +184,19 @@ export function createChatGateway({
           operatorId?: string
           timestamp?: number
         }
+        if (!row.channelId || !row.messageId) return
         const actor = row.operatorId || row.userId || (row.type === 'private' ? row.channelId : '')
+        // The Satori quote cache uses channel IDs, but private chat journals use the peer's ID.
+        // A deletion of our own reply names the bot as the author, not the peer.
+        const peer = row.type === 'private'
+          ? (row.userId && row.userId !== bot.selfId ? row.userId : bot.directUserId?.(row.channelId))
+          : undefined
         for (const binding of bindings) engines().hubFor(bot, binding)?.recallQuote(
-          roomKey({ platform: bot.platform, botId: bot.id, type: row.type, id: row.channelId }),
+          roomKey({ platform: bot.platform, botId: bot.id, type: row.type, id: peer || row.channelId }),
           row.messageId,
+          row.type === 'private' ? row.channelId : undefined,
         )
-        if (actor) enqueue(async () => {
+        if (event === 'message-deleted' && actor) enqueue(async () => {
           if (!directory.authority({ platform: bot.platform, botId: bot.id }, { ...row, userId: String(actor) })) return
           await deliver({ ...row, action: 'recall', userId: row.userId || actor })
         })

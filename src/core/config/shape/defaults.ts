@@ -282,7 +282,7 @@ export const DEFAULTS = {
 
   conversationContext: { enabled: false },
   memory: {
-    sharing: 'owner' as 'off' | 'owner',
+    sharing: 'all' as 'off' | 'owner-only' | 'all',
     sharedGroups: [] as string[],
     sharedLines: 24,
     adaptStyle: true,

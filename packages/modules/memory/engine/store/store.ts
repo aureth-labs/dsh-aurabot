@@ -25,9 +25,28 @@ export const isMemoryConflict = (error: unknown) =>
   error instanceof MemoryConflictError ||
   (error as { code?: string } | null)?.code === 'MEMORY_CONFLICT'
 
+type MemoryTable = 'bot_memory' | 'persona_memory'
+type SharedTable = {
+  rows: Map<string, { scope: string; version: number; state: MemoryState }>
+  writers: Map<string, Promise<void>>
+}
+
+// A hot reload may overlap the previous module's last writes. Share only committed
+// rows and short write queues. Drafts and the closed flag belong to each handle.
+function sharedTable(db: Database, table: MemoryTable): SharedTable {
+  const key = Symbol.for('aurabot.memory.store.v1.' + table)
+  const tables: WeakMap<Database, WeakRef<SharedTable>> = ((globalThis as any)[key] ??= new WeakMap())
+  let active = tables.get(db)?.deref()
+  if (!active) {
+    active = { rows: new Map(), writers: new Map() }
+    tables.set(db, new WeakRef(active))
+  }
+  return active
+}
+
 async function openScopedMemories(
   db: Database,
-  table: 'bot_memory' | 'persona_memory',
+  table: MemoryTable,
   roots: { scope: string; dir: string }[] = [],
   batchRestoreFile?: string,
 ) {
@@ -64,13 +83,31 @@ async function openScopedMemories(
     })
     if (restoring) unlinkSync(restore)
   }
-  const data = new Map((await db.get(table, {})).map((row) => [row.scope, row]))
-  const writers = new Map<string, Promise<void>>()
+  const shared = sharedTable(db, table)
+  // Preserve commits or removals that completed while this handle was reading the table.
+  const prior = new Map(shared.rows)
+  for (const row of await db.get(table, {})) {
+    if (prior.get(row.scope) === shared.rows.get(row.scope)) shared.rows.set(row.scope, row)
+    prior.delete(row.scope)
+  }
+  for (const [scope, row] of prior) if (shared.rows.get(scope) === row) shared.rows.delete(scope)
+
+  function enqueue<T>(scope: string, work: () => Promise<T>) {
+    const { writers } = shared
+    const result = (writers.get(scope) ?? Promise.resolve()).then(work)
+    const release = () => {
+      if (writers.get(scope) === tail) writers.delete(scope)
+    }
+    const tail = result.then(release, release)
+    writers.set(scope, tail)
+    return result
+  }
+
   function open(scope: string) {
     type Draft = { state: MemoryState; version: number; changed: boolean }
     const drafts = new AsyncLocalStorage<Draft>()
     let closed = false
-    const current = () => data.get(scope) ?? { scope, version: 0, state: { items: [] } }
+    const current = () => shared.rows.get(scope) ?? { scope, version: 0, state: { items: [] } }
     async function commit(draft: Draft) {
       validateMemory(draft.state)
       const next = { scope, version: draft.version + 1, state: draft.state }
@@ -79,13 +116,13 @@ async function openScopedMemories(
         if (closed) throw Error('记忆库已关闭')
         if ((row?.version ?? 0) !== draft.version) {
           const [latest] = await tx.get(table, { scope })
-          if (latest) data.set(scope, latest)
-          else data.delete(scope)
+          if (latest) shared.rows.set(scope, latest)
+          else shared.rows.delete(scope)
           throw new MemoryConflictError()
         }
         await tx.upsert(table, [next])
       })
-      data.set(scope, next)
+      shared.rows.set(scope, next)
       draft.version = next.version
       draft.changed = false
     }
@@ -107,7 +144,7 @@ async function openScopedMemories(
 
     function write<T>(action: () => T) {
       if (drafts.getStore()) return run(action)
-      const result = (writers.get(scope) ?? Promise.resolve()).then(async () => {
+      return enqueue(scope, async () => {
         for (let attempt = 0; ; attempt++) {
           try {
             return await run(action)
@@ -116,12 +153,6 @@ async function openScopedMemories(
           }
         }
       })
-      const release = () => {
-        if (writers.get(scope) === tail) writers.delete(scope)
-      }
-      const tail = result.then(release, release)
-      writers.set(scope, tail)
-      return result
     }
     return {
       run,
@@ -140,6 +171,11 @@ async function openScopedMemories(
       },
       load: () => structuredClone(drafts.getStore()?.state ?? current().state),
       snapshot: () => structuredClone(current().state),
+      // Read one flag from the live state. A sibling handle may have changed it.
+      noMemory(user: string) {
+        const state: MemoryState = drafts.getStore()?.state ?? current().state
+        return state.profiles?.[user]?.noMemory === true
+      },
       // Project only explicitly shared topics from the latest committed state.
       // This avoids loading other accounts' fact tables into a prompt turn.
       sharedTopics(blocked: (user: string) => boolean) {
@@ -200,11 +236,13 @@ async function openScopedMemories(
   }
   return {
     open,
-    scopes: () => [...data.keys()],
+    scopes: () => [...shared.rows.keys()],
     async remove(scope: string) {
       if (!scope) throw Error('不能删除默认记忆')
-      await db.remove(table, { scope })
-      data.delete(scope)
+      await enqueue(scope, async () => {
+        await db.remove(table, { scope })
+        shared.rows.delete(scope)
+      })
     },
   }
 }

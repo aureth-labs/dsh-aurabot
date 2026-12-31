@@ -207,25 +207,24 @@ export function createTimeline({
     set lastBotToOwner(value: { at: number; text: string }) { activityForLogin().lastBotToOwner = value },
   }
 
-  async function markRecalled(chatId: string, mid: string, selfId: string) {
+  async function markRecalled(chatId: string, mid: string, selfId: string, directChannelId?: string) {
     if (!mid || mid === '0' || closed) return
     try {
       const journal = await openLog()
-      const days = [...(await journal.days())].sort().slice(-2).reverse()
-      for (const day of days) {
-        const changed = await journal.mutate(day, (row) => {
-          if (
-            row.chatId !== chatId ||
-            row.mid !== mid ||
-            row.forgottenAt ||
-            (row.selfId && row.selfId !== selfId)
-          ) return
-          return { ...row, forgottenAt: Date.now() }
-        })
-        if (changed) {
-          chatLog.bumpRevision()
-          break
-        }
+      const matches = (row) => {
+        if (row.forgottenAt || (row.selfId && row.selfId !== selfId)) return false
+        if (row.mid !== mid && !(Array.isArray(row.messageIds) && row.messageIds.includes(mid))) return false
+        // After a restart an outgoing DM may only be identifiable by its physical channel.
+        if (directChannelId && row.directChannelId)
+          return row.directChannelId === directChannelId && sameRoomAccount(row.chatId, chatId) &&
+            isPrivateRoom(row.chatId) && isPrivateRoom(chatId)
+        return row.chatId === chatId
+      }
+      // Edits can affect older days. A multi-bubble reply is stored as one text, so hide the whole row.
+      for (const day of journal.snapshotDays(matches)) {
+        const changed = await journal.mutate(day, row =>
+          matches(row) ? { ...row, forgottenAt: Date.now() } : undefined)
+        if (changed) chatLog.bumpRevision()
       }
     } catch (error) {
       log.warn('撤回消息标记失败：', error.message)

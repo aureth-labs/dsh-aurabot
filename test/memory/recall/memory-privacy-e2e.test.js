@@ -229,7 +229,10 @@ test('F2：群聊 recall_memory 不返回主人私聊/别的群的记忆，也�
   assert.match(message, /GROUP_555_SAME_CHAT_CANARY/, '本群关于当前说话人的记忆仍要能翻到')
 })
 
-test('F1：非主人私聊 prompt 不含主人私聊内容，本聊天记忆不丢', async () => {
+test('F1：仅主人私聊模式下，普通私聊不含其他聊天记录，本聊天记忆不丢', async t => {
+  const before = api.getConfig()
+  api.setConfig({ ...before, memory: { ...before.memory, sharing: 'owner-only' } })
+  t.after(() => api.setConfig(before))
   const turn = await nextTurn(() => mock.push(priv(GUEST, '篮球 欠钱 500 外卖 密码 私事 你怎么看')))
   const prompt = promptOf(turn)
   assert.doesNotMatch(prompt, /OWNER_OWN_CANARY/)
@@ -237,6 +240,15 @@ test('F1：非主人私聊 prompt 不含主人私聊内容，本聊天记忆不�
   assert.doesNotMatch(prompt, /OWNER_DIARY_CANARY/)
   assert.doesNotMatch(prompt, /GROUP_555_SAME_CHAT_CANARY/, '别的聊天（群）的记忆不能进非主人私聊')
   assert.match(prompt, /GUEST_PRIVATE_SAME_CHAT_CANARY/, '当前私聊产生的记忆不能丢')
+})
+
+test('公开模式只接续已说过的对话，普通成员不会获得未公开的人物档案、主人日记或凭据', async () => {
+  assert.equal(api.getConfig().memory.sharing, 'all')
+  await nextTurn(() => mock.push(grp(GUEST, '今晚篮球局见 COURT_PUBLIC')))
+  const turn = await nextTurn(() => mock.push(priv(GUEST, '我们刚约了什么？')))
+  const prompt = promptOf(turn)
+  assert.match(prompt, /COURT_PUBLIC/)
+  assert.doesNotMatch(prompt, /OWNER_OWN_CANARY|OWNER_ABOUT_GUEST_CANARY|OWNER_DIARY_CANARY|ABSENT_PERSON_CANARY/)
 })
 
 test('F1：主人私聊能回忆自己的消息，默认能读授权群的公共记忆', async () => {

@@ -1,4 +1,4 @@
-import { privacyScope } from '../../../src/chat/memory-sharing.ts'
+import { privacyScope, sharesPersonaHistory } from '../../../src/chat/memory-sharing.ts'
 import type { GroupActivity } from '../memory/activity.ts'
 import { isSandboxBot } from '../../../src/core/config/owners.ts'
 import { inRange } from '../../../src/core/bot/adapter-range.ts'
@@ -183,7 +183,8 @@ export function openOwnerChannel(
               model: model ?? undefined,
               system: [
                 card.body,
-                !friend && ctx.get<GroupActivity>('group-activity')?.brief?.(roomKey(target), self, card.id),
+                (!friend || sharesPersonaHistory(ctx.root.config)) &&
+                  ctx.get<GroupActivity>('group-activity')?.brief?.(roomKey(target), self, card.id),
                 currentTimeLine(new Date(Date.now())),
                 '你正在' +
                   target.platform +

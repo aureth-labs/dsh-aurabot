@@ -119,7 +119,7 @@ export function PersonaChatCard({ chat, toast, onChanged }) {
               checked={form.shareTopics}
               onChange={(e) => setForm({ ...form, shareTopics: e.target.checked })}
             />
-            与同人格下也开启此项的授权群共享近一小时话题摘要，含其他平台。原话和人物档案不共享。
+            与同人格下也开启此项的授权群交换近一小时的话题摘要。聊天记录的可见范围由「记忆设置 → 跨会话共享」控制。
           </label>
         </div>
         <div className="ab-flex">

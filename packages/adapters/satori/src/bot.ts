@@ -168,6 +168,11 @@ export class SatoriBot extends Bot {
     this.directChannels.set(String(userId), String(channelId))
   }
 
+  directUserId(channelId: string) {
+    for (const [user, id] of this.directChannels)
+      if (id === channelId && user !== this.self) return user
+  }
+
   supports(capability: Capability): boolean {
     if (capability === 'reaction')
       return this.state === 'online' && this.features?.has('reaction.create') === true
@@ -188,7 +193,9 @@ export class SatoriBot extends Bot {
       // Also accept a single legacy Message. A status string is never a Message.
       return (Array.isArray(reply) ? reply : [reply])
         .filter(item => item && typeof item === 'object' && item.id != null)
-        .map(({ message_id: _nativeId, ...message }) => message)
+        .map(({ message_id: _nativeId, ...message }) => ({
+          ...message, channelId: message.channelId ?? message.channel_id ?? String(channelId),
+        }))
     })
   }
 

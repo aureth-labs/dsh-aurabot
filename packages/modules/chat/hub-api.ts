@@ -16,7 +16,7 @@ export function createHubApi({
   personBusy, memoryResetAt, filterHistory, media, groupBuf, groupEngaged, ENGAGE_MS, scenes,
   personaOf, hubBusy, isOwnedSession, turnState, resetSessions, getConfig, conversationArchive,
   logChat, arrivals, chatLog, refreshFriends, isFriend, localTranscribe, ensureWorkspace,
-  chatLogOf, forgetChatLog, noteSaid, chatLogDays, deleteChatLog, map, groupName, stats,
+  chatLogOf, forgetChatLog, markRecalled, noteSaid, chatLogDays, deleteChatLog, map, groupName, stats,
   activity, saidElsewhere, proactiveFromChatLog, groupNames,
 }) {
   return {
@@ -133,12 +133,14 @@ export function createHubApi({
     personBusy,
     memoryResetAt,
     filterHistory,
-    recallQuote(chatId: string, messageId: string) {
+    recallQuote(chatId: string, messageId: string, directChannelId?: string) {
       media.quotes.recall(chatId, messageId)
       if (isSharedRoom(chatId)) {
         for (const row of groupBuf.get(chatId) || [])
           if (row.replyId === messageId) row.quote = null
       }
+      const self = botOf()?.selfId
+      if (self) return markRecalled(chatId, messageId, self, directChannelId)
     },
     joinTopic: (room) => {
       if (isSharedRoom(room)) groupEngaged.set(room, Date.now() + ENGAGE_MS)

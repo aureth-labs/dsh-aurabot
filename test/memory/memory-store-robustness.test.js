@@ -75,6 +75,31 @@ const compressionCalls = (calls) =>
   calls.filter((c) => c.system.includes('下面是你记得的一些具体的事'))
 
 for (const driver of ['sqlite', 'records']) {
+  test(driver + ' 热重载重叠时，已读取的会话立即遵守另一代提交的「不再记住」', async t => {
+    const db = await testDatabase(t, driver)
+    const directory = setup(t)
+    const config = normalize({})
+    const open = async () => {
+      const storage = (await openBotMemories(db)).open('shared')
+      const memory = createMemoryStore({ storage, directory, getConfig: () => config, hub: {}, log })
+      return { memory, storage }
+    }
+    const old = await open(), live = await open()
+    const sender = { chatId: 'group:room#matrix/one', uid: 'alice', who: 'bot' }
+    const reply = { ...sender, uid: '', interaction: ['alice'] }
+    const canRecall = allow => {
+      assert.equal(live.memory.rememberedRow(sender), allow)
+      assert.equal(live.memory.rememberedRow(reply), allow)
+      assert.equal(live.memory.rememberedRow({ ...sender, uid: 'bob' }), true)
+    }
+    canRecall(true)
+    for (const enabled of [true, false]) {
+      const result = await old.storage.write(() => old.memory.setNoMemory('alice', enabled))
+      assert.equal(result.ok, true, result.message)
+      canRecall(!enabled)
+    }
+  })
+
   test(driver + ' 按需整理先持久化预算，等待期间保留并发编辑，重启不再重复请求', async (t) => {
     const db = await testDatabase(t, driver)
     const dir = setup(t)

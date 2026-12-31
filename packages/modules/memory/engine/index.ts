@@ -81,7 +81,12 @@ export function createMemoryStore({
     forgottenAt.set(String(user), Date.now())
   }
   const currentForgetVersion = () => forgetVersion
-  const access = createMemoryAccess({ getConfig, load, blocked, hub, currentForgetVersion })
+  const access = createMemoryAccess({
+    getConfig, load, blocked, hub, currentForgetVersion,
+    readNoMemory: storage.noMemory && ((id: string) => transaction
+      ? transaction.profiles?.[id]?.noMemory === true
+      : storage.noMemory(id)),
+  })
   const { remembers, rememberedItem, rememberedKey, profileKey, rememberedRow, canProfile, isAcquainted } = access
   const { shortTermFresh, shortTermOf } = createShortTerm({ getConfig, load, remembers })
 
@@ -493,6 +498,7 @@ export function createMemoryStore({
     resetPerson,
     setNoMemory,
     remembers,
+    rememberedRow,
     isAcquainted,
     personaOverview,
     platformStats,

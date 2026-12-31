@@ -6,7 +6,7 @@ import type { MemoryState } from '../../../../src/types/memory.ts'
 import { relationHas } from './query/query.ts'
 
 export function createMemoryAccess({
-  getConfig, load, blocked, hub, currentForgetVersion,
+  getConfig, load, blocked, hub, currentForgetVersion, readNoMemory,
 }: Record<string, any> & { load: () => MemoryState }) {
   let noMemoryCache = null
   const isOwner = (qq) =>
@@ -16,6 +16,7 @@ export function createMemoryAccess({
     if (!qq || isOwner(qq)) return true
     let noMemory
     if (state) noMemory = state.profiles?.[String(qq)]?.noMemory === true
+    else if (readNoMemory) noMemory = readNoMemory(String(qq))
     else {
       if (!noMemoryCache) {
         const s = load()
@@ -42,7 +43,7 @@ export function createMemoryAccess({
     const interaction = Array.isArray(row.interaction) ? row.interaction : []
     return (
       rememberedItem(row, state) &&
-      (row.who === 'bot'
+      (row.who === 'bot' && !row.uid
         ? interaction.every((qq) => remembers(qq, state))
         : remembers(row.uid, state))
     )

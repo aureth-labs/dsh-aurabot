@@ -1,4 +1,5 @@
 import { isGroupRoom, roomId } from '../../../../src/core/bot/room.ts'
+import { isConversationFiller } from '../../../../src/chat/memory-text.ts'
 import { formatLocalTimestamp } from '../../../../src/core/support/time/local-clock.ts'
 import { tokenize } from './query/query.ts'
 
@@ -11,9 +12,6 @@ export type CrossSessionRow = {
 }
 
 export const GROUP_TALK_RE = /(群|群聊|群里|隔壁|他们|大家|那些人在聊)/
-
-const SMALL_TALK_RE =
-  /^(早+|早安|早上好|午安|中午好|下午好|晚上好|晚安|你好|您好|哈喽|hello|hi|hey|在吗|在么|有人吗|嗯+|哦+|噢+|好+|好的|好呀|好哒|行|行吧|可以|收到|了解|明白|知道啦?|哈哈+|嘿嘿+|嘻嘻+|草|笑死|乐|确实|真的吗|真的假|6+|牛+|赞|ok|okay|拜拜|再见|溜了|来了|回来了|冒泡|打卡|签到|\+1|[？?！!。.,，~～\s]+)$/i
 
 const HIGH_SALIENCE_RE =
   /(密码|口令|钥匙|验证码|兑换码|激活码|邀请码|房号|房间号|暗号|密钥|秘钥|口令码|提取码|通行证|token|key|code|pin|ip|端口|地址|坐标|链接|网址|https?:\/\/|通知|公告|开黑|打本|上线|更新|维护|集合|约定|截止|改到|取消|发布|发售|售价|价格|钱|元|块|点钟|\d{1,2}[:点月日号]|\d{4,}|今天|今日|今晚|明天|后天|周[一二三四五六日天]|下周)/i
@@ -56,9 +54,7 @@ function cleanText(raw: unknown): string {
 
 export function isSmallTalkLine(text: string): boolean {
   const clean = cleanText(text)
-  if (!clean) return true
-  if (clean.length <= 2 && !/\d/.test(clean)) return true
-  return SMALL_TALK_RE.test(clean)
+  return (clean.length <= 2 && !/\d/.test(clean)) || isConversationFiller(clean)
 }
 
 export function isHighSalienceFact(text: string): boolean {
@@ -67,7 +63,7 @@ export function isHighSalienceFact(text: string): boolean {
   return HIGH_SALIENCE_RE.test(clean)
 }
 
-function extractKeywords(text: string): Set<string> {
+export function extractKeywords(text: string): Set<string> {
   const clean = cleanText(text)
   const out = new Set<string>()
   for (const token of tokenize(clean)) {

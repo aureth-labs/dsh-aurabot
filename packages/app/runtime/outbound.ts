@@ -2,7 +2,7 @@ import { isOwnerRoom } from '../../../src/core/config/owners.ts'
 import { isOn } from '../../../src/core/config/state/switch.ts'
 import type { ElementSource } from '../../../src/types/core/element.ts'
 import type { ModuleSendOptions } from '../../../src/types/plugin/ctx.ts'
-import { acknowledged } from '../../../src/core/bot/send-events.ts'
+import { acknowledged, sentIds } from '../../../src/core/bot/send-events.ts'
 import { journalRoom } from './journal.ts'
 import type { Target } from '../../../src/types/core/target.ts'
 import { normalize, toText } from '../../../src/core/message/element/element.ts'
@@ -135,6 +135,7 @@ export function createOutboundRuntime({ getConfig, logger, hub, use }) {
         if (said)
           await hub.noteProactive?.(room, [{ type: 'text', data: { text: said } }], {
             proactiveCause: options.proactiveCause || 'module:' + id,
+            messageIds: sentIds(receipt),
           })
       }
       return receipt

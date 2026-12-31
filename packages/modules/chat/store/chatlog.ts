@@ -1,7 +1,9 @@
 import { inChatHistory } from '../../../../src/core/module/context/chat-policy.ts'
 import { isPrivateRoom, roomOf } from '../../../../src/core/bot/room.ts'
+import { messageIds as receipts } from '../../../../src/core/bot/receipts.ts'
 
 import type { MessageLog } from '../../../../src/core/store/messages.ts'
+import type { JournalWindow } from '../../../../src/core/store/journal-window.ts'
 import { redact } from '../../../../src/core/support/log/redact.ts'
 import { parseMemoryCommand } from '../../../../src/chat/memory-text.ts'
 import { cleanOutboundText } from '../../../../src/chat/reply/index.ts'
@@ -33,10 +35,13 @@ export interface LogChatOptions {
   proactive?: string
   images?: unknown[]
   mid?: string
+  messageIds?: string[]
+  directChannelId?: string
 }
 
 export interface NoteProactiveOptions {
   proactiveCause?: string
+  messageIds?: string[]
 }
 
 export interface ChatLogDeps {
@@ -123,6 +128,8 @@ export function createChatLog(deps: ChatLogDeps) {
       proactive,
       images,
       mid,
+      messageIds,
+      directChannelId,
       deliveryChanged,
     }: LogChatOptions = {},
   ) {
@@ -154,6 +161,7 @@ export function createChatLog(deps: ChatLogDeps) {
         getConfig().memory?.instantCommands !== false &&
         parseMemoryCommand(text)?.action === 'forget'
       const pics = chatImageRefs(images)
+      const direct = isPrivateRoom(chatId) && (directChannelId || receipts(messageIds)[0]?.channelId)
       const row = {
         t: timestamp,
         chatId,
@@ -162,6 +170,8 @@ export function createChatLog(deps: ChatLogDeps) {
         ...(uid ? { uid: String(uid) } : {}),
         text: redact(String(text).slice(0, 500)),
         ...(mid ? { mid: String(mid) } : {}),
+        ...(direct ? { directChannelId: String(direct) } : {}),
+        ...(messageIds?.length ? { messageIds: [...new Set(messageIds.map(String))] } : {}),
         ...(pics.length ? { images: pics } : {}),
         ...(via ? { via } : {}),
         ...(proactive ? { proactive } : {}),
@@ -218,6 +228,7 @@ export function createChatLog(deps: ChatLogDeps) {
     const key = deliveryKey(chatId)
     await logChat(chatId, 'bot', said, '', {
       proactive: String(opts.proactiveCause || 'proactive'),
+      messageIds: opts.messageIds,
     })
     saidElsewhere.set(
       key,
@@ -265,8 +276,8 @@ export function createChatLog(deps: ChatLogDeps) {
       return []
     }
   }
-  function chatLogOf(day: string, account?: LogAccount) {
-    const rows = deps.snapshot()?.snapshot(day) ?? []
+  function chatLogOf(day: string, account?: LogAccount, window?: JournalWindow) {
+    const rows = deps.snapshot()?.snapshot(day, window) ?? []
     return visibleRows(account ? rows.filter(matchesAccount(account)) : rows)
   }
   async function readChatLog(day: string, account?: LogAccount) {

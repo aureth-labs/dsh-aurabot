@@ -110,7 +110,10 @@ test('拒绝批次在重启后仍被过滤，新会话成功只清计数，迟�
     return true
   })
   const batch = { ids: ['10', '11'], evidence: ['e1', 'e2'] }
+  const peer = createSessionStore({ scope: { ...scope, botId: 'second' }, getConfig: () => normalize({}) })
+  assert.equal(peer.excluded(chat, '11'), false)
   first.rejectInput(chat, sessionKey('bad'), batch)
+  assert.equal(peer.excluded(chat, '11'), true, '已经打开的另一实例也必须立即过滤拒绝批次')
   const second = open()
   assert.equal(second.archiveNamespace('100'), first.archiveNamespace('100'))
   assert.notEqual(second.archiveNamespace('99'), first.archiveNamespace('100'))
@@ -125,4 +128,5 @@ test('拒绝批次在重启后仍被过滤，新会话成功只清计数，迟�
   assert.equal(second.rejectInput(chat, sessionKey('bad'), batch), undefined)
   second.accepted(chat, sessionKey('good'))
   assert.deepEqual(open().rejection(chat), { ...batch, failures: 0 })
+  assert.deepEqual(peer.rejection(chat), { ...batch, failures: 0 })
 })

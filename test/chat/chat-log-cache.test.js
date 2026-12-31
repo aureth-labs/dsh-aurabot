@@ -67,6 +67,37 @@ test('同一天的流水写入后立即可读', async (t) => {
   )
 })
 
+test('编辑或撤回会隐藏多气泡回执对应的整条回复和更早的原文，其他会话的同号消息保留', async (t) => {
+  const hub = await setup(t)
+  const room = 'group:23#qq/adapter-onebot'
+  const at = Date.now() - 5 * 86400_000
+  await hub.logChat(room, '小河', '旧原文', 'alice', { at, mid: 'old-id' })
+  await hub.logChat(room, 'bot', '两段回复', '', { messageIds: ['part-1', 'part-2'] })
+  await hub.logChat('private:alice#qq/adapter-onebot', '小河', '不要误删', 'alice', { mid: 'old-id' })
+  const [recent] = hub.chatLogOf(localDay())
+  const window = { persona: recent.personaId, destination: 'group:24#qq/adapter-onebot', since: 0, speakers: [] }
+  const read = () => hub.chatLogOf(localDay(), undefined, window).map(r => r.text)
+  assert.ok(read().includes('两段回复'))
+  await hub.recallQuote(room, 'part-2')
+  await hub.recallQuote(room, 'old-id')
+  assert.ok(!read().includes('两段回复'))
+  assert.ok(read().includes('不要误删'))
+  assert.equal(hub.chatLogOf(localDay(at))[0].text, '')
+})
+
+test('私聊映射冷启动时按物理频道和回执定位，不影响其他频道或账号的同号消息', async t => {
+  const hub = await setup(t)
+  const first = 'private:alice#qq/adapter-onebot'
+  const opts = { directChannelId: 'dm-9', messageIds: ['part1', 'part2'] }
+  await hub.logChat(first, 'bot', '应隐藏的回复', '', opts)
+  await hub.logChat('private:dm-9#qq/adapter-onebot', 'bot', '另一私聊', '',
+    { ...opts, directChannelId: 'dm-10' })
+  await hub.logChat('private:alice#qq/other', 'bot', '另一个机器人', '', opts)
+  await hub.recallQuote('private:dm-9#qq/adapter-onebot', 'part2', 'dm-9')
+  const rows = hub.chatLogOf(localDay())
+  assert.deepEqual(rows.map(row => row.text), ['', '另一私聊', '另一个机器人'])
+})
+
 test('忘记和删除流水立即生效', async (t) => {
   const hub = await setup(t)
   const day = localDay()

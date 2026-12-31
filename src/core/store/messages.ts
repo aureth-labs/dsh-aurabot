@@ -2,6 +2,7 @@ import type { Database } from 'minato'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { importLegacyTables } from './migrations/sqlite.ts'
+import { journalWindow, type JournalWindow } from './journal-window.ts'
 
 type Payload = Record<string, any>
 declare module 'minato' {
@@ -71,9 +72,12 @@ export async function openMessageLog(db: Database, scope: string, legacyDir: str
   }
 
   const days = new Map<string, Map<number, { at: number; payload: Payload }>>()
+  const recent = new Map<string, ReturnType<typeof journalWindow>>()
   function publish(row: { id: number; day: string; at: number; payload: Payload }) {
     let rows = days.get(row.day)
     if (!rows) days.set(row.day, (rows = new Map()))
+    if (rows.has(row.id)) recent.delete(row.day)
+    else recent.get(row.day)?.add(row.payload)
     rows.set(row.id, { at: row.at, payload: row.payload })
   }
   for (const row of await db.get('chat_journal', { scope })) publish(row)
@@ -93,7 +97,19 @@ export async function openMessageLog(db: Database, scope: string, legacyDir: str
         })
         .sort()
     },
-    snapshot(day: string) {
+    snapshot(day: string, window?: JournalWindow) {
+      if (window) {
+        const rows = days.get(day)
+        if (!rows) return []
+        let index = recent.get(day)
+        if (!index) {
+          index = journalWindow()
+          for (const row of rows.values()) index.add(row.payload)
+          if (recent.size >= 3) recent.delete(recent.keys().next().value)
+          recent.set(day, index)
+        }
+        return index.select(window)
+      }
       return [...(days.get(day) ?? [])]
         .sort(([a, x], [b, y]) => x.at - y.at || a - b)
         .map(([, row]) => structuredClone(row.payload))
@@ -166,6 +182,7 @@ export async function openMessageLog(db: Database, scope: string, legacyDir: str
       return transact(async () => {
         await db.remove('chat_journal', { scope })
         days.clear()
+        recent.clear()
       })
     },
     remove(day: string, match?: (row: Payload) => boolean) {
@@ -183,6 +200,7 @@ export async function openMessageLog(db: Database, scope: string, legacyDir: str
           for (let i = 0; i < ids.length; i += 500)
             await tx.remove('chat_journal', { scope, day, id: ids.slice(i, i + 500) })
         })
+        recent.delete(day)
         for (const id of ids) days.get(day)?.delete(id)
         if (!match || !days.get(day)?.size) days.delete(day)
       })
@@ -224,7 +242,7 @@ export function accountJournal(db: Database | null): MessageLog | undefined {
   return {
     ...primary,
     snapshotDays: (match) => days(stores.map((s) => s.snapshotDays(match))),
-    snapshot: (day) => sorted(stores.map((s) => s.snapshot(day))),
+    snapshot: (day, window) => sorted(stores.map((s) => s.snapshot(day, window))),
     days: async () => days(await Promise.all(stores.map((s) => s.days()))),
     read: async (day) => sorted(await Promise.all(stores.map((s) => s.read(day)))),
     async mutate(day, fn) {

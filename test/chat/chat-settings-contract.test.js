@@ -102,7 +102,7 @@ test('适配器连续下发消息和双轨撤回时，聊天入口按原顺序�
   })
   let wire
   const handle = await transport.adapterRegistry.start({ platform: 'qq',
-    events: ['message-deleted'], connect: (_cfg, runtime) => {
+    events: ['message-deleted', 'message-updated'], connect: (_cfg, runtime) => {
       wire = runtime
       return qqBot({}, '10002')
     } })
@@ -115,6 +115,11 @@ test('适配器连续下发消息和双轨撤回时，聊天入口按原顺序�
   wire.emitEvent('chat-notice', chatNotice(raw))
   assert.deepEqual(removed, ['1'])
   assert.ok(publicEvents.includes('message-deleted'))
+  wire.emitEvent('message-updated', {
+    channel: { type: 1, id: '10001' }, user: { id: '10001' }, message: { id: 'edit:id' },
+  })
+  assert.deepEqual(removed, ['1', 'edit:id'])
+  assert.ok(publicEvents.includes('message-updated'))
   assert.deepEqual(received, [])
   hold.resolve()
   await deletion.promise

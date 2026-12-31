@@ -12,6 +12,7 @@ import { roomKey, roomOf } from '../../../src/core/bot/room.ts'
 import { parseBotKey, resolveBotRef, type BotRef } from '../../../src/core/bot/ref.ts'
 import { createSuperAgent } from './super-agent.ts'
 import { createExperience } from './experience.ts'
+import { createPersonaHistory } from './persona-history.ts'
 import { roomMemory } from './rooms.ts'
 import {
   createMemoryStore, parseMemoryCommand, NATIVE_MEMORY_VIEW,
@@ -320,14 +321,17 @@ export async function apply(ctx, config) {
       for (const { topicPeer } of activeStores.values()) if (topicPeer) yield topicPeer
     })
   }
+  const login = (id: string, platform: string) => ctx.bots?.get?.(id, platform)?.selfId || ''
+  const history = createPersonaHistory(sharing, hub, login,
+    (room, persona, row) => storeEntryFor(room, persona).store.rememberedRow(row))
   const experience = createExperience(
     () => ctx.database,
     sharing,
-    (id, platform) => ctx.bots?.get?.(id, platform)?.selfId || '',
+    login,
     (room, persona, actor) => storeEntryFor(room, persona).store.remembers(actor),
   )
   ctx.on('dispose', () => experience.close())
-  registerGroupMemory(ctx, { memoryConfig, news, activity, storeFor })
+  registerGroupMemory(ctx, { memoryConfig, news, activity, storeFor, history })
   const botFromReq = (req, body?: Record<string, any>): BotRef => {
     const q = http?.query?.(req) || {}
     const platform = String(q.platform || body?.platform || '').trim()
@@ -450,6 +454,7 @@ export async function apply(ctx, config) {
   })
   ctx.on('dispose', () => learning.clear())
   const extra = {
+    personaHistory: history,
     forBot: storeFor,
     forImport,
     listBots,
@@ -521,6 +526,7 @@ export async function apply(ctx, config) {
   })
 
   registerMemoryChat(ctx, {
+    history,
     handleCommand,
     memoryConfig,
     storeFor,

@@ -5,8 +5,10 @@ import { groupOwnerTools } from '../../../src/chat/policy/rules/access.ts'
 import {
   canReadGroup,
   receivesGroupMemory,
+  sharesPersonaHistory,
   sharingPolicy,
 } from '../../../src/chat/memory-sharing.ts'
+import { redact } from '../../../src/core/support/log/redact.ts'
 import { acceptsInbound } from '../../../src/chat/inbound/filter/global-access.ts'
 import { roomKey, roomOf as parseRoom, targetForAccount } from '../../../src/core/bot/room.ts'
 import { defineTool, str, int, bool, stripAuraToolPrefix } from '../../../src/tools/index.ts'
@@ -14,7 +16,7 @@ import { attachmentTools } from './attachments.ts'
 import { createEnvironmentReview } from './environment-review.ts'
 import { groupSettingsTool } from './group-settings.ts'
 import { chatListTools } from './whitelist.ts'
-import { readHistory } from './history.ts'
+import { readHistory, readSharedRoom } from './history.ts'
 import { hasInvalidVoiceMarkup } from '../../../src/chat/reply/index.ts'
 import { fileTools } from './file-tools.ts'
 
@@ -87,8 +89,15 @@ export function apply(ctx, config) {
         groupOwnerTools(ctx.root.config, chat) === 'members'
       const canRecall = () => Boolean(hub && receivesGroupMemory(ctx.root.config, chat.chatId))
       const self = bot.selfId
+      const personaId = () => hub?.personaOf?.(sessionId || '') || ctx.root.config.persona?.current
+      const publicReader = () => {
+        if (!hub || !self || self !== bot.selfId || !sharesPersonaHistory(ctx.root.config)) return
+        return ctx.get?.('memory')?.personaHistory?.reader(chat.chatId, self, personaId(),
+          actors?.() || (session?.userId ? [session.userId] : []))
+      }
+      const shared = !!publicReader()
       const sharedRow = (row) => {
-        const persona = hub?.personaOf?.(sessionId || '') || ctx.root.config.persona?.current
+        const persona = personaId()
         if (
           !canRecall() ||
           !self ||
@@ -110,6 +119,14 @@ export function apply(ctx, config) {
       }
       const roomOf = (kind, id) =>
         roomKey({ platform: target.platform, botId: target.botId, type: kind, id })
+      const historyRoom = (address) => {
+        const value = String(address || '').trim()
+        if (parseRoom(value)) return value
+        // Satori IDs are opaque strings. A local channel ID may itself contain '#' or '/'.
+        const local = /^(private|group|channel):(.+)$/.exec(value)
+        return local ? roomOf(local[1], local[2]) : value
+      }
+      const sourceHint = '可选：private:用户ID、group:群ID、channel:频道ID，跨账号请复制记录中的完整会话标识'
       const allowedRoom = (cfg, address: string) => {
         const parts = /^(private|group):(.+)$/u.exec(address)
         if (!parts) return ''
@@ -128,18 +145,30 @@ export function apply(ctx, config) {
       const tools = [
         defineTool({
           name: 'chat_history',
-          argumentDenial: ({ group }) => (group && !canRecall() ? '当前会话没有跨群读取权限' : undefined),
-          description: '读取当前聊天的历史消息（只读，最多 50 条），可用 before 向前翻页。',
+          argumentDenial: ({ group, chat: source }) => {
+            if (source && !publicReader()) return '当前会话未开启公开共享'
+            if (group && !canRecall() && !publicReader()) return '当前会话没有跨群读取权限'
+          },
+          description: '读取当前聊天的历史消息（只读，最多 50 条），可用 before 向前翻页。' +
+            (shared ? '指定 chat 可查同一人格其他会话的本地流水。' : ''),
           properties: {
             count: int('条数，默认 20，最多 50'),
             before: str('从此消息 ID 往前翻（不含本条）'),
-            ...(!canRecall() ? {} : { group: str('可选：白名单内其他群的群名或群号') }),
+            ...(shared ? { chat: str(sourceHint) } : {}),
+            ...(!canRecall() && !shared ? {} : { group: str('可选：其他群的群名或群号') }),
           },
-          execute: async ({ count, group, before }) => {
+          execute: async ({ count, group, before, chat: source }) => {
             const n = Math.max(1, Math.min(50, Number(count) || 20))
             const anchor = String(before ?? '').trim()
+            if (source && group) return { ok: false, message: 'chat 和 group 只需填写一个' }
+            const address = historyRoom(source)
+            if (address && address !== chat.chatId) {
+              const allow = publicReader()
+              if (!allow) return { ok: false, message: '当前会话未开启公开共享' }
+              return readSharedRoom(hub, address, allow, n, anchor)
+            }
             if (
-              anchor &&
+              anchor && bot.protocol === 'onebot' &&
               (!/^-?\d+$/.test(anchor) ||
                 !Number.isSafeInteger(Number(anchor)) ||
                 Number(anchor) === 0)
@@ -147,28 +176,34 @@ export function apply(ctx, config) {
               return { ok: false, message: 'before 要填有效的消息 ID' }
             const groupId = target.type === 'group' ? target.id : ''
             if (group && group !== groupId) {
-              if (!canRecall()) return { ok: false, message: '当前会话没有跨群读取权限' }
+              const read = publicReader()
+              if (!read && !canRecall()) return { ok: false, message: '当前会话没有跨群读取权限' }
               const cutoff = Date.now() - 86400000
-              const rows = hub
+              const recordsFor = (test) => hub
                 .chatLogDays()
                 .slice(-2)
                 .flatMap((day) => hub.chatLogOf(day))
-                .filter((row) => row.t >= cutoff && sharedRow(row))
+                .filter((row) => {
+                  const from = parseRoom(row.chatId)
+                  return row.t >= cutoff && from && from.kind !== 'private' &&
+                    from.botId === target.botId && from.platform === target.platform && test(row)
+                })
+              const rows = recordsFor(read || sharedRow)
               const ids = [...new Set(rows.map((row) => parseRoom(row.chatId).id))]
               const hit = await resolveGroup(bot, ids, group, target.type === 'private')
-              if (rows.some(row => !sharedRow(row))) return { ok: false, message: '群共享权限已变化' }
+              const current = read ? publicReader() : sharedRow
+              if (!current || rows.some(row => !current(row))) return { ok: false, message: '群共享权限已变化' }
               if (hit.error) return { ok: false, message: hit.error }
-              const records = rows.filter(
-                (row) => parseRoom(row.chatId).id === hit.id && sharedRow(row),
-              )
-              const end = anchor ? records.findIndex((row) => row.mid === anchor) : records.length
+              const records = recordsFor(current).filter(row => parseRoom(row.chatId).id === hit.id)
+              const end = anchor ? records.findIndex(row => row.mid === anchor ||
+                row.messageIds?.includes(anchor)) : records.length
               if (end < 0) return { ok: false, message: '未找到这条群消息' }
               return {
                 ok: true,
                 message:
                   records
                     .slice(Math.max(0, end - n), end)
-                    .map((row) => (row.mid ? '[' + row.mid + '] ' : '') + row.who + '：' + row.text)
+                    .map((row) => redact((row.mid ? '[' + row.mid + '] ' : '') + row.who + '：' + row.text))
                     .join('\n') || '没有更早的记录',
               }
             }
@@ -269,12 +304,11 @@ export function apply(ctx, config) {
             query: str('关键词，空格分隔需同时命中'),
             days: int('回溯天数，默认 30；0 为全部'),
             date: str('可选：指定日期 YYYY-MM-DD（优先于 days）'),
-            chat: str('可选：group:群ID 或 private:用户ID'),
+            chat: str(shared ? sourceHint : '可选：group:群ID 或 private:用户ID'),
           },
           required: ['query'],
           execute: async ({ query, days, date, chat: wanted }) => {
-            const only = wanted && /^(private|group|channel):([^#]+)$/.exec(String(wanted))
-            const selectedRoom = only ? roomOf(only[1], only[2]) : wanted
+            const selectedRoom = historyRoom(wanted)
             const words = String(query || '')
               .trim()
               .split(/\s+/)
@@ -284,27 +318,31 @@ export function apply(ctx, config) {
             if (wantedDay && !/^\d{4}-\d{2}-\d{2}$/.test(wantedDay))
               return { ok: false, message: 'date 要填 YYYY-MM-DD 格式的日期' }
             const all = hub.chatLogDays() || []
-            const n = Number(days)
+            const n = Number(days ?? 30)
             const from = wantedDay
               ? all.filter((d) => d === wantedDay)
               : Number.isFinite(n) && n > 0
                 ? all.slice(-n)
                 : all
             const hits = []
+            let total = 0
+            const read = publicReader() || sharedRow
+            const persona = personaId()
             for (const day of from) {
               for (const l of hub.chatLogOf(day) || []) {
                 if (
-                  l.forgottenAt || l.selfId !== self || !self || bot.selfId !== self ||
-                  l.personaId !== (hub.personaOf?.(sessionId || '') || ctx.root.config.persona?.current) ||
-                  (selectedRoom && l.chatId !== selectedRoom) ||
-                  (l.chatId !== chat.chatId && !sharedRow(l))
+                  l.forgottenAt || !self || bot.selfId !== self || l.personaId !== persona ||
+                  (selectedRoom && l.chatId !== selectedRoom)
                 )
                   continue
                 const t = String(l.text || '')
                 if (!words.every((w) => t.includes(w))) continue
+                if (l.chatId === chat.chatId ? l.selfId !== self : !read(l)) continue
                 const hhmm = new Date(l.t).toTimeString().slice(0, 5)
+                total++
+                if (hits.length >= 40) hits.shift()
                 hits.push(
-                  `${day.slice(5)} ${hhmm} [${target.type !== 'private' && l.chatId !== chat.chatId ? '其他群' : l.chatId}] ${l.who}：${t.slice(0, 120)}`,
+                  redact(`${day} ${hhmm} [${l.chatId}] ${l.who}：${t.slice(0, 120)}`),
                 )
               }
             }
@@ -316,10 +354,9 @@ export function apply(ctx, config) {
                     ? `流水里没有 ${wantedDay} 这天。`
                     : `搜了 ${from.length} 天的流水，没找到「${words.join(' ')}」。`,
               }
-            const tail = hits.slice(-40)
             return {
               ok: true,
-              message: `找到 ${hits.length} 条，最近 ${tail.length} 条：\n${tail.join('\n')}`,
+              message: `找到 ${total} 条，最近 ${hits.length} 条：\n${hits.join('\n')}`,
             }
           },
         }),

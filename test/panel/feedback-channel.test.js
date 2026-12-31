@@ -3,6 +3,45 @@ import assert from 'node:assert/strict'
 import { purposeChoiceKey, runPurpose, storedPurposeOwner } from '../../client/core/ui/purpose-run.ts'
 import { purposeFailureCode, purposeRunResult } from '../../src/chat/proactive-results.ts'
 import { createFeedback } from '../../client/core/ui/feedback-channel.ts'
+import { observeFeedbackHeader } from '../../client/core/ui/feedback-layout.ts'
+
+test('#840 浮层按嵌入面板内的标题定位，不重复计算宿主标题栏、缩放或滚动', t => {
+  const old = globalThis.ResizeObserver
+  const watched = new Set()
+  let resize
+  globalThis.ResizeObserver = class {
+    constructor(fn) { resize = fn }
+    observe(el) { watched.add(el) }
+    disconnect() { watched.clear() }
+  }
+  t.after(() => {
+    if (old) globalThis.ResizeObserver = old
+    else delete globalThis.ResizeObserver
+  })
+  const root = { offsetTop: 46, querySelectorAll: () => [crumb, title] }
+  const main = { offsetParent: root, offsetTop: 12, clientTop: 1, scrollTop: 50 }
+  const crumb = { offsetParent: main, offsetTop: 12, offsetHeight: 20 }
+  const title = { offsetParent: main, offsetTop: 44, offsetHeight: 52 }
+  const css = new Map()
+  const dispose = observeFeedbackHeader({
+    closest: () => root,
+    style: { setProperty: (key, value) => css.set(key, value), removeProperty: key => css.delete(key) },
+  })
+  assert.equal(css.get('--feedback-header'), '117px')
+  assert.deepEqual([...watched], [root, crumb, title])
+  root.offsetTop = 92
+  main.scrollTop = 0
+  resize()
+  assert.equal(css.get('--feedback-header'), '117px')
+  title.offsetHeight = 0
+  resize()
+  assert.equal(css.get('--feedback-header'), '53px')
+  crumb.offsetHeight = 0
+  resize()
+  assert.equal(css.has('--feedback-header'), false)
+  dispose()
+  assert.equal(watched.size, 0)
+})
 
 test('同类反馈去重并延长展示时间，旧计时器无法移除更新的反馈', () => {
   const channel = createFeedback()

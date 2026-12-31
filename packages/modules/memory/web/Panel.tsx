@@ -131,7 +131,7 @@ function MemoryPage({ st, draft, setDraft, toast }) {
         desc="在「长期记忆」里查看和编辑内容。这里设置如何提炼、整理和召回记忆。"
       >
         <p className="ab-muted ab-small" style={{ marginTop: 0 }}>
-          记忆按机器人账号和人格隔离。切换或删除人格不会删除原记录。
+          长期记忆按机器人账号和人格分别保存。切换或删除人格不会删除原记录。
         </p>
         <div className="ab-grid ab-memory-stats" style={{ marginBottom: 12 }}>
           <div className="ab-card ab-stat">
@@ -153,6 +153,22 @@ function MemoryPage({ st, draft, setDraft, toast }) {
           </div>
         </div>
         <div className="ab-preference-rows">
+          <Row
+            label="跨会话共享"
+            hint={
+              draft.memory?.sharing === 'off'
+                ? '不再从其他会话补充聊天记录。已经发出的消息不会撤回。'
+                : draft.memory?.sharing === 'owner-only'
+                  ? '仅在主人私聊中回顾本账号授权群的近况。'
+                  : '适用于所有机器人。同一人格的群聊、频道和私聊互通，普通群友也能问到以前的私聊内容。'
+            }
+          >
+            {f.select('memory.sharing', [
+              { value: 'all', label: '全部公开' },
+              { value: 'owner-only', label: '仅主人私聊' },
+              { value: 'off', label: '关闭共享' },
+            ])}
+          </Row>
           <Row
             label="记忆提炼模型"
             hint="仅影响从聊天中提炼事实。选择其他服务商后，待整理的聊天内容会发给该服务商。"

@@ -1,4 +1,5 @@
 import { inputWaitLimit, normalizeInputWait } from '../../../chat/policy/room-settings.ts'
+import { resolveSharing } from '../shape/sharing.ts'
 import { DEFAULT_TIER_DAYS } from '../../../persona/memory-tiers.ts'
 import { DEFAULTS } from '../shape/defaults.ts'
 import { channelIdList } from '../../bot/id.ts'
@@ -106,8 +107,7 @@ export function normalizeConversation(c: AurabotConfig, rawMemory: RawConfig) {
   c.memory.preferPersonal = bool(c.memory.preferPersonal, true)
   for (const k of ['instantCommands', 'groupMemory', 'searchRrf'])
     c.memory[k] = bool(c.memory[k], true)
-  c.memory.sharing = rawMemory.sharing === 'off' || (!rawMemory.sharing && g.ownerBrief.enabled === false)
-    ? 'off' : 'owner'
+  c.memory.sharing = resolveSharing(rawMemory.sharing, g.ownerBrief.enabled)
   c.memory.sharedGroups = channelIdList(rawMemory.sharedGroups ?? g.ownerBrief.groups)
   c.memory.sharedLines = num(rawMemory.sharedLines ?? g.ownerBrief.lines, 24, 1, 30)
   c.memory.crossContext = bool(c.memory.crossContext, false)

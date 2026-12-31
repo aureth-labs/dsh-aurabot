@@ -439,7 +439,7 @@ export function createTransport({
             return
         }
         const detail =
-          event === 'message-deleted' && notice?.channelId && notice.messageId
+          (event === 'message-deleted' || event === 'message-updated') && notice?.channelId && notice.messageId
             ? {
                 type: notice.type,
                 userId: notice.userId,

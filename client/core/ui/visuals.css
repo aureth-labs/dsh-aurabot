@@ -27,11 +27,11 @@
 }
 @keyframes ab-pending-appear { from { opacity: 0; } }
 .ab-root .ab-feedback {
-  --feedback-top: max(min(34dvh, var(--feedback-header, 68px)), calc(env(safe-area-inset-top, 0px) + 52px), calc(env(titlebar-area-height, 0px) + 52px));
-  position: fixed; left: 50%; top: var(--feedback-top); z-index: 80;
+  --feedback-top: max(min(100% - 96px, var(--feedback-header, 68px)), calc(env(safe-area-inset-top, 0px) + 52px), calc(env(titlebar-area-height, 0px) + 52px));
+  position: absolute; left: 50%; top: var(--feedback-top); z-index: 80;
   transform: translateX(-50%); width: min(540px, calc(100% - 28px));
   display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 8px; pointer-events: none;
-  max-height: calc(100dvh - var(--feedback-top) - 16px - env(safe-area-inset-bottom));
+  max-height: calc(100% - var(--feedback-top) - 4px - env(safe-area-inset-bottom, 0px));
   overflow-y: auto; scrollbar-width: thin; padding: 10px; margin-top: -10px;
   box-sizing: border-box; grid-auto-rows: max-content;
 }

@@ -7,6 +7,7 @@ import { BotRegistry } from '../../src/core/bot/instance/registry.ts'
 import { normalize } from '../../src/core/config/state/normalize.ts'
 import { LEGACY_SATORI_PLATFORMS } from '../../src/core/config/state/satori-platform.ts'
 import { satoriAdapter } from '../../packages/adapters/satori/src/index.ts'
+import { messageIds } from '../../src/core/bot/receipts.ts'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
@@ -289,6 +290,7 @@ test('Satori 适配器：真连服务端、收事件、发消息、断开', asyn
   await handle.bot.sendPrivateMessage('u9', '收到')
   const dm = await waitFor(() => server.state.posts[1])
   assert.equal(dm.body.channel_id, 'dm-9')
+  assert.equal(handle.bot.directUserId('dm-9'), 'u9')
   const history = await handle.bot.getMessageList('fresh', {
     address: 'user',
     channelType: 'private',
@@ -315,7 +317,11 @@ test('Satori 适配器：真连服务端、收事件、发消息、断开', asyn
 
   // Standard Satori Message[] on the wire, including a multi-message private reply.
   server.state.createReply = [{ id: 's1' }, { id: 's2' }]
-  assert.deepEqual(await handle.bot.sendPrivateMessage('fresh', '分成两条'), ['s1', 's2'])
+  const sent = await handle.bot.sendPrivateMessage('fresh', '分成两条')
+  assert.deepEqual(sent, ['s1', 's2'])
+  assert.deepEqual(messageIds(sent), [
+    { id: 's1', channelId: 'opaque-7' }, { id: 's2', channelId: 'opaque-7' },
+  ])
   server.state.createReply = [{ id: 'canonical', message_id: 'other' }]
   assert.deepEqual(await handle.bot.sendMessage('chan-1', '按 Satori 消息编号'), ['canonical'])
   for (const invalid of [[], {}, [{}], ['ok'], [{ id: '' }], [{ id: '', message_id: 'other' }], [{ message_id: 123 }]]) {
