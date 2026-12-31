@@ -38,7 +38,8 @@ export function createNoticeRelay({
   const buf = new Map()
   let timer = null
   let disposed = false
-  let retry = 0
+  const inFlight = new Map()
+  const retries = new WeakMap<object, number>()
 
   function windowMsNow() {
     try {
@@ -88,32 +89,34 @@ export function createNoticeRelay({
   }
 
   async function flush() {
-    const items = take()
+    const items = take().filter(item => enabled(item.kind, item.sessionId))
     if (!items.length) return false
+    for (const item of items) inFlight.set(item.id, item)
     let ok = false
     try {
       ok = (await compose?.(items)) === true
     } catch (error) {
       log?.warn?.('上报推送失败：', error.message)
     }
-    if (ok) {
-      retry = 0
-      log?.info?.(`上报推送成功：${items.length} 条`)
-      return true
+    // Resolution notifications can arrive while the transport still owns this batch.
+    // Object identity prevents a late completion from touching a new batch after clear().
+    let pending = 0
+    for (const item of items) {
+      if (inFlight.get(item.id) !== item) continue
+      inFlight.delete(item.id)
+      if (ok || !enabled(item.kind, item.sessionId)) continue
+      const attempts = retries.get(item) ?? 0
+      if (attempts >= retryMax) {
+        log?.warn?.('上报达到重试次数上限，停止推送：' + (item.title || item.tool || item.kind))
+        continue
+      }
+      retries.set(item, attempts + 1)
+      buf.set(item.id, item)
+      pending++
     }
-    if (retry >= retryMax) {
-      retry = 0
-      log?.warn?.(
-        `上报有 ${items.length} 条一直没推出去，放弃：${items.map((it) => it.title || it.tool || it.kind).join('、')}`,
-      )
-      return false
-    }
-    retry += 1
-    log?.info?.(`上报推送没成功（第 ${retry} 次重试）：${items.length} 条`)
-    if (disposed) return false
-    for (const it of items) buf.set(it.id, it)
-    schedule(retryDelayMs)
-    return false
+    if (ok) log?.info?.(`上报已提交至会话：${items.length} 条`)
+    if (pending && !timer) schedule(retryDelayMs)
+    return ok
   }
 
   function announce(kind, info) {
@@ -123,7 +126,7 @@ export function createNoticeRelay({
     if (!key || seen.has(key)) return false
     seen.set(key, Date.now())
     prune()
-    buf.set(key, { kind, at: Date.now(), ...info })
+    buf.set(key, { ...info, kind, id: key, at: Date.now() })
     if (buf.size >= maxItems) {
       schedule(0)
       return true
@@ -136,7 +139,7 @@ export function createNoticeRelay({
   function cancel(id) {
     const key = String(id || '')
     if (!key) return false
-    const had = buf.delete(key)
+    const had = inFlight.delete(key) || buf.delete(key)
     if (had && buf.size === 0 && timer) {
       clearTimeout(timer)
       timer = null
@@ -146,6 +149,7 @@ export function createNoticeRelay({
 
   function clear() {
     take()
+    inFlight.clear()
     seen.clear()
   }
   function dispose() {

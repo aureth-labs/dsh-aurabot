@@ -1,3 +1,4 @@
+import { sentIds } from './receipts.ts'
 import type {
   BotLike,
   BotStatus,
@@ -76,14 +77,14 @@ export abstract class Bot implements BotLike {
     throw new UnsupportedApiError(this, 'sendMessage')
   }
 
-  async sendMessage(channelId: string, content: unknown, options?: SendOptions): Promise<unknown> {
-    return this.createMessageEncoder(channelId, options).send(content as ElementSource)
+  async sendMessage(channelId: string, content: unknown, options?: SendOptions): Promise<string[]> {
+    return sentIds(await this.createMessageEncoder(channelId, options).send(content as ElementSource))
   }
   abstract sendPrivateMessage(
     userId: string,
     content: unknown,
     options?: SendOptions,
-  ): Promise<unknown>
+  ): Promise<string[]>
 
   async internal<T = any>(
     action: string,

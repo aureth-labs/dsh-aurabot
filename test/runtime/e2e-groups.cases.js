@@ -53,7 +53,10 @@ export function registerGroupsTests({ BOT, grp, text, until, groupTurnsSince, sl
 
   test('群聊被引用仍能唤醒，模型的普通回复不附加引用或 @', async () => {
     const outgoing = await fixture.api.hub.sendText('group:555#qq/adapter-onebot', '前一条测试消息')
-    const sentId = String(outgoing.message_id)
+    assert.equal(outgoing.length, 1)
+    const [sentId] = outgoing
+    assert.equal(typeof sentId, 'string')
+    assert.ok(sentId)
     const target = grp('555', '779', [{ type: 'reply', data: { id: sentId } }, ...text('谢谢你')])
     const n = sentTo('group', '555').length
     fixture.mock.push(target)

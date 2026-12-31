@@ -15,7 +15,7 @@ export function registerBrokerTests({ makeBroker, makeHub }, fixture) {
       undefined,
       { turnNotice: true },
     )
-    assert.deepEqual(r, { message_id: 'm1' }, '回合内直发返回真实发送回执（sendText 立刻完成）')
+    assert.deepEqual(r, ['m1'], '回合内直发返回真实发送回执（sendText 立刻完成）')
     assert.equal(sent.length, 1, '这条真的发到 QQ 了')
     assert.equal(submitted.length, 0, '不进代发决断——慢工具兜底与代发不会再重复同一句话')
     assert.equal(counters.reserves, 0, '回合内直发不占策略源额度')

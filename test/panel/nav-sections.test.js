@@ -143,3 +143,46 @@ test('顶级分组与自定义分组使用和插件入口相同的滚动标签',
     assert.equal(label.children[0].type, 'span')
   }
 })
+
+test('#841 常用只筛选插件入口，保留分组和全局设置，查找其他插件后恢复全部', () => {
+  const { draw, store, catalog } = sidebar()
+  const before = JSON.stringify(catalog)
+  store.set('aurabot.pref.nav.favorites', JSON.stringify(['voice', 'missing-plugin']))
+  const filters = result => findAll(
+    find(result.tree, node => node.props.className === 'v2-plugin-filter'),
+    node => node.props.role === 'radio',
+  )
+  const all = draw()
+  assert.equal(filters(all)[0].props['aria-checked'], true)
+  assert.ok(all.tabs[2].includes('browser'))
+  all.buttons[2].props.onClick()
+  filters(draw())[1].props.onClick()
+  const pinned = draw()
+  assert.equal(filters(pinned)[1].props['aria-checked'], true)
+  assert.ok(pinned.tabs[2].includes('global'))
+  assert.ok(pinned.tabs[2].includes('voice'))
+  assert.ok(pinned.tabs[2].includes('folder:parent'))
+  assert.ok(pinned.tabs[2].includes('folder:child'))
+  assert.ok(!pinned.tabs[2].includes('browser'))
+  assert.deepEqual(pinned.tabs.slice(0, 2), all.tabs.slice(0, 2))
+  const palette = find(pinned.tree, node => node.props.className === 'v2-palette')
+  find(palette, node => node.type === 'button' && text(node) === '浏览器').props.onClick()
+  draw('browser')
+  const restored = draw('browser')
+  assert.equal(filters(restored)[0].props['aria-checked'], true)
+  assert.ok(restored.tabs[2].includes('browser'))
+  assert.equal(JSON.stringify(catalog), before)
+})
+
+test('#841 常用列表为空或仅有卸载过的插件时，仍能看到完整列表和操作说明', () => {
+  for (const saved of [[], ['removed'], null]) {
+    const { draw, store } = sidebar()
+    store.set('aurabot.pref.nav.favorites', JSON.stringify(saved))
+    const all = draw()
+    const filter = find(all.tree, node => node.props.className === 'v2-plugin-filter')
+    findAll(filter, node => node.props.role === 'radio')[1].props.onClick()
+    const empty = draw()
+    assert.deepEqual(empty.tabs, all.tabs)
+    assert.match(text(empty.tree), /设为常用/)
+  }
+})

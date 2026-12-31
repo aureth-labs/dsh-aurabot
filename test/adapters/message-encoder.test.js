@@ -38,7 +38,7 @@ test('社区编码器收到自定义元素，递归渲染子节点，每条消�
   })
   assert.deepEqual(
     await Promise.all([bot.sendMessage('1', items[0].value), bot.sendMessage('2', '单独')]),
-    ['左[蓝]右', '单独'],
+    [['左[蓝]右'], ['单独']],
   )
 })
 
@@ -49,7 +49,7 @@ test('Telegram 图文保留顺序，单图通过 sendPhoto 发送', async () => 
     return { message_id: 1, chat: { id: 1 } }
   })
   await bot.sendMessage('1', '前<img src="https://example.org/a"/>后')
-  assert.equal((await bot.sendMessage('1', '<img src="https://example.org/a"/>')).id, '1')
+  assert.deepEqual(await bot.sendMessage('1', '<img src="https://example.org/a"/>'), ['1'])
   assert.deepEqual(
     calls.map(([method, p]) => [method, p.caption || p.text, p.photo]),
     [
@@ -74,7 +74,7 @@ test('OneBot 图文、文件、视频合并为原生消息，戳一戳在两个�
   const body =
     '<message>前<img src="file:///a.png"/><file src="file:///a.txt" name="a.txt"/><video src="file:///a.mp4"/><onebot:poke id="45"/>后</message>'
   const [item] = parseReply(body, { modelReply: true, replyElements: bot.replyElements }).items
-  await bot.sendMessage('23', item.value, { sourceUserId: '67' })
+  assert.deepEqual(await bot.sendMessage('23', item.value, { sourceUserId: '67' }), ['1', '3'])
   assert.deepEqual(
     calls.map((call) => call.action),
     ['send_group_msg', 'send_poke', 'send_group_msg'],
@@ -165,7 +165,7 @@ test('官方 QQ 和 Telegram 忽略 OneBot 扩展，仍投递相邻文本', asyn
     })
     assert.deepEqual(items, [{ kind: 'text', value: '前后' }])
     await bot.sendPrivateMessage('45', '前<onebot:poke/><poke/>后')
-    assert.equal((await bot.sendMessage('23', '<onebot:poke/>')).skipped, true)
+    assert.deepEqual(await bot.sendMessage('23', '<onebot:poke/>'), [])
   }
   assert.deepEqual(texts, ['前后', '前后'])
 })
@@ -191,7 +191,11 @@ test('OneBot 网关明确拒绝附件时保留前后文字，超时不重发', a
   })
   bot.markOnline()
   const content = '甲<file src="file:///missing.txt"/>乙'
-  await bot.sendMessage('23', content)
+  await assert.rejects(bot.sendMessage('23', content), error => {
+    assert.equal(error.outcome, 'unknown')
+    assert.deepEqual(error.sentIds, ['2', '4'], '只确认文字，附件失败不能记成整段成功')
+    return true
+  })
   assert.deepEqual(delivered, ['甲', '乙'])
   assert.equal(warnings.length, 1)
   const before = attempts

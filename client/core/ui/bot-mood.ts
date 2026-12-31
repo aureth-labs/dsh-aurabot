@@ -1,3 +1,5 @@
+import { privateTarget } from '../../../src/core/pipeline/target.ts'
+import { connectionOwners } from '../../../src/core/bot/owner-targets.ts'
 import { isHomeAccount } from '../console-view.ts'
 import { API } from '../api/api.ts'
 import {
@@ -215,10 +217,10 @@ export function onlineOwnersForBot(cfg: any, row: BotMoodRow): BotOwnerOption[] 
   if (!row.isOnline || !row.selfId || !row.platform || !row.botId) return []
   const matched: Array<{ userId: string; role: 4 | 5; note: string; order: number }> = []
   const seen = new Set<string>()
-  const owners = Array.isArray(cfg?.owners) ? cfg.owners : []
-  owners.forEach((owner: any, order: number) => {
-    if (!owner || owner.platform !== row.platform) return
-    if (owner.botId && owner.botId !== row.botId) return
+  const owners = connectionOwners(cfg, {
+    platform: row.platform, id: row.botId, instanceScoped: row.connection?.instanceScoped,
+  })
+  owners.forEach((owner, order) => {
     const userId = String(owner.userId || '').trim()
     if (!userId || seen.has(userId)) return
     seen.add(userId)
@@ -233,19 +235,14 @@ export function onlineOwnersForBot(cfg: any, row: BotMoodRow): BotOwnerOption[] 
   return matched.map((owner) => {
     const roleTag = owner.role === 5 ? '主人' : '管理员'
     const noteText = owner.note ? `${owner.note}（${owner.userId}）` : owner.userId
+    const target = { ...privateTarget(row.platform, row.botId, owner.userId), selfId: row.selfId }
     return {
-      key: `${row.platform}/${row.botId}/${owner.userId}`,
+      key: JSON.stringify(target),
       userId: owner.userId,
       role: owner.role,
       note: owner.note,
       label: `${noteText} · ${roleTag}`,
-      target: {
-        platform: row.platform,
-        botId: row.botId,
-        type: 'private',
-        id: owner.userId,
-        selfId: row.selfId,
-      },
+      target,
     }
   })
 }

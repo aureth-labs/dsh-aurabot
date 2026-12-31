@@ -59,6 +59,7 @@ export type { ModuleSendOptions }
 
 export interface BroadcastResult {
   target: Target
+  messageIds: string[]
   ok: boolean
   error?: string
 }

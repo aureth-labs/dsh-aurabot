@@ -369,7 +369,7 @@ test('消息和文件只投递到当前账号白名单中的完整目标', async
     },
     sendFile: async (room) => {
       sent.push(room)
-      return true
+      return ['file-id']
     },
   }
   const tools = chatToolsFor({ config: cfg, hub })

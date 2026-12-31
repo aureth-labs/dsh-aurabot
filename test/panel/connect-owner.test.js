@@ -21,7 +21,10 @@ function fixture() {
     qqScans: {}, biliScans: {},
     notRainMeow: { snapshot, start() { phase = 'downloading'; return snapshot() }, cancel() { phase = 'cancelled'; cancelled++ } },
   })
-  bot.sendPrivateMessage = async (id, msg) => { messages.push([id, msg]) }
+  bot.sendPrivateMessage = async (id, msg) => {
+    messages.push([id, msg])
+    return [String(messages.length)]
+  }
   const post = (path, body) => routes.get('/panel/' + path)({ method: 'POST', body })
   const owner = (action, recipient, code) => post('connect/owner', { ...bot, botId: bot.id, action, recipient, code })
   return { bot, pairing, messages, owner, post, config: () => cfg, cancelled: () => cancelled }
@@ -43,6 +46,19 @@ test('主动验证码仅通过私聊送达，仅在控制台对指定账号一�
   assert.equal(ui.config().owners[0].userId, '123')
   assert.equal(ui.config().inboundAccess.privateUsers[0].id, '123')
 })
+test('绑定主人需要可用的消息 ID，未确认的私聊验证码不能激活或绕过验证', async () => {
+  for (const receipt of [undefined, null, false, true, [], {}, { ok: true }, [''], { id: 1, cancelled: true }]) {
+    const ui = fixture()
+    let code
+    ui.bot.sendPrivateMessage = async (_, msg) => { code = ownerCode(msg); return receipt }
+    const result = await ui.owner('send', '123')
+    assert.equal(result.ok, false)
+    assert.ok(code)
+    assert.equal((await ui.owner('verify', '123', code)).ok, false)
+    assert.equal(ui.config().owners.length, 0)
+  }
+})
+
 test('私聊失败、过期、手动验证码都不能通过主动验证', async t => {
   t.mock.timers.enable({ apis: ['Date'] })
   const ui = fixture()
@@ -55,6 +71,24 @@ test('私聊失败、过期、手动验证码都不能通过主动验证', async
   assert.equal((await ui.owner('send', '123')).ok, false)
   assert.equal(ui.config().owners.length, 0)
 })
+test('验证码在途时切号或掉线，不报告成功，即使原账号重新上线也不能使用旧码', async () => {
+  for (const changed of [{ selfId: 'another' }, { status: 'offline' }]) {
+    const ui = fixture()
+    let code
+    ui.bot.sendPrivateMessage = async (_, msg) => {
+      code = ownerCode(msg)
+      Object.assign(ui.bot, changed)
+      return ['delivered']
+    }
+    const result = await ui.owner('send', '123')
+    assert.equal(result.ok, false)
+    assert.match(result.message, /失效/)
+    Object.assign(ui.bot, { selfId: 'self', status: 'online' })
+    assert.equal((await ui.owner('verify', '123', code)).ok, false)
+    assert.equal(ui.config().owners.length, 0)
+  }
+})
+
 test('下载只接受本次接入的取消，前端失联后自动终止', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const ui = fixture()

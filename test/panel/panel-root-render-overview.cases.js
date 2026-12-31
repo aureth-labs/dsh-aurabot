@@ -97,6 +97,28 @@ export function registerOverviewTests({ loadPanel, text, minimalSt, readyPanel }
     assert.equal(buttons(render()).length, 1)
   })
 
+  test('#846 概览与主动私聊一致，多位联系人首次进入前不默认联系列表第一人', () => {
+    const account = { platform: 'qq', id: 'one', selfId: '123', instanceId: 'adapter-onebot', status: 'online' }
+    const st = {
+      ...minimalSt,
+      config: { ...minimalSt.config, owners: ['456', '789'].map(userId => ({ platform: 'qq', botId: 'one', userId, role: 5 })) },
+      connections: [account],
+      modules: [{ id: 'purpose', running: 'builtin' }],
+    }
+    const panel = loadPanel()
+    const render = () => panel.render('Overview', { st, overviewMode: 'dashboard' })
+    const fire = tree => find(tree, el => el.type === 'button' && text(el) === '主动私聊')
+    const initial = render()
+    assert.equal(fire(initial.tree).props.disabled, true)
+    const picker = find(initial.raw, el => el.props?.ariaLabel?.includes('联系的主人'))
+    assert.equal(picker.props.value, '')
+    picker.props.onChange(picker.props.options[1].value)
+    const ready = render()
+    assert.equal(fire(ready.tree).props.disabled, false)
+    const choice = find(ready.raw, el => el.props?.ariaLabel?.includes('联系的主人'))
+    assert.equal(JSON.parse(choice.props.value).id, '789')
+  })
+
   test('运行概览可为指定的在线账号单独绑定主人，不依赖主动私聊插件', async () => {
     const account = { platform: 'qq', instanceId: 'adapter-onebot', id: 'one', selfId: '123', status: 'online' }
     const st = {

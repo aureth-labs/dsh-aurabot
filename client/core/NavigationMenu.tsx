@@ -5,7 +5,7 @@ import { creationActions, displayNameKey } from './canvas.ts'
 import React, { useRef, useState } from './ui/react.ts'
 import { Button } from '../openaffectui/ui/Button.tsx'
 
-export function useNavMenu({ select, rename, add, remove, canvas }) {
+export function useNavMenu({ select, rename, add, remove, canvas, favorite }) {
   const [menu, setMenu] = useState(null)
   const popup = useRef(null)
   const close = () => setMenu(null)
@@ -43,12 +43,14 @@ export function useNavMenu({ select, rename, add, remove, canvas }) {
     }
   }, [menu])
 
+  const show = (tab, plugin, rail = false) => (anchor: HTMLElement, x: number, y: number) => {
+    if (!anchor?.isConnected || anchor.closest('[inert], [data-lifted]')) return
+    const rect = anchor.getBoundingClientRect()
+    setMenu({ tab, plugin, rail, x: x || rect.left, y: y || rect.bottom, anchor })
+  }
   const contextMenu = (tab, plugin, rail = false) => (e) => {
     e.preventDefault()
-    if (e.currentTarget.closest('[data-lifted]')) return
-    const anchor = e.currentTarget
-    const rect = anchor.getBoundingClientRect()
-    setMenu({ tab, plugin, rail, x: e.clientX || rect.left, y: e.clientY || rect.bottom, anchor })
+    show(tab, plugin, rail)(e.currentTarget, e.clientX, e.clientY)
   }
   function action(text, run, disabled = false, destructive = false) {
     return (
@@ -75,6 +77,7 @@ export function useNavMenu({ select, rename, add, remove, canvas }) {
     if (value !== null) rename(renameId, value || null)
   })
   const folder = menu?.tab.folder
+  const pin = menu && favorite(menu.tab.pluginTabs?.primary || menu.tab.id)
   const controls = menu?.plugin && canvas?.pluginActions(menu.plugin)
   const id = folder?.id
   const busy = !!canvas?.busy
@@ -118,6 +121,7 @@ export function useNavMenu({ select, rename, add, remove, canvas }) {
             controls?.row && (!menu.plugin.locked || menu.plugin.instance) &&
               action(controls.on ? '停用插件' : '启用插件', controls.toggle, busy),
             controls?.row && controls.running && !menu.plugin.locked && action('重载配置', controls.reload, busy),
+            pin && action(pin.active ? '移出常用' : '设为常用', pin.toggle),
             renameButton,
             controls?.row && menu.plugin.reusable && action('复制配置', () => add(menu.plugin), busy),
             controls?.row && menu.plugin.reusable && action('管理多份配置', controls.manage),
@@ -126,5 +130,5 @@ export function useNavMenu({ select, rename, add, remove, canvas }) {
           ]}
     </div>
   )
-  return { contextMenu, content, close }
+  return { contextMenu, show, content, close }
 }

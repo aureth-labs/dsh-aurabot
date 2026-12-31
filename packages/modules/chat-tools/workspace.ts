@@ -1,3 +1,4 @@
+import { acknowledged } from '../../../src/core/bot/receipts.ts'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
@@ -72,7 +73,7 @@ export function outputTool(ctx, { hub, bot, chat, target, session }) {
       const path = join(dir, name)
       if (!current()) return { ok: false, message: '当前权限已变更' }
       await writeFile(path, content, { flag: 'wx', mode: 0o600 })
-      return current() && (await hub.sendFile(chat.chatId, path, name))
+      return current() && acknowledged(await hub.sendFile(chat.chatId, path, name))
         ? { ok: true, message: '新文件已发回当前聊天。' }
         : { ok: false, message: '文件未发送。' }
     },

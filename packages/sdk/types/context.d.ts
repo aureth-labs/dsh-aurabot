@@ -354,13 +354,13 @@ interface AuraContext {
     targets: Target[],
     content: ElementSource,
     options?: { timeoutMs?: number },
-  ): Promise<Array<{ target: Target; ok: boolean; error?: string }>>
+  ): Promise<Array<{ target: Target; ok: boolean; messageIds: string[]; error?: string }>>
   broadcastTo(
     bot: Bot,
     channels: readonly string[],
     content: ElementSource,
     options?: { timeoutMs?: number },
-  ): Promise<Array<{ target: Target; ok: boolean; error?: string }>>
+  ): Promise<Array<{ target: Target; ok: boolean; messageIds: string[]; error?: string }>>
   adapter(spec: AdapterSpec, config?: unknown): Promise<{ bot: Bot; dispose(): Promise<void> }>
 
   ask(options: any): Promise<any>

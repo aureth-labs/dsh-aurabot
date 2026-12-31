@@ -1,3 +1,4 @@
+import { sentIds } from '../../../src/core/bot/receipts.ts'
 import { captureTarget } from '../../../src/core/bot/target-scope.ts'
 import { isSandboxBot } from '../../../src/core/config/owners.ts'
 import { registerRecords, type Report } from './records.ts'
@@ -46,6 +47,7 @@ type Entry = {
   expires: number
   done: string[]
   attempts: number
+  uncertain?: boolean
   retryAt: number
 }
 const key = (t: Address) => JSON.stringify([t.platform, t.botId, t.selfId, t.type, t.id])
@@ -184,12 +186,6 @@ function createTargetReader(ctx: PluginContext) {
   }
 }
 
-const ids = (v: unknown): string[] => {
-  if (Array.isArray(v)) return v.flatMap(ids)
-  if (typeof v === 'string' || typeof v === 'number') return [String(v)]
-  const r = v as { id?: string; message_id?: string }
-  return r?.id || r?.message_id ? [String(r.id ?? r.message_id)] : []
-}
 function validate(features: SubscriptionFeature[]) {
   if (
     !Array.isArray(features) ||
@@ -405,7 +401,7 @@ export function apply(ctx: PluginContext & {
       }
     }
     if (row.done.includes(destination)) return { ok: true, receipts: [] }
-    if (row.retryAt > now || row.attempts >= 6) return fail()
+    if (row.uncertain || row.retryAt > now || row.attempts >= 6) return fail()
     const bot = ctx.bots.get(t.botId, t.platform)
     if (!bot || bot.status !== 'online' || !listed(ctx, t)) return fail()
     row.retryAt = now + Math.min(120000, 5000 * 2 ** row.attempts++)
@@ -415,18 +411,29 @@ export function apply(ctx: PluginContext & {
         t.type === 'private'
           ? bot.sendPrivateMessage(t.id, n.content)
           : bot.sendMessage(t.id, n.content))
-      if (!ctx.text.sent(result)) throw Error('未确认')
+      const messageIds = sentIds(result)
+      if (!messageIds.length) {
+        row.uncertain = true
+        ledger.save()
+        ctx.logger.warn(plugin + ' 订阅未收到消息编号，停止自动补发以免重复')
+        return fail()
+      }
       row.done.push(destination)
       ledger.save()
-      const messageIds = ids(result)
       try {
         record(plugin, entry, t, messageIds)
       } catch {
         ctx.logger.warn('播报已发出，来源记录无法保存到磁盘。')
       }
       return { ok: true, receipts: [{ target: t, ids: messageIds }] }
-    } catch {
-      ctx.logger.warn(plugin + ' 订阅投递未确认，等待来源重试')
+    } catch (error) {
+      if (error?.uncertain || error?.outcome === 'unknown') {
+        row.uncertain = true
+        ledger.save()
+        ctx.logger.warn(plugin + ' 订阅送达结果不确定，停止自动补发以免重复')
+        return fail()
+      }
+      ctx.logger.warn(plugin + ' 订阅投递失败，等待来源重试')
       return fail()
     }
   }

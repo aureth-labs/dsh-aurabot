@@ -1,3 +1,4 @@
+import { acknowledged } from '../../../src/core/bot/receipts.ts'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, open, realpath, rm, writeFile } from 'node:fs/promises'
@@ -210,8 +211,8 @@ export function folderTools(ctx: PluginContext, where, storeFor: () => Store) {
       const result = await checkout(ctx.root.config, storeFor(), id, folderLimit(ctx), { target, user })
       try {
         if (!current('localSend') || !ctx.root.config.files?.enabled) throw Error(denied)
-        const sent = await ctx.chat.sendFile(chat.chatId, result.file, result.name)
-        return { ok: !!sent, message: sent ? '文件已发送' : '文件未送达' }
+        const sent = acknowledged(await ctx.chat.sendFile(chat.chatId, result.file, result.name))
+        return { ok: sent, message: sent ? '文件已发送' : '文件未送达' }
       } finally {
         await rm(result.file, { force: true })
       }

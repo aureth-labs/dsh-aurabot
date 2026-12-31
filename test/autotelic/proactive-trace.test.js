@@ -59,7 +59,7 @@ test('主动发送成功：聊天流水有 bot 行（带 proactive），桥接�
     undefined,
     { proactive: true, proactiveCause: 'bili' },
   )
-  assert.equal(r.message_id, 42)
+  assert.deepEqual(r, ['42'])
   assert.equal(s.calls.length, 1)
   assert.deepEqual(s.hub.saidElsewhereOf('private:10001#qq/adapter-onebot'), [
     '刷到个视频，挺有意思的\nhttps://b23.tv/abc',
@@ -141,7 +141,7 @@ test('主动发图：留痕记成 [图片]（路径直发）', async (t) => {
     proactive: true,
     proactiveCause: 'bili',
   })
-  assert.equal(r.message_id, 42)
+  assert.deepEqual(r, ['42'])
   assert.deepEqual(s.hub.saidElsewhereOf('private:10001#qq/adapter-onebot'), ['[图片]'])
 })
 

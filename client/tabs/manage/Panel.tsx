@@ -161,7 +161,11 @@ export function ManageTools({ mods, st, go, visible = true, origin = 'manage', i
   ])
   const cached = cache[view]
   const data = cached?.data
-  const query = search.trim().toLowerCase()
+  const term = search.trim().toLowerCase()
+  const taskSearch = ['spawn_teammate', '派活', '任务委派', '子代理', '子智能体'].includes(term)
+  const query = taskSearch ? 'aura-tool-task' : term
+  const taskHint = taskSearch || term === 'aura-tool-task' || term === '委派'
+  const taskListed = (data?.model?.resident ?? data?.tools ?? []).some(item => item.name === 'aura-tool-task')
   const catalog = data?.tools || []
   const tools = catalog.filter((t) =>
     [t.name, t.plugin, t.instance, t.description, ...(t.aliases ?? [])].some((v) =>
@@ -204,6 +208,14 @@ export function ManageTools({ mods, st, go, visible = true, origin = 'manage', i
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+      )}
+      {data?.ok && taskHint && (
+        <p role="status" className="ab-note">
+          spawn_teammate 由 DSH 提供。AuraBot 会话通过 aura-tool-task 委派任务。
+          {data.taskReady === false ? '当前宿主未提供可续接的子会话，请检查 DSH 子智能体服务。'
+            : !taskListed ? '当前列表没有该入口，请检查在线账号和权限管理中的委派权限。'
+            : '能否发起任务取决于当前会话的权限。'}
+        </p>
       )}
       {!data ? (
         <LoadSkeleton layout="cards" label="正在读取工具" />

@@ -14,7 +14,10 @@ const OWNER = '10000001'
 const BOT = '20000002'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+let failModel = false
+const providerError = () => new Error('403: account_unavailable diagnostic-must-not-leak')
 async function brain() {
+  if (failModel) throw providerError()
   await sleep(1)
   return '<message>嗯</message>'
 }
@@ -57,6 +60,7 @@ before(async () => {
   fake = createFakeDsh({ brain })
   const defaultStream = fake.ctx.llm.stream.bind(fake.ctx.llm)
   fake.ctx.llm.stream = async function* (request) {
+    if (failModel) throw providerError()
     if (!request.system?.includes('准备主动发言')) return yield* defaultStream(request)
     yield { type: 'text-delta', text: '<message>今天过得怎么样？</message>' }
     yield { type: 'finish', reason: { kind: 'stop' } }
@@ -188,4 +192,25 @@ test('手动试跑：引擎关着时明确拒绝；打开后能真跑一轮并�
   assert.equal(sentToOwner().length, before + 1, JSON.stringify(r))
 
   await save({ enabled: false, awakeFrom: 8, awakeTo: 23 })
+})
+
+test('运行概览与主动私聊使用相同的失败状态，只展示可公开的错误分类', async () => {
+  const target = { platform: 'qq', botId: 'adapter-onebot', selfId: BOT, id: OWNER, type: 'private' }
+  await save({ enabled: true, awakeFrom: 0, awakeTo: 24 })
+  const before = sentToOwner().length
+  failModel = true
+  try {
+    for (const route of ['/purpose/fire', '/panel/purpose/run']) {
+      const result = await call(route, { target })
+      assert.equal(result.ok, false)
+      assert.equal(result.outcome, 'failed')
+      assert.equal(result.investigate, true)
+      assert.match(result.message, /生成失败.*账号不可用.*403/)
+      assert.doesNotMatch(JSON.stringify(result), /diagnostic-must-not-leak/)
+    }
+    assert.equal(sentToOwner().length, before)
+  } finally {
+    failModel = false
+    await save({ enabled: false, awakeFrom: 8, awakeTo: 23 })
+  }
 })

@@ -201,3 +201,47 @@ test('撤一个不存在的 id 不影响别的', async () => {
   assert.equal(r.cancel('nope'), false)
   assert.equal(r.pending(), 1)
 })
+
+for (const kind of ['approval', 'question']) {
+  test('#847 推送期间完成的 ' + kind + ' 不参与重试，保留未处理和新到事项', async t => {
+    for (const all of [false, true]) {
+      const wait = Promise.withResolvers()
+      const batches = []
+      const relay = createNoticeRelay({
+        getConfig: () => cfg(),
+        compose: async rows => {
+          batches.push(rows.map(item => item.id))
+          return batches.length === 1 ? wait.promise : true
+        },
+      })
+      t.after(() => relay.dispose())
+      for (const id of ['A', 'B']) relay.announce(kind, { id })
+      const first = relay.flush()
+      assert.equal(relay.cancel('A'), true)
+      if (all) assert.equal(relay.cancel('B'), true)
+      else relay.announce(kind, { id: 'C' })
+      wait.resolve(false)
+      await first
+      assert.equal(relay.pending(), all ? 0 : 2)
+      await relay.flush()
+      assert.deepEqual(batches, all ? [['A', 'B']] : [['A', 'B'], ['C', 'B']])
+    }
+  })
+}
+
+test('#847 旧推送晚于清理返回和重试前禁用时，均不恢复旧提醒', async t => {
+  const wait = Promise.withResolvers()
+  const config = cfg()
+  const relay = createNoticeRelay({ getConfig: () => config, compose: () => wait.promise })
+  t.after(() => relay.dispose())
+  relay.announce('question', { id: 'A' })
+  const first = relay.flush()
+  relay.clear()
+  relay.announce('approval', { id: 'B' })
+  wait.resolve(false)
+  await first
+  assert.equal(relay.pending(), 1)
+  config.notice.approval = false
+  await relay.flush()
+  assert.equal(relay.pending(), 0)
+})

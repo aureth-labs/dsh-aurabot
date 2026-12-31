@@ -1,3 +1,4 @@
+import { acknowledged } from '../../../src/core/bot/receipts.ts'
 import { rm, writeFile } from 'node:fs/promises'
 import { taskDirectory } from './workspace.ts'
 import { hasFullAccess, permits } from '../../../src/core/config/permissions.ts'
@@ -177,7 +178,7 @@ export function attachmentTools(ctx, { bot, hub, chat, target, session, environm
           if (!valid() || workspaceDirOf(ctx.root.config) !== root)
             return { ok: false, message: '会话或工作区已变化' }
           stage = '发回文件'
-          if (send && !(await hub.sendFile(chat.chatId, output, label)))
+          if (send && !acknowledged(await hub.sendFile(chat.chatId, output, label)))
             return { ok: false, message: '文件未能发送' }
           keep = elevated
           return {

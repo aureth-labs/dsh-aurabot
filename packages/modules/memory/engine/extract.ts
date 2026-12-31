@@ -145,7 +145,7 @@ export function createExtraction(deps: Record<string, any>) {
         name: old.name || name,
         at: Date.now(),
       }
-      if (state.dirtyProfiles) delete state.dirtyProfiles[qq]
+      // Style, tags and structured fields do not rebuild the profile text.
       changed = true
     }
     const names = new Map(

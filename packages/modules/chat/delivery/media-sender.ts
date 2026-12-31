@@ -19,7 +19,7 @@ export const externalMedia = (s: unknown) =>
   /^(?:https?:\/\/|base64:\/\/|data:[\w.+/-]+;base64,)/i.test(String(s))
 
 export function createMediaSender({
-  isDisposed, sendSegments, getConfig, log, quote, targetOf, botOf, cleaningFor, transmit, bump,
+  isDisposed, sendSegments, getConfig, log, quote, targetOf, botOf, cleaningFor, bump,
   outputScope, stickers,
 }) {
   async function sendVoiceFile(chatId, file, note) {
@@ -197,19 +197,16 @@ export function createMediaSender({
         : Math.round(size / 1024) + ' KB'
     const url = await mediaSource(cfg, checked)
     try {
-      const r = await transmit(
-        tgt,
-        [{ type: 'file', attrs: { url, name: label } }],
-        FILE_TIMEOUT_MS,
+      const r = await sendSegments(
+        chatId, [{ type: 'file', attrs: { url, name: label } }], '[文件] ' + label,
+        { timeoutMs: FILE_TIMEOUT_MS, queue: false, throwOnError: true },
       )
-      if (isDisposed()) return null
-      bump('sent')
+      if (isDisposed() || !reallySent(r)) return null
       log.info(`${chatId}：发文件「${label}」（${srcLabel}）`)
       return r
     } catch (error) {
       if (isDisposed()) return null
       if (outputScope.getStore()?.replyToken?.superseded) return null
-      bump('errors')
       log.warn(
         `${chatId}：发文件「${label}」失败${isDefiniteFailure(error) ? '' : '，发送结果不确定，不再重发'}：`,
         error.message,

@@ -1,3 +1,5 @@
+import { purposeDeliveryOutcome } from '../../../../../src/chat/proactive-results.ts'
+import { DeliveryError } from '../../../../../src/core/bot/delivery.ts'
 import { acceptReminders } from '../../../../../src/core/store/migrations/v1-reminders.ts'
 import { randomUUID } from 'node:crypto'
 import { isOn } from '../../../../../src/core/config/state/switch.ts'
@@ -250,6 +252,13 @@ export function createReminders({
     return result.raw ?? ''
   }
 
+  async function deliver(room: string, text: string, userText: string) {
+    const outcome = purposeDeliveryOutcome(await hub.deliver(room, text, { userText, modelReply: true }))
+    if (outcome === 'delivery-failed' || outcome === 'delivery-partial')
+      throw new DeliveryError('消息未获完整回执，已停止自动补发', 'unknown')
+    return outcome === 'sent'
+  }
+
   async function sendAppointment(row: Appointment) {
     if (!current(row, appointments.list) || channel?.busy()) return false
     const room = personRoom(getConfig(), row.owner)
@@ -269,7 +278,7 @@ export function createReminders({
     sending.add(row.id)
     const delivered = channel
       ? await channel.send(text, 'reminder', turn)
-      : Boolean((await hub.deliver(room, text, { userText: '预约提醒', modelReply: true }))?.sent)
+      : await deliver(room, text, '预约提醒')
     if (delivered) {
       appointmentRevision++
       noteSocialDelivery()
@@ -308,7 +317,7 @@ export function createReminders({
     sending.add(row.id)
     const delivered = channel
       ? await channel.send(text, 'commitment', turn)
-      : Boolean((await hub.deliver(personRoom(getConfig(), row.owner), text, { userText: '履行约定', modelReply: true }))?.sent)
+      : await deliver(personRoom(getConfig(), row.owner), text, '履行约定')
     if (!delivered) return false
     noteSocialDelivery()
     if (row.mode === 'remind') return true
@@ -343,7 +352,7 @@ export function createReminders({
     sending.add(row.id)
     const delivered = channel
       ? await channel.send(text, 'intention', turn)
-      : Boolean((await hub.deliver(room, text, { userText: '自主念头', modelReply: true }))?.sent)
+      : await deliver(room, text, '自主念头')
     if (delivered) noteSocialDelivery()
     return delivered || revision !== appointmentRevision
   }
@@ -358,17 +367,19 @@ export function createReminders({
       return
     }
     let done = false
+    let uncertain = false
     let error = '投递未确认或会话繁忙'
     try {
       done = await act(row)
     } catch (cause) {
-      error = String(cause?.message || cause)
+      uncertain = cause?.outcome === 'unknown'
+      error = uncertain ? '回执不完整，已停止本次自动补发，请核对聊天记录' : String(cause?.message || cause)
     }
     const submitted = sending.delete(row.id)
     store.update(row.id, (current) => {
       if (current.revision !== row.revision) return true
       const finish = () => renew?.(current, Date.now()) ?? false
-      if (done) return finish()
+      if (done || uncertain) return finish()
       if (!enabled() || (channel && !channel.available())) return true
       if (getConfig().speakUp?.reminderRetry === false) return finish()
       if ('mode' in row && row.mode) {

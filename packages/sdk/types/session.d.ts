@@ -31,8 +31,8 @@ export interface Session {
   readonly isPrivate: boolean
 
   send(content: unknown, options?: SendOptions): Promise<string[]>
-  sendPrivateMessage(userId: string, content: unknown, options?: SendOptions): Promise<unknown>
-  sendMessage(channelId: string, content: unknown, options?: SendOptions): Promise<unknown>
+  sendPrivateMessage(userId: string, content: unknown, options?: SendOptions): Promise<string[]>
+  sendMessage(channelId: string, content: unknown, options?: SendOptions): Promise<string[]>
 
   prompt(
     timeoutMs: number,

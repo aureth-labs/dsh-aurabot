@@ -11,7 +11,7 @@ export interface SongDestination {
   persona?: string
   scope?: string
   current(): boolean
-  voice(file: string): Promise<boolean>
+  voice(file: string): Promise<string[]>
   text(line: string): Promise<unknown>
 }
 
@@ -46,7 +46,7 @@ export function destination(ctx, target: Target, permitted: () => boolean): Song
     room: JSON.stringify([target.platform, target.botId, self, target.type, target.id]),
     current,
     async voice(file) {
-      if (!current()) return false
+      if (!current()) return []
       const mime = formats[extname(file).toLowerCase()]
       if (!mime) throw Error('制作服务返回了不支持的音频格式')
       const fd = await open(file, 'r')
@@ -55,10 +55,8 @@ export function destination(ctx, target: Target, permitted: () => boolean): Song
         if (!st.isFile() || !st.size || st.size > 32 * 1024 * 1024)
           throw Error('音频文件为空或超过 32 MB')
         const bytes = await fd.readFile()
-        if (!current()) return false
-        return ctx.text.sent(
-          await send(h.voice('data:' + mime + ';base64,' + bytes.toString('base64'))),
-        )
+        if (!current()) return []
+        return await send(h.voice('data:' + mime + ';base64,' + bytes.toString('base64')))
       } finally {
         await fd.close()
       }

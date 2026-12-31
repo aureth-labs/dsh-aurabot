@@ -44,7 +44,10 @@ export function registerRoutes(deps: Record<string, any>) {
   async function run() {
     if (!settings().enabled) return { ok: false, message: '自主计划未启用' }
     const result = await schedule.fire('手动回味')
-    return { ok: result.outcome === 'run', message: roundMessage(result), ...result }
+    const round = result?.result
+    const ok = result.outcome === 'run' && ['tickets', 'all-dead', 'silent'].includes(round?.outcome) &&
+      !(round?.results || []).some(row => !['done', 'queued'].includes(row.status))
+    return { ...result, ok, message: roundMessage(result) }
   }
   ctx.server.post('/autotelic/plan', run)
   ctx.server.post('/autotelic/run', run)
@@ -72,33 +75,47 @@ export function registerRoutes(deps: Record<string, any>) {
     }
   })
 
+  let lastPendingError = ''
+  function pendingView() {
+    try {
+      const pendingConfirms = exec.pendingList()
+      lastPendingError = ''
+      return { pendingConfirms, pendingError: '' }
+    } catch (error) {
+      if (lastPendingError !== error.message)
+        log.warn?.('自主计划 · 读取待确认行动单失败', error.message)
+      lastPendingError = error.message
+      return { pendingConfirms: [], pendingError: '待确认行动单暂时无法读取，请检查日志。原文件已保留。' }
+    }
+  }
+
   ctx.server.post('/autotelic/confirm', async (req) => {
-    if (!settings().enabled) return { ok: false, message: '自主计划没开' }
     const body = await ctx.server.body(req).catch(() => ({}))
-    const c = ctxOf()
-    if (body?.list) return { ok: true, pending: exec.pendingList() }
+    if (body?.list) {
+      const { pendingConfirms, pendingError } = pendingView()
+      return { ok: !pendingError, pending: pendingConfirms, ...(pendingError && { message: pendingError }) }
+    }
     const ticketId = String(body?.ticketId || '')
-    if (!ticketId) return { ok: false, message: '缺 ticketId', pending: exec.pendingList() }
+    if (!ticketId) return { ok: false, message: '缺 ticketId' }
 
-    if (body?.action === 'cancel') {
-      const rc = exec.cancel(ticketId)
-      return {
-        ok: rc.status === 'aborted',
-        message: `行动单 ${ticketId}：${rc.status}${rc.why ? '（' + rc.why + '）' : ''}`,
-        ...rc,
-        pending: exec.pendingList(),
-      }
-    }
-
-    const pendingItem = exec.pendingList().find((p) => p.ticketId === ticketId)
-    const r = await exec.confirm(ticketId)
-    if (pendingItem?.tag && r.status !== 'queued' && r.status !== 'aborted') {
-      c.feedback.recordDelivery({ id: ticketId, tag: pendingItem.tag, text: pendingItem.intent })
-    }
-    return {
-      ok: r.status === 'done' || r.status === 'failed',
-      message: `行动单 ${ticketId}：${r.status}${r.why ? '（' + r.why + '）' : ''}`,
-      ...r,
+    const action = body?.action ?? 'confirm'
+    if (action === 'confirm' && !settings().enabled) return { ok: false, message: '自主计划没开' }
+    if (!['confirm', 'cancel'].includes(action)) return { ok: false, message: '未知的行动单操作' }
+    try {
+      const cancel = action === 'cancel'
+      const r = cancel ? exec.cancel(ticketId) : await exec.confirm(ticketId)
+      // Only the executor knows whether a message was delivered. Do not record
+      // another delivery here, especially when execution failed or was blocked.
+      const ok = cancel ? r.status === 'aborted' : r.status === 'done'
+      const message = ok ? (cancel ? '已取消行动单' : '行动单已完成')
+        : r.status === 'unknown' ? '这张行动单已处理或过期'
+        : r.status === 'aborted' ? r.why || '行动单已取消'
+        : r.status === 'blocked' ? '行动单已暂停，请检查授权和执行记录'
+        : '行动单执行失败，请查看日志'
+      return { ok, message, status: r.status, pending: pendingView().pendingConfirms }
+    } catch (error) {
+      log.warn?.('自主计划 · 操作待确认行动单失败', error.message)
+      return { ok: false, message: '无法确认执行结果，请先核对任务记录和日志' }
     }
   })
 
@@ -387,7 +404,7 @@ export function registerRoutes(deps: Record<string, any>) {
             silent: c.feedback.isSilent(),
           }
         : null,
-      pendingConfirms: exec.pendingList(),
+      ...pendingView(),
       decisions,
       constraintRuleChars: (() => {
         try {
@@ -407,6 +424,12 @@ function roundMessage(r) {
   if (o === 'tickets') {
     const done = (r?.result?.results || []).filter((x) => x.status === 'done').length
     const tks = r?.result?.tickets || []
+    const queued = (r?.result?.results || []).filter(row => row.status === 'queued').length
+    const incomplete = tks.length - queued - done
+    if (incomplete || queued) return [
+      '立项 ' + tks.length + ' 个', done && '完成 ' + done + ' 个',
+      queued && '待确认 ' + queued + ' 个', incomplete && '未完成 ' + incomplete + ' 个',
+    ].filter(Boolean).join('，')
     return `立项 ${tks.length} 个：${tks.map((t) => `「${t.intent}」`).join('、')}${done ? `，办完 ${done} 件` : ''}`
   }
   if (o === 'all-dead') return '这轮空手而归——没有想做的事（这是健康态）'
@@ -419,7 +442,10 @@ function roundMessage(r) {
   if (o === 'skipped-quiet') return '现在是安静时段，想事了但不点火'
   if (o === 'skipped-ignite-cooldown') return '刚点燃过，歇一会儿再想'
   if (o === 'failed') return '这轮出错了，看日志'
-  return `这轮结束：${o}`
+  if (o === 'skipped-no-bot') return '没有可用的机器人'
+  if (o === 'skipped-stale') return '账号或授权已变化，本轮已停止'
+  if (o === 'skipped-daily-max') return '今天的自主计划已达到上限'
+  return '未能确认本轮执行结果，请查看日志'
 }
 
 function countToday(dir) {

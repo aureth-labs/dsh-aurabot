@@ -1,3 +1,5 @@
+import { reconnectBot } from '../../core/ui/bot-account.ts'
+import { purposeChoiceKey, purposeOwnerPreference, runPurpose, storedPurposeOwner } from '../../core/ui/purpose-run.ts'
 import { oneBotLoginHint } from '../../../packages/adapters/qq/onebot-v11/src/login-hints.ts'
 import { personaBindingRoute } from '../../core/console-view.ts'
 import { platformSearch } from '../../core/canvas.ts'
@@ -15,7 +17,7 @@ import { useState, useEffect, Fragment } from '../../core/ui/react.ts'
 import { bustPanelGet, get, post } from '../../core/api/api.ts'
 import { timeAgo } from '../../core/ui/format.ts'
 import { modOn } from '../../core/nav.ts'
-import { Btn, Card, Select, ValueSwap, FlowNumber } from '../../core/ui/ui.ts'
+import { Btn, Card, Select, ValueSwap, FlowNumber, usePersisted } from '../../core/ui/ui.ts'
 import { UsageSummary } from './usage.ts'
 import { ModelAvailability } from '../../core/ui/ModelAvailability.tsx'
 import { Activity } from './Activity.tsx'
@@ -55,6 +57,7 @@ export function Overview({
   const purposeEnabled = modOn(st, 'purpose')
   const [fetchedMoodBots, setFetchedMoodBots] = useState(null)
   const [selectedOwners, setSelectedOwners] = useState({})
+  const [lastOwner, rememberOwner] = usePersisted(purposeOwnerPreference, '')
   const [busyKey, setBusyKey] = useState('')
   const [usageRevision, resetUsageView] = useState(0)
 
@@ -110,9 +113,8 @@ export function Overview({
     else go('global')
   }
   const reconnect = async (row: BotMoodRow) => {
-    const result = await post('/bots/reconnect', { instance: row.instanceId })
-    const message = result?.ok ? '已重新连接' : result?.message || '重新连接失败'
-    toast(`${row.displayName}：${message}`, result?.ok ? 'ok' : 'err')
+    const result = await reconnectBot(row.instanceId)
+    toast(`${row.displayName}：${result.message}`, result.ok ? 'ok' : 'err')
     bustPanelGet('/panel/state')
     await reload()
   }
@@ -152,10 +154,7 @@ export function Overview({
     if (!row.isOnline || !owner || busyKey) return
     setBusyKey('fire:' + row.key)
     try {
-      const result = await post('/purpose/fire', { target: owner.target })
-      toast(result.message || (result.ok ? '已发送' : '发送失败'), result.ok ? 'ok' : 'err')
-    } catch (error) {
-      toast(error.message || '发送失败', 'err')
+      await runPurpose('/purpose/fire', owner.target, toast, go)
     } finally {
       setBusyKey('')
     }
@@ -225,9 +224,13 @@ export function Overview({
                 <div className="ab-ov-bot-list" data-mood={moodEnabled || undefined}>
                   {botRows.map((row) => {
                     const owners = onlineOwnersForBot(cfg, row)
-                    const pickedKey = selectedOwners[row.key]
-                    const selectedOwner =
-                      owners.find((item) => item.key === pickedKey) || owners[0] || null
+                    const pickedKey = selectedOwners[row.key] || storedPurposeOwner(lastOwner, row)
+                    const ownerOptions = owners.map(owner => ({
+                      value: owner.key, label: owner.label, primary: owner.role === 5,
+                    }))
+                    const selectedKey = purposeChoiceKey(ownerOptions, pickedKey)
+                    const selectedOwner = owners.find(item => item.key === selectedKey) || null
+                    const chooseOwner = pickedKey ? '请重新选择主人' : '请选择要联系的主人'
                     const canBind = row.isOnline && row.connection && needsOwner(row.connection, cfg)
                     const loginHint = !row.isOnline && row.instanceId?.split('@')[0] === 'adapter-onebot'
                       ? oneBotLoginHint(row.connection?.reason) : undefined
@@ -240,7 +243,8 @@ export function Overview({
                       : !row.isOnline
                         ? loginHint || '机器人当前离线'
                         : ''
-                    const pokeDisabledReason = resetDisabledReason || (!selectedOwner ? '正在核对机器人账号' : '')
+                    const pokeDisabledReason = resetDisabledReason ||
+                      (!selectedOwner ? (owners.length ? chooseOwner : '正在核对机器人账号') : '')
                     const moodLevel = row.mood.value
                     const moodTitle = [
                       `${row.displayName} · ${row.mood.label}（${moodLevel} / 100）`,
@@ -311,19 +315,18 @@ export function Overview({
                           ) : null}
                         </Button>}
                         <div className="ab-ov-bot-actions">
-                          {purposeEnabled && owners.length > 1 ? (
+                          {purposeEnabled && (owners.length > 1 || (owners.length === 1 && !selectedOwner)) ? (
                             <Select
                               ariaLabel={'选择 ' + row.displayName + ' 联系的主人'}
-                              value={selectedOwner?.key || ''}
+                              value={selectedKey}
+                              placeholder={chooseOwner}
                               disabled={Boolean(busyKey)}
                               width="100%"
-                              options={owners.map((owner) => ({
-                                value: owner.key,
-                                label: owner.label,
-                              }))}
-                              onChange={(key) =>
-                                setSelectedOwners((prev) => ({ ...prev, [row.key]: key }))
-                              }
+                              options={ownerOptions}
+                              onChange={(key) => {
+                                rememberOwner(key)
+                                setSelectedOwners(prev => ({ ...prev, [row.key]: key }))
+                              }}
                             />
                           ) : null}
                           <div className="ab-ov-bot-btns">

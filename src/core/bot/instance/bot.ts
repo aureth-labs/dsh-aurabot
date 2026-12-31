@@ -2,7 +2,8 @@ import { assertSendable } from '../../module/context/execution.ts'
 import type { Element } from '../../../types/core/element.ts'
 import type { SendEvent } from '../send-events.ts'
 import type { BotLike, SendOptions } from '../../../types/adapter/bot.ts'
-import { acknowledged, type createSendEvents } from '../send-events.ts'
+import type { createSendEvents } from '../send-events.ts'
+import { blockedReceipt, collectSends, sentIds } from '../receipts.ts'
 import { isElement, normalize } from '../../message/element/element.ts'
 import {
   needsVoiceResolve,
@@ -57,25 +58,24 @@ export function wrapAdapterBot(bot: AdapterBot, options: WrapAdapterBotOptions):
     targetId: string,
     content: unknown,
     sendOptions?: SendOptions,
-  ): Promise<unknown> => {
+  ): Promise<string[]> => {
     assertSendable()
     sendOptions?.signal?.throwIfAborted()
     const canSend = () => options.inRange?.(method === 'sendPrivateMessage' ? 'private' : 'channel', targetId) !== false
-    if (!canSend()) return { ok: false, cancelled: true }
+    if (!canSend()) return blockedReceipt()
     if (!options.allowed()) {
       options.log(`总开关关着（${bot.platform} 适配器没真发）→ ${method} ${targetId}`)
-      return { ok: false, simulated: true }
+      return blockedReceipt()
     }
     const valid = isContent(content)
     const plain = typeof content === 'string' && !/[<&]/.test(content)
     const elements = valid ? normalize(content) : []
-    if (valid && !elements.length) return { ok: false, skipped: true }
+    if (valid && !elements.length) return sentIds([])
     let event: SendEvent | undefined
     const authorized = () => !event || options.canSend?.(event) !== false
     const batches = async (data?: SendEvent) => {
       event = data
-      if (!authorized()) return []
-      if (!options.allowed() || !canSend()) return []
+      if (!authorized() || !options.allowed() || !canSend()) return []
       sendOptions?.signal?.throwIfAborted()
       const input = data?.elements ?? elements
       if (!valid && !input.length) return [input]
@@ -92,7 +92,7 @@ export function wrapAdapterBot(bot: AdapterBot, options: WrapAdapterBotOptions):
     }
     const transmit = async (nodes: Element[], changed = false) => {
       assertSendable()
-      if (!options.allowed() || !canSend() || !authorized()) return { ok: false, skipped: true }
+      if (!options.allowed() || !canSend() || !authorized()) return blockedReceipt()
       sendOptions?.signal?.throwIfAborted()
       const payload = !valid && !changed ? content
         : plain && nodes.every(el => el.type === 'text')
@@ -110,14 +110,20 @@ export function wrapAdapterBot(bot: AdapterBot, options: WrapAdapterBotOptions):
       transmit,
       batches,
     )
-    const results = []
-    for (const batch of await batches()) {
-      const result = await transmit(batch)
-      if (!acknowledged(result)) return result
-      results.push(result)
-    }
-    if (!results.length) return { ok: false, skipped: true }
-    return results.length === 1 ? results[0] : results
+    const login = bot.selfId
+    return collectSends(async record => {
+      for (const batch of await batches()) {
+        if (bot.selfId !== login) return record([])
+        let result: unknown
+        try {
+          result = await transmit(batch)
+        } catch (error) {
+          if (bot.selfId !== login) return record([])
+          throw error
+        }
+        record(bot.selfId === login ? result : [])
+      }
+    }, options.log)
   }
 
   const overrides = {

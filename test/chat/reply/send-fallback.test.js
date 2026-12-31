@@ -216,7 +216,7 @@ test('本地图片先按路径直发，网关认了就不读盘转 base64', asyn
   assert.equal(s.calls.length, 1)
   assert.equal(s.calls[0].params.message[0].type, 'image')
   assert.equal(s.calls[0].params.message[0].data.file, pathToFileURL(s.file).href)
-  assert.ok(r && r.message_id)
+  assert.ok(Array.isArray(r) && r.length === 1 && typeof r[0] === 'string' && r[0])
 })
 
 test('file:// 开头的本地图片也一样按路径直发', async (t) => {

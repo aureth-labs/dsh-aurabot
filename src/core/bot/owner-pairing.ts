@@ -1,7 +1,20 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import type { Element } from '../../types/core/element.ts'
+import type { Target } from '../../types/core/target.ts'
+import { acknowledged, wasBlocked } from './receipts.ts'
 import { accountOwners } from '../config/owners.ts'
 import { randomBytes } from 'node:crypto'
 import { allowNewOwnerChats, listMembership } from '../../chat/inbound/filter/global-access.ts'
 import type { AurabotConfig } from '../config/shape/defaults.ts'
+
+// This scope exists only while the console is sending the exact challenge it issued.
+// A matching code format alone must never authorize a chat message.
+type VerificationEvent = { bot: { selfId: string }; target: Target; elements: Element[] }
+const issuing = new AsyncLocalStorage<(event: VerificationEvent) => boolean>()
+
+export function isOwnerVerification(event: VerificationEvent) {
+  return issuing.getStore()?.(event) === true
+}
 
 export function ownerCode(message: string) {
   return message.replace(/[\u200b-\u200d\ufeff]/g, '').match(/AB-[a-f0-9]{20}(?![a-f0-9])/i)?.[0]
@@ -48,20 +61,37 @@ export function createOwnerPairing(
       report?.(`绑定主人 · ${platform}/${bot} · 已生成验证码，等待本实例接收私聊，5 分钟内有效`)
       return { code, expires }
     },
-    async send(platform: string, bot: string, self: string, recipient: string, deliver: (text: string) => Promise<unknown>) {
+    async send(
+      platform: string, bot: string, self: string, recipient: string,
+      deliver: (text: string) => Promise<unknown>, current = () => true,
+    ) {
       if (!eligible(platform, bot, self, recipient)) throw Error('请检查用户 ID 和黑名单设置。')
       const key = scope(platform, bot, self)
       const previous = pending.get(key)
       if (previous?.recipient && previous.expires > Date.now() + 270000) throw Error('请等待 30 秒再发送验证码。')
       const entry = issue(platform, bot, self, recipient)
+      let result: unknown
       try {
-        const result = await deliver('绑定主人验证码（5 分钟内有效）\n' + entry.code + '\n请仅在自己的 AuraBot 控制台输入。如非本人操作，请忽略。')
-        if (result === false || Array.isArray(result) && !result.length) throw Error()
+        const message = '绑定主人验证码（5 分钟内有效）\n' + entry.code + '\n请仅在自己的 AuraBot 控制台输入。如非本人操作，请忽略。'
+        result = await issuing.run(({ bot: login, target, elements }) => {
+          const [el] = elements
+          return target.type === 'private' && target.id === recipient && target.platform === platform &&
+            target.botId === bot && login.selfId === self && pending.get(key) === entry && !entry.sent &&
+            entry.expires > Date.now() && elements.length === 1 && el.type === 'text' && !el.children?.length &&
+            Object.keys(el.attrs).length === 1 && el.attrs.content === message
+        }, () => deliver(message))
       } catch {
-        if (pending.get(key) === entry) pending.delete(key)
-        throw Error('私聊发送失败，请核对用户 ID 和平台私聊权限，或改用手动验证。')
+        result = undefined
       }
-      if (pending.get(key) !== entry) throw Error('验证码已失效，请重新发送。')
+      if (!acknowledged(result)) {
+        if (pending.get(key) === entry) pending.delete(key)
+        if (wasBlocked(result)) throw Error('验证码被发送规则拦截，请检查出站过滤设置，或改用手动验证。')
+        throw Error('未确认验证码发送成功，请核对用户 ID 和平台私聊权限，或改用手动验证。')
+      }
+      if (pending.get(key) !== entry || entry.expires <= Date.now() || bound(platform, bot) || !current()) {
+        if (pending.get(key) === entry) pending.delete(key)
+        throw Error('登录账号或验证状态已变化，验证码已失效，请重新发送。')
+      }
       entry.sent = true
       report?.(`绑定主人 · ${platform}/${bot} · 已提交私聊验证码，等待控制台验证`)
       return { expires: entry.expires }

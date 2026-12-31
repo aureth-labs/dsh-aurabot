@@ -28,7 +28,7 @@ test('试运行：一条都不发，只记日志', async () => {
   const logs = []
   const wrapped = wrapAdapterBot(bot, { allowed: () => false, log: (m) => logs.push(m) })
   const result = await wrapped.sendMessage('c1', '不该发出去')
-  assert.deepEqual(result, { ok: false, simulated: true })
+  assert.deepEqual(result, [])
   assert.deepEqual(sent, [])
   assert.match(logs[0], /总开关关着（demo 适配器没真发）/)
 })

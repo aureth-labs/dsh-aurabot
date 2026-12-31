@@ -1,3 +1,4 @@
+import { acknowledged } from '../../../src/core/bot/receipts.ts'
 import { fileLimitBytes } from '../../../src/core/message/media/limits.ts'
 import { importWorkspaceFile } from './import-file.ts'
 import { editText } from './local-review.ts'
@@ -153,13 +154,17 @@ export function fileTools({
               const img = await hub.sendImage(chatId, abs, undefined, undefined, {
                 strict: true,
               })
-              if (img) return { ok: true, message: `图片发出去了：${label}` }
+              if (img?.simulated) return { ok: true, simulated: true, message: `已模拟图片发送，未实际上传：${label}` }
+              if (acknowledged(img)) return { ok: true, message: `图片发出去了：${label}` }
+              if (img != null && img !== false)
+                return { ok: false, message: '图片没有有效发送回执，请核对聊天记录，未重复发文件' }
             } catch (error) {
               return { ok: false, message: error.message }
             }
           }
           const r = await hub.sendFile(chatId, abs, name ? String(name) : '')
-          if (!r) return { ok: false, message: !cfg.enabled ? '总开关关着，没发' : '没发出去' }
+          if (r?.simulated) return { ok: true, simulated: true, message: `已模拟文件发送，未实际上传：${label}` }
+          if (!acknowledged(r)) return { ok: false, message: !cfg.enabled ? '总开关关着，没发' : '未确认文件送达，请核对聊天记录' }
           return { ok: true, message: `文件发出去了：${label}` }
         },
       }),

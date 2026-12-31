@@ -95,8 +95,9 @@ test(
       say: async (o) => spoken.push(o),
       onSung: () => sung++,
       sendVoiceFile: async (_c, f) => {
-        if (delivery === undefined) sent.push(f)
-        return delivery
+        if (delivery !== undefined) return delivery
+        sent.push(f)
+        return [String(sent.length)]
       },
       sendText: async (_c, t) => notices.push(t),
     })
@@ -178,6 +179,6 @@ test(
     )
     delivery = undefined
     await request({ startSec: 90, durationSec: 8 })
-    assert.equal(sung, beforeSung + 1, '兼容原有不返回值的发送回调')
+    assert.equal(sung, beforeSung + 1, '仅有效消息编号可计为唱完')
   },
 )

@@ -139,8 +139,8 @@ export interface BotLike {
 
   supports(capability: Capability, type?: TargetType): boolean
 
-  sendMessage(channelId: string, content: unknown, options?: SendOptions): Promise<unknown>
-  sendPrivateMessage(userId: string, content: unknown, options?: SendOptions): Promise<unknown>
+  sendMessage(channelId: string, content: unknown, options?: SendOptions): Promise<string[]>
+  sendPrivateMessage(userId: string, content: unknown, options?: SendOptions): Promise<string[]>
 
   getSelfId(): string
   getSelf(): Promise<User>

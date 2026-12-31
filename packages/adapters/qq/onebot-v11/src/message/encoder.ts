@@ -16,6 +16,7 @@ import { isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fetchImage } from '../../../../../../src/core/net/index.ts'
 import { readImageSource } from '../../../../messaging.ts'
+import { acknowledged, actionReceipt, collectSends, partialDelivery } from '../../../../../../src/core/bot/receipts.ts'
 import { DeliveryError, isDefiniteFailure } from '../../../../../../src/core/bot/delivery.ts'
 import { planPokes, sendPoke } from './poke.ts'
 
@@ -62,7 +63,10 @@ export class OneBotMessageEncoder extends MessageEncoder {
 
   override async send(content: ElementSource): Promise<unknown> {
     try {
-      return await this.sendContent(content)
+      const result = await this.sendContent(content)
+      // Text may have been accepted while a voice or file in the same batch failed.
+      if (this.attachmentError && acknowledged(result)) throw partialDelivery(this.attachmentError, result)
+      return result
     } finally {
       await Promise.allSettled(this.cleanup.splice(0).map((remove) => remove()))
     }
@@ -128,10 +132,12 @@ export class OneBotMessageEncoder extends MessageEncoder {
     this.segments.push(segment)
   }
 
-  private submit(message: string | OneBotSegment[]) {
-    return message.length
-      ? this.call(this.action, { ...this.target, message })
-      : { ok: false, skipped: true }
+  private async submit(message: string | OneBotSegment[], retries?: number) {
+    if (!message.length) return []
+    const response = await this.call(this.action, { ...this.target, message }, retries)
+    // A request or echo ID is not a OneBot v11 message_id.
+    return response && typeof response === 'object' && 'message_id' in response &&
+      response.message_id != null ? response : []
   }
 
   private warnAttachment(segment: OneBotSegment, error: Error) {
@@ -141,8 +147,7 @@ export class OneBotMessageEncoder extends MessageEncoder {
 
   private async sendBatch(message: OneBotSegment[], retries?: number): Promise<unknown> {
     const submit = async (parts: OneBotSegment[]) => {
-      const send = (message: OneBotSegment[]) =>
-        this.call(this.action, { ...this.target, message }, retries)
+      const send = (message: OneBotSegment[]) => this.submit(message, retries)
       try {
         return await send(parts)
       } catch (error) {
@@ -166,27 +171,30 @@ export class OneBotMessageEncoder extends MessageEncoder {
       return await submit(message)
     } catch (error) {
       if (message.length < 2 || !uploadRejected(error)) throw error
-      const receipts: unknown[] = []
-      let pending: OneBotSegment[] = []
-      for (const segment of message) {
-        if (!['image', 'record', 'file', 'video'].includes(segment.type)) {
-          pending.push(segment)
-          continue
+      return collectSends(async record => {
+        let pending: OneBotSegment[] = []
+        let submitted = false
+        for (const segment of message) {
+          if (!['image', 'record', 'file', 'video'].includes(segment.type)) {
+            pending.push(segment)
+            continue
+          }
+          if (pending.length) {
+            record(await submit(pending))
+            submitted = true
+            pending = []
+          }
+          try {
+            record(await submit([segment]))
+            submitted = true
+          } catch (cause) {
+            if (!uploadRejected(cause)) throw cause
+            this.warnAttachment(segment, cause)
+          }
         }
-        if (pending.length) {
-          receipts.push(await submit(pending))
-          pending = []
-        }
-        try {
-          receipts.push(await submit([segment]))
-        } catch (cause) {
-          if (!uploadRejected(cause)) throw cause
-          this.warnAttachment(segment, cause)
-        }
-      }
-      if (pending.length) receipts.push(await submit(pending))
-      if (!receipts.length) throw error
-      return receipts.length === 1 ? receipts[0] : receipts
+        if (pending.length) record(await submit(pending))
+        else if (!submitted) throw error
+      }, message => this.log?.warn(message))
     }
   }
 
@@ -197,12 +205,15 @@ export class OneBotMessageEncoder extends MessageEncoder {
     }
     if (!this.segments.some((segment) => segment.type === 'poke'))
       return this.sendBatch(this.segments)
-    const receipts = []
-    for (const step of planPokes(this.action, this.target, this.segments, this.sender)) {
-      if (step.action === 'send_poke') receipts.push(await sendPoke(step.params, this.call))
-      else receipts.push(await this.sendBatch(step.params.message as OneBotSegment[], 0))
-    }
-    return receipts.length === 1 ? receipts[0] : receipts
+    return collectSends(async record => {
+      for (const step of planPokes(this.action, this.target, this.segments, this.sender)) {
+        // A nudge is an action. Its success has no message ID.
+        if (step.action === 'send_poke') {
+          await sendPoke(step.params, this.call)
+          record(actionReceipt('onebot:poke'))
+        } else record(await this.sendBatch(step.params.message as OneBotSegment[], 0))
+      }
+    }, message => this.log?.warn(message))
   }
 }
 

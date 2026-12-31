@@ -44,7 +44,7 @@ export function ownersOf(input: OwnerInput): Owner[] {
   return readOwners(input.owners)
 }
 
-type AccountConfig = {
+export type AccountConfig = {
   owners?: Owner[]
   modules?: Record<string, { instanceBotIds?: string[]; legacyOneBotInstances?: string[] }>
 }

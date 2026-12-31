@@ -383,14 +383,19 @@ export function registerConnectionRoutes({
       if (action === 'send' || action === 'verify') {
         if (selfId !== bot.selfId || typeof recipient !== 'string' || !recipient.trim()) return fail('请核对账号及用户 ID')
         const id = recipient.trim()
+        const live = adapterRegistry.get(bot.id, bot.platform)
+        if (!live || live.selfId !== bot.selfId) return fail('登录账号已变化，请重新核对账号')
         if (action === 'verify') {
           if (typeof code !== 'string' || !pairing.verify(bot.platform, bot.id, bot.selfId, id, code))
             return fail('验证码或用户 ID 不正确，或验证码已失效。')
           return { ok: true }
         }
-        const live = adapterRegistry.get(bot.id, bot.platform)
-        if (!live || live.selfId !== bot.selfId) return fail('登录账号已变化，请重新核对账号')
-        const ticket = await pairing.send(bot.platform, bot.id, bot.selfId, id, text => live.sendPrivateMessage(id, text))
+        const ticket = await pairing.send(
+          bot.platform, bot.id, bot.selfId, id, text => live.sendPrivateMessage(id, text),
+          () => adapterRegistry.get(bot.id, bot.platform) === live && live.selfId === bot.selfId &&
+            adapterRegistry.connections().some(row => row.instance === instance && row.id === bot.id &&
+              row.platform === bot.platform && row.selfId === bot.selfId && row.status === 'online'),
+        )
         return { ok: true, ...ticket }
       }
       if (action !== undefined && action !== 'issue') return fail('未知的验证方式')

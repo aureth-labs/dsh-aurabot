@@ -1,6 +1,18 @@
 import { originalToolName } from './instance.ts'
 import { hasFullAccess } from '../core/config/permissions.ts'
 
+// The host's spawn provider and AuraBot's per-session tool are independent.
+export function canStartTasks(service?: {
+  startActivation?: unknown
+  getProvider?: (provider: string) => { continuable?: boolean } | undefined
+}) {
+  try {
+    return typeof service?.startActivation === 'function' && service.getProvider?.('spawn')?.continuable === true
+  } catch {
+    return false
+  }
+}
+
 // Shared by the platform session and the WebUI's fresh-turn preview.
 export const workerTool = (name: string) =>
   /^(?:pwsh|bash|read|read_image|write|edit|apply_patch|glob|grep|list_directory|list_files|search_files|web_search|web_fetch|aura-tool-browser_\w+)$/.test(name)

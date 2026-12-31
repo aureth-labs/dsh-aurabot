@@ -74,7 +74,10 @@ test('跨平台身份工具只能由本人私聊操作，验证码限目标平�
   const replies = []
   const receiver = {
     platform: 'telegram', id: 't', selfId: 'tg-self', status: 'online',
-    async sendPrivateMessage(id, text) { replies.push({ id, text }) },
+    async sendPrivateMessage(id, text) {
+      replies.push({ id, text })
+      return ['confirmation-' + replies.length]
+    },
   }
   const transport = createTransport({
     getConfig: () => cfg, directory, log: { error: assert.fail, warn: assert.fail },

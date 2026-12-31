@@ -200,7 +200,7 @@ test('会话戳发言人，原生动作与气泡依次投递，私聊校验先�
   )
   assert.deepEqual(calls[1].params, { group_id: '23', user_id: 45 })
   assert.equal(toText(degrade('甲<poke/>乙', () => false)), '甲乙')
-  assert.deepEqual(await bot.sendPrivateMessage('45', h('onebot:poke')), { ok: true })
+  assert.deepEqual(await bot.sendPrivateMessage('45', h('onebot:poke')), [])
   await assert.rejects(
     bot.sendPrivateMessage('45', [h.text('前'), h('onebot:poke', { id: 67 })]),
     /当前接收人/,

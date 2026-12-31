@@ -24,6 +24,15 @@
 }
 .ab-root .ab-plan-rows > .ab-li > .meta { border-right: 1px solid var(--ab-line); }
 
+.ab-root .ab-plan-ticket {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.ab-root .ab-plan-ticket > .body { flex: 1 1 17rem; overflow-wrap: anywhere; }
+.ab-root .ab-plan-ticket > .body > div { margin-top: 4px; line-height: 1.55; }
+.ab-root .ab-plan-ticket > .ab-flex { margin-inline-start: auto; }
+
 .ab-root .ab-plan-preview {
   display: grid;
   gap: 8px;

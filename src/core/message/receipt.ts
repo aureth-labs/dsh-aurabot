@@ -1,15 +1,4 @@
-import { acknowledged } from '../bot/send-events.ts'
-
-export function reallySent(receipt: unknown): boolean {
-  if (!acknowledged(receipt) || receipt == null) return false
-  if (Array.isArray(receipt)) return receipt.some(reallySent)
-  if (typeof receipt === 'object') {
-    const result = receipt as { id?: unknown; message_id?: unknown; ok?: boolean }
-    return reallySent(result.id ?? result.message_id ?? result.ok === true)
-  }
-  if (typeof receipt === 'string') return Boolean(receipt) && !receipt.startsWith('sim-')
-  return typeof receipt === 'number' || receipt === true
-}
+export { acknowledged as reallySent } from '../bot/receipts.ts'
 
 // In-memory only. Keys follow the actual objects, never a room, timestamp or reusable message ID.
 // No data is inserted into plugin arguments, prompts, session storage or the polling response.
@@ -47,7 +36,7 @@ export function readReceipt(row: object) {
 }
 
 export function recordDelivery(key: object, result: any) {
-  if (result?.failed) recordStep(key, result.sent ? '部分发送失败' : '发送失败')
+  if (result?.failed) recordStep(key, result.sent || result.partial ? '部分发送失败' : '发送失败')
   else if (result?.sent) recordStep(key, '回复已发送')
   else if (result?.silent) recordStep(key, '本轮没有发送回复')
 }

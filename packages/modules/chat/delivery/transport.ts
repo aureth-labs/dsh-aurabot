@@ -1,8 +1,9 @@
 import { cleanOutboundSegments, capOutboundSegments, stripAcpLeak } from '../../../../src/chat/reply/index.ts'
 import { activeCapture, failStore } from '../context/context.ts'
 import { roomOf } from '../../../../src/core/bot/room.ts'
-import { acknowledged, captureSentContent, withSendTarget } from '../../../../src/core/bot/send-events.ts'
-import { isDefiniteFailure } from '../../../../src/core/bot/delivery.ts'
+import { confirmedActions, partialIds, sentIds as receiptIds } from '../../../../src/core/bot/receipts.ts'
+import { captureSentContent, withSendTarget } from '../../../../src/core/bot/send-events.ts'
+import { DeliveryError, isDefiniteFailure } from '../../../../src/core/bot/delivery.ts'
 
 type SendSegmentsOptions = Record<string, any>
 
@@ -61,7 +62,10 @@ export function createTransport({
   function reportDelivery(chatId, result, scope, isCurrent) {
     if (!scope || !hooks?.delivery || isDisposed() || result?.queued) return
     try {
-      if (!isCurrent || isCurrent()) hooks.delivery(chatId, result?.message_id, scope)
+      for (const id of receiptIds(result)) {
+        if (isCurrent && !isCurrent()) break
+        hooks.delivery(chatId, id, scope)
+      }
     } catch (error) {
       log.debug?.('发送回执通知失败')
     }
@@ -190,7 +194,18 @@ export function createTransport({
         if (reply) reply.sending = false
       })
       if (review && scope?.chatId === chatId) scope.review ??= review
-      if (!acknowledged(r)) return settleOutboundFailed(verdict)
+      const ids = receiptIds(r)
+      if (!ids.length) {
+        const actions = confirmedActions(r)
+        if (actions.length && message.every(part => actions.includes(part.type))) {
+          recordDeliveryTypes(chatId, message)
+          settleOutbound(verdict, 'sent')
+          return ids
+        }
+        if (review || r?.cancelled || r?.skipped || r?.simulated || r?.queued)
+          return settleOutboundFailed(verdict)
+        throw new DeliveryError('未取得有效消息编号，无法确认送达，请先核对聊天记录', 'unknown')
+      }
       if (scope?.chatId === chatId && scope.incomingReply && scope.replyToken)
         scope.replyToken.sent = true
       message = elements ?? message
@@ -213,11 +228,7 @@ export function createTransport({
           .trim()
         if (rendered) scope.bubbles.push(rendered)
       }
-      const sentId =
-        r?.message_id ??
-        r?.id ??
-        (Array.isArray(r) ? r.find((x) => x?.message_id ?? x?.id)?.message_id : undefined)
-      if (sentId !== undefined) {
+      for (const sentId of ids) {
         if (scope?.chatId === chatId) {
           scope.messageIds?.push(String(sentId))
           const answered = scope.replyToken?.answeredIds
@@ -227,21 +238,43 @@ export function createTransport({
           }
           if (rendered) scope.receipts?.push({ mid: String(sentId), text: rendered })
         }
+        bump('sent')
         sentIds.add(String(sentId))
         if (sentIds.size > 500) sentIds.delete(sentIds.values().next().value)
       }
-      bump('sent')
       if (message.some((part) => part.type === 'voice')) bump('voice')
       if (message.some((part) => part.type === 'image')) bump('images')
       if (message.some((part) => part.type === 'video')) bump('videos')
       recordDeliveryTypes(chatId, message)
-      if (outputScope.getStore()?.chatId === chatId) outputScope.getStore().sent++
+      if (scope?.chatId === chatId) scope.sent += ids.length
       settleOutbound(verdict, 'sent')
-      if (opts.proactive) await noteProactive(chatId, message, opts)
-      reportDelivery(chatId, r, deliveryScope, isCurrent)
-      return r
+      if (opts.proactive) {
+        try {
+          await noteProactive(chatId, message, opts)
+        } catch {
+          log.warn('消息已发送，记录主动发言失败')
+        }
+      }
+      reportDelivery(chatId, ids, deliveryScope, isCurrent)
+      return ids
     } catch (error) {
-      if (!replyCurrent()) return settleOutboundFailed(verdict)
+      if (scope?.chatId === chatId && !isDefiniteFailure(error)) scope.uncertain = true
+      const partial = partialIds(error)
+      for (const id of partial) {
+        bump('sent')
+        sentIds.add(id)
+        if (sentIds.size > 500) sentIds.delete(sentIds.values().next().value)
+        if (scope?.chatId === chatId) scope.messageIds?.push(id)
+      }
+      if (partial.length) {
+        if (scope?.chatId === chatId) {
+          scope.sent += partial.length
+          scope.partialCount = (scope.partialCount || 0) + partial.length
+          if (scope.incomingReply && scope.replyToken) scope.replyToken.sent = true
+        }
+        reportDelivery(chatId, partial, deliveryScope, isCurrent)
+      }
+      if (isDisposed() || !replyCurrent()) return settleOutboundFailed(verdict)
       if (
         !scope?.replyToken?.replyTo &&
         opts.queue !== false &&

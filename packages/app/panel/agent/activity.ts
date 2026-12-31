@@ -1,3 +1,4 @@
+import { purposeRunResult } from '../../../../src/chat/proactive-results.ts'
 import { proactiveAccountKey, proactiveDefaults } from '../../../../src/chat/proactive-settings.ts'
 import { assertTarget, type Target } from '../../../../src/core/pipeline/target.ts'
 import { loadConfig, mergeFromPanel } from '../../../../src/core/config/index.ts'
@@ -49,31 +50,9 @@ export function registerActivityRoutes({
     const { target } = await readBody(req)
     if (!target?.selfId) return { ok: false, message: '请选择在线机器人和主人' }
     const r = await pu.run('面板', selectedTarget(target))
-    const msg =
-      r &&
-      {
-        sent: '已经去找你了',
-        silent: '她这轮想了想，决定不说（不硬发）',
-        muted: '主人在私聊里让她闭嘴了',
-        'select-owner': '请选择要联系的主人账号',
-        'no-owner': '没有在线的主人私聊连接',
-        'delivery-failed': '未确认消息送达',
-        unavailable: '账号已离线或配置已变更',
-        disabled: '主动私聊开关是关的',
-      }[r.outcome]
     return {
-      ok:
-        !!r &&
-        ![
-          'disabled',
-          'select-owner',
-          'no-owner',
-          'unavailable',
-          'delivery-failed',
-          'failed',
-        ].includes(r.outcome),
+      ...purposeRunResult(r),
       targets: pu.targets(),
-      message: msg || (r ? `这轮结束：${r.outcome}` : '没有结果'),
       result: redactTokens(r),
     }
   })

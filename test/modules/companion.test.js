@@ -27,7 +27,13 @@ test('首页私聊走沙盒，空档案可收发，同群共享记录，私聊�
   assert.ok(state.connected)
   const cfg = (await call('/panel/config')).config
   assert.ok(!cfg.owners?.length && !cfg.debug)
-  const { model } = await call('/modules/tool-catalog?view=model')
+  const { model, taskReady } = await call('/modules/tool-catalog?view=model')
+  assert.equal(taskReady, false)
+  fake.ctx.provide('subagents', {
+    startActivation: assert.fail,
+    getProvider: name => ({ continuable: name === 'spawn' }),
+  })
+  assert.equal((await call('/modules/tool-catalog')).taskReady, true)
   assert.equal(model.offline, false)
   assert.ok(model.resident.some(t => t.name === 'aura-tool-load_tools'))
   assert.ok(model.groups.some(group => group.instance === 'chat' &&

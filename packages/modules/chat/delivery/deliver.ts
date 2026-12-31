@@ -240,7 +240,8 @@ export function createDeliver(deps: DeliverDeps) {
     try {
       const r = await deliverTurn(chatId, text, opts)
 
-      outcome = (outputScope.getStore()?.sent || 0) > 0 ? 'sent' : 'failed'
+      const scope = outputScope.getStore()
+      outcome = scope?.uncertain ? 'uncertain' : scope?.sent > 0 ? 'sent' : 'failed'
       return r
     } catch (error) {
       outcome = 'uncertain'

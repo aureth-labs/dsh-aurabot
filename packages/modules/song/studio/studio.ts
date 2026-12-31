@@ -1,3 +1,4 @@
+import { acknowledged } from '../../../../src/core/bot/receipts.ts'
 import type { PythonRuntime } from '../../../../src/core/runtime/python/index.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
@@ -19,7 +20,7 @@ import { explainSongError, SongDeliveryError } from './vocal/audio.ts'
 import { standaloneTimers } from '../../../../src/core/module/kernel/scheduler.ts'
 import type { PluginContext } from '../../../../src/types/plugin/ctx.ts'
 import { run as runProcess } from './env/run.ts'
-import { createFailureNotices } from './failure-notices.ts'
+import { createFailureNotices, songChatFailure } from './failure-notices.ts'
 import { createInstaller } from './installer.ts'
 import { createSongRenderer } from './renderer.ts'
 
@@ -339,11 +340,14 @@ export function createSongStudio({
         `[${job.acapella ? '清唱' : '翻唱'}] ${job.title || job.query}`,
       )
 
-      if (delivery === null || delivery === false)
+      const queued = delivery?.queued === true
+      if (!queued && !acknowledged(delivery))
         throw new SongDeliveryError(
           '翻唱已制作，但语音发送未确认，请先查看目标聊天，避免重复点歌。',
         )
-      const queued = delivery?.queued === true
+      job.firstResult?.(queued
+        ? { ok: true, status: 'pending', message: '语音等待补发，尚未确认送达，请勿再次点歌。' }
+        : { ok: true, status: 'sent', message: '翻唱语音已发送。' })
       history.unshift({
         at: Date.now(),
         title: job.title || job.query,
@@ -375,7 +379,8 @@ export function createSongStudio({
       })
       log.warn(`翻唱失败：「${job.query}」：`, error.message)
 
-      if (!signal.aborted && (!job.destination || job.destination.current()))
+      const returned = job.firstResult?.({ ok: false, status: 'failed', message: songChatFailure(error) })
+      if (!returned && !signal.aborted && (!job.destination || job.destination.current()))
         noticeFail(job, error, why)
     } finally {
       try {
@@ -401,6 +406,32 @@ export function createSongStudio({
     }
   }
 
+  // Catch source failures in the originating tool turn. Do not hold a chat
+  // open while another song is queued or an external renderer is working.
+  function requestForTool(options) {
+    const queued = Boolean(current || queue.length)
+    return new Promise<Record<string, any>>(resolve => {
+      let done = false
+      let timer: ReturnType<typeof setTimeout>
+      const cancel = () => firstResult({ ok: false, status: 'cancelled', message: '翻唱已停止。' })
+      function firstResult(result) {
+        if (done) return false
+        done = true
+        clearTimeout(timer)
+        signal.removeEventListener('abort', cancel)
+        resolve(result)
+        return true
+      }
+      const pending = { ok: true, status: 'pending',
+        message: '仅收到点歌请求，尚未确认制作或送达。请勿承诺结果或重复调用。' }
+      signal.addEventListener('abort', cancel, { once: true })
+      const result = request({ ...options, firstResult, sourceReady: () => firstResult(pending) })
+      if (!result.ok) firstResult({ ok: false, status: 'failed', message: '翻唱未能开始，请勿承诺已排队或会发语音。' })
+      else if (queued) firstResult(pending)
+      else if (!done) timer = setTimeout(() => firstResult(pending), 1500)
+    })
+  }
+
   function enqueue({
     song,
     songId,
@@ -409,6 +440,8 @@ export function createSongStudio({
     voice,
     chatId,
     destination,
+    firstResult,
+    sourceReady,
     acapella,
     startSec,
     durationSec,
@@ -431,6 +464,8 @@ export function createSongStudio({
       voice,
       chatId,
       destination,
+      firstResult,
+      sourceReady,
       acapella: Boolean(acapella),
       clip: selection.clip,
     })
@@ -438,7 +473,8 @@ export function createSongStudio({
     pump()
     return {
       ok: true,
-      message: `已接下「${song || basename(file || '')}」${selection.clip ? `（${clipLabel(selection.clip)}）` : ''}${ahead ? `，前面还有 ${ahead} 首` : ''}。制作时间取决于片段长度和电脑性能，做好会发语音。`,
+      status: 'pending',
+      message: `已收到点歌请求「${song || basename(file || '')}」${selection.clip ? `（${clipLabel(selection.clip)}）` : ''}${ahead ? `，前面还有 ${ahead} 首` : ''}，尚未确认制作完成。`,
     }
   }
 
@@ -472,6 +508,7 @@ export function createSongStudio({
       return { ok: true, message: '开始安装，要下载好几个 GB，可能要十几分钟' }
     },
     request,
+    requestForTool,
     search: (q) => searchSongs(q, { cookie: cfg().neteaseCookie, limit: 8 }),
     account: () => account(cfg().neteaseCookie),
     voices: () => listVoices(P().models).map((v) => v.id),

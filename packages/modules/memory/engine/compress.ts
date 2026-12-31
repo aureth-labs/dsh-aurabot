@@ -8,6 +8,7 @@ import type { MemoryItem } from '../../../../src/types/memory.ts'
 import type { CompressDetailsOptions } from './types.ts'
 import {
   isCurrent,
+  isProfileFact,
   whenText,
   saidTime,
   parseMemoryCommand,
@@ -342,20 +343,15 @@ export function createCompression(deps: Record<string, any>) {
     const dirty = Object.keys(live.dirtyProfiles || {})
     const count = new Map()
     for (const m of live.items)
-      if (
-        m.about &&
-        m.scope !== 'group' &&
-        isCurrent(m) &&
-        m.kind !== 'seen' &&
-        !['hearsay', 'guess'].includes(m.status)
-      )
-        count.set(String(m.about), (count.get(String(m.about)) || 0) + 1)
+      if (isProfileFact(m)) count.set(String(m.about), (count.get(String(m.about)) || 0) + 1)
     const missing = [...count]
-      .filter(([qq, n]) => n >= 3 && !(live.profiles || {})[qq])
+      .filter(([qq, n]) => n >= 3 && !live.profiles?.[qq]?.text?.trim())
       .sort((x, y) => y[1] - x[1])
       .map(([qq]) => qq)
     let profiles = 0
-    for (const qq of [...new Set([...dirty, ...touched, ...missing])].slice(0, 8)) {
+    const candidates = [...new Set([...dirty, ...touched, ...missing])]
+      .filter(qq => !live.profiles?.[qq]?.ownerFields?.includes('text'))
+    for (const qq of candidates.slice(0, 8)) {
       try {
         if (await buildProfile(qq)) profiles++
       } catch (error) {

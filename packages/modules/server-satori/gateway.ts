@@ -1,5 +1,5 @@
 import { loginSnapshot } from '../../../src/core/bot/instance/protocol.ts'
-import { acknowledged, messageIds } from '../../../src/core/bot/send-events.ts'
+import { messageIds, partialIds, wasBlocked } from '../../../src/core/bot/receipts.ts'
 import { resourceEvents } from '../../../src/core/pipeline/notice.ts'
 import { fromSatori } from '../../../src/core/message/satori/satori.ts'
 import type { PluginContext } from '../../../src/types/plugin/ctx.ts'
@@ -120,10 +120,18 @@ export function createGateway(ctx: PluginContext, options: ServerOptions, publis
     const elements = fromSatori(required(params.content))
     checkContent(elements)
     if (!elements.length) throw new ApiError(400, '空消息')
-    const result = channel.startsWith('private:')
-      ? await bot.sendPrivateMessage(required(channel.slice(8)), elements)
-      : await bot.sendMessage(channel, elements)
-    if (!acknowledged(result)) throw new ApiError(403, '消息未获准发送或未送达')
+    let result: string[]
+    try {
+      result = channel.startsWith('private:')
+        ? await bot.sendPrivateMessage(required(channel.slice(8)), elements)
+        : await bot.sendMessage(channel, elements)
+    } catch (error) {
+      // Message[] is the only portable way to preserve the confirmed part on the wire.
+      result = partialIds(error)
+      if (!result.length) throw error
+      ctx.logger?.warn?.('Satori 分段发送未全部确认，仅返回已收到的 ' + result.length + ' 个消息编号')
+    }
+    if (wasBlocked(result)) throw new ApiError(403, '消息未获准发送')
     return messageIds(result).map(({ id }) => ({ id }))
   }
   return { meta, call }

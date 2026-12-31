@@ -284,6 +284,9 @@ export function createTurnDelivery({
     }
     const missedAt = []
     const textOptions = { literal: opts.modelReply }
+    const scope = outputScope.getStore()
+    // Partial IDs count as sent, but cannot prove which piece of the original text arrived.
+    const completeCount = () => scope.sent - (scope.partialCount || 0)
     const failures = []
     const interacted = new Set()
     const sentTexts = []
@@ -306,7 +309,7 @@ export function createTurnDelivery({
         if (reference && !replyId)
           log.debug(`${chatId}：引用的编号 ${it.replyTo} 对不上，正常发`)
 
-        const sentBefore = outputScope.getStore().sent
+        const sentBefore = completeCount()
         if (it.kind === 'elements') {
           it.value = await sendReplyElements(
             chatId,
@@ -320,7 +323,7 @@ export function createTurnDelivery({
             .filter((el) => el.type === 'text')
             .map((el) => el.attrs.content)
             .join('')
-          if (words && outputScope.getStore().sent > sentBefore) sentTexts.push(words)
+          if (words && completeCount() > sentBefore) sentTexts.push(words)
         } else if (it.kind === 'text')
           await sendText(chatId, it.value, replyId, missedAt, undefined, textOptions)
         else if (it.kind === 'voice') {
@@ -351,7 +354,7 @@ export function createTurnDelivery({
             log.warn(`${chatId}：回复里的本机图片不在允许的目录里，没发`)
           else await sendImage(chatId, it.value, replyId)
         }
-        if (outputScope.getStore().sent > sentBefore) {
+        if (completeCount() > sentBefore) {
           if (inGroup && opts.sourceUserId) interacted.add(String(opts.sourceUserId))
           if (selected?.uid) interacted.add(String(selected.uid))
           if ((it.kind === 'text' || it.kind === 'voice') && String(it.value || '').trim())
@@ -367,7 +370,6 @@ export function createTurnDelivery({
     }).finally(finishDelivery)
     if (isDisposed()) return
     if (opts.replyToken?.superseded && !sentItems.length) return { silent: true }
-    const scope = outputScope.getStore()
     if (scope.review && !opts.simulate) {
       recordStep(token, '输出审查拦截')
       const category = Object.hasOwn(reviewCategories, scope.review) ? reviewCategories[scope.review] : '敏感内容'
@@ -378,9 +380,9 @@ export function createTurnDelivery({
         deps.recordReview?.(chatId, '你的回复中有内容未送达，原因是' + reason + '。不要再次尝试输出被拦截的内容，请注意信息安全。')
         if (scope.review !== 'invalid' && !opts.interim) {
           const notice = reason + '，我不会再次发送。'
-          const before = scope.sent
+          const before = completeCount()
           await sendText(chatId, notice, undefined, undefined, undefined, { literal: true, queue: false })
-          if (scope.sent > before) {
+          if (completeCount() > before) {
             sentItems.push({ kind: 'text', value: notice })
             sentTexts.push(notice)
           }
@@ -396,8 +398,9 @@ export function createTurnDelivery({
     const confirmed = outputScope.getStore().bubbles
     if (confirmed?.length) sentTexts.splice(0, sentTexts.length, ...confirmed)
     const receipt = {
-      sentTypes: [...outputScope.getStore().sentTypes],
-      queuedTypes: [...outputScope.getStore().queuedTypes],
+      sentTypes: [...scope.sentTypes],
+      queuedTypes: [...scope.queuedTypes],
+      ...(scope.partialCount && { partial: true }),
     }
     if (failures.length && !sentItems.length)
       return {
@@ -477,7 +480,7 @@ export function createTurnDelivery({
 
     noteTurnActivity(chatId, sentItems)
     if (said)
-      onActivity?.({ kind: 'out', chatId, reply: said, rawReply: scope.review ? said : rawReply, userText: opts.userText || '',
+      onActivity?.({ kind: 'out', chatId, reply: said, rawReply: scope.review || scope.partialCount ? said : rawReply, userText: opts.userText || '',
         impressionSource: !failures.length && !opts.interim && !opts.simulate ? opts.impressionSource : undefined })
     return {
       missedAt,

@@ -1,4 +1,4 @@
-import { moduleFailures } from './module-failures.ts'
+import { groupedFailures, moduleFailures } from './module-failures.ts'
 import { Feedback, FeedbackItem } from '../core/ui/Feedback.tsx'
 import React from '../core/ui/react.ts'
 import { Button } from '../openaffectui/ui/Button.tsx'
@@ -29,8 +29,8 @@ export function PluginAlerts({ modules, go }) {
     <FeedbackItem kind="err" key={JSON.stringify(failures)} className="ab-plugin-alert" duration={12000}
       close={() => setFailures(current => current === failures ? [] : current)} closeLabel="关闭插件错误提示">
       <Button variant="plain" type="button" onClick={() => { setFailures([]); void go('logs') }}>
-        <strong>{failures.length > 1 ? failures.length + ' 个插件或实例报错' : '插件报错'} · 查看日志 ↗</strong>
-        {failures.slice(0, 3).map((message, i) => <span key={i} data-overflow-label="">{message}</span>)}
+        <strong>{failures.length > 1 ? failures.length + ' 项插件报错' : '插件报错'} · 查看日志 ↗</strong>
+        {groupedFailures(failures).slice(0, 3).map((message, i) => <span key={i} data-overflow-label="">{message}</span>)}
       </Button>
     </FeedbackItem>
   ) : null

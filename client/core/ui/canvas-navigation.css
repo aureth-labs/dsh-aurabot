@@ -132,6 +132,9 @@
 .ab-root .canvas-entries {
   padding-inline-start: 10px;
 }
+.ab-root .v2-plugin-filter { min-width: 0; margin: 4px 4px 6px 0; }
+.ab-root .v2-plugin-filter small { display: block; line-height: 1.6; color: var(--sub); padding: 6px; }
+.ab-root .v2-nav[data-collapsed] .v2-plugin-filter { display: none; }
 .ab-root[data-scheme] .v2-nav .v2-folder-toggle svg {
   box-sizing: border-box;
   width: 24px;

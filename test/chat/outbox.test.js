@@ -53,7 +53,19 @@ test('补发只确认实际送达，取消、跳过、模拟和二次入队不�
   const summary = await q.flush(async item => receipts[Number(item.note)], undefined,
     (_, receipt) => confirmed.push(receipt))
   assert.deepEqual(summary, { sent: 1, dropped: 7, left: 0 })
-  assert.deepEqual(confirmed, [{ message_id: 'sent' }])
+  assert.deepEqual(confirmed, [['sent']])
+})
+
+test('#844 补发按实际消息编号计数，不确定的回执不会再次入队', async () => {
+  const q = make()
+  for (const note of ['空对象', '空数组', '不确定', '多条'])
+    q.add({ message: text(note), chatId: 'g:1', note })
+  const confirmed = []
+  const summary = await q.flush(async row =>
+    ({ '空对象': {}, '空数组': [], '不确定': { ok: true }, '多条': ['a', { id: 'b' }, 'a'] })[row.note],
+    undefined, (_, receipt) => confirmed.push(receipt))
+  assert.deepEqual(summary, { sent: 2, dropped: 3, left: 0 })
+  assert.deepEqual(confirmed, [['a', 'b']])
 })
 
 test('确定没发出去的消息入队，连上后补发并删除', async () => {
@@ -66,7 +78,7 @@ test('确定没发出去的消息入队，连上后补发并删除', async () =>
   assert.equal(q.status().count, 1)
   let calls = 0
   const deliveries = []
-  const report = (item, result) => deliveries.push([item.chatId, result.message_id])
+  const report = (item, result) => deliveries.push([item.chatId, ...result])
   const failed = await q.flush(
     async () => {
       calls++
@@ -89,7 +101,7 @@ test('确定没发出去的消息入队，连上后补发并删除', async () =>
   )
   assert.equal(ok.sent, 1)
   assert.equal(q.status().count, 0)
-  assert.deepEqual(deliveries, [['private:1#qq/adapter-onebot', 9]])
+  assert.deepEqual(deliveries, [['private:1#qq/adapter-onebot', '9']])
 })
 
 test('超时/不确定的发送直接丢弃，避免重复', async () => {

@@ -10,6 +10,7 @@ import { WebSocket } from 'ws'
 import { tempV2Dir } from '../helpers/v2-data.js'
 import { createFakeDsh } from '../helpers/fake-dsh.js'
 import { SatoriClient } from '../../packages/adapters/satori/src/client.ts'
+import { partialDelivery } from '../../src/core/bot/receipts.ts'
 import { startServer } from '../../packages/modules/server-satori/server.ts'
 
 const token = 'unit-test-access-token'
@@ -83,6 +84,13 @@ test('Satori 鉴权、多账号、事件投影、断线续传与路由释放', a
   client.bindLogin(ready.body.logins[1])
   const result = await client.call('message.create', { channel_id: body.channel.id, content: 'ok &amp; hi' })
   assert.deepEqual(result, [{ id: 'm1' }])
+  bots[1].sendMessage = async () => ['a', 'b']
+  assert.deepEqual(await client.call('message.create', { channel_id: 'x', content: 'two' }),
+    [{ id: 'a' }, { id: 'b' }])
+  bots[1].sendMessage = async () => { throw partialDelivery(Error('后续发送超时'), ['first']) }
+  assert.deepEqual(await client.call('message.create', { channel_id: 'x', content: 'partial' }), [{ id: 'first' }])
+  bots[1].sendMessage = async () => []
+  assert.deepEqual(await client.call('message.create', { channel_id: 'x', content: 'missing' }), [])
   assert.deepEqual(sent[0].slice(0, 2), ['b', 'u'])
   assert.equal(sent[0][2][0].attrs.content, 'ok & hi')
   await assert.rejects(client.call('message.create', { channel_id: body.channel.id, content: '<file src="file:///private"/>' }), /400/)

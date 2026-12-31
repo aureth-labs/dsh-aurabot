@@ -1,9 +1,43 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createOutboundPolicy } from '../../../src/chat/policy/outbound/index.ts'
+import { partialDelivery } from '../../../src/core/bot/receipts.ts'
+import { purposeDeliveryOutcome } from '../../../src/chat/proactive-results.ts'
 import { createSendEvents } from '../../../src/core/bot/send-events.ts'
 
 export function registerGuardTests({ makeHub }) {
+  test('#844 多段回执不全时按未确认结算，未确认正文不写入聊天和记忆', async t => {
+    const activity = [], commits = []
+    let calls = 0, complete = 0
+    const bot = {
+      id: 'adapter-onebot', platform: 'qq', selfId: '20000002', status: 'online',
+      async sendPrivateMessage() {
+        if (++calls === 1) throw partialDelivery(Error('未确认'), ['first'])
+        return []
+      },
+      supports: () => false,
+    }
+    const { hub } = makeHub(t, { hub: { bot: () => bot, onActivity: item => activity.push(item) } })
+    t.after(() => hub.dispose())
+    const opts = {
+      onDelivered: () => complete++,
+      enginePolicy: {
+        reserve: () => ({ ok: true, reserveId: 'r1' }),
+        commit: (_, payload) => commits.push(payload.outcome),
+      },
+    }
+    const result = await hub.deliver('private:10001#qq/adapter-onebot', '不能确认整段已经送达', opts)
+    assert.equal(result.failed, 1)
+    assert.equal(result.sent, '')
+    assert.equal(purposeDeliveryOutcome(result), 'delivery-partial')
+    const empty = await hub.deliver('private:10001#qq/adapter-onebot', '空回执测试', opts)
+    assert.equal(purposeDeliveryOutcome(empty), 'delivery-failed')
+    assert.deepEqual(commits, ['uncertain', 'uncertain'])
+    assert.deepEqual(activity, [])
+    assert.equal(calls, 2)
+    assert.equal(complete, 0)
+  })
+
   test('审查拦截后只尝试一次安全提示，提示也被拦截时不会递归', async (t) => {
     const sent = []
     const activity = []
@@ -49,7 +83,7 @@ export function registerGuardTests({ makeHub }) {
       undefined,
       { sourceModule: 'tophub' },
     )
-    assert.equal(r.message_id, 'm1')
+    assert.deepEqual(r, ['m1'])
     assert.equal(sent.length, 1)
   })
 
@@ -78,7 +112,7 @@ export function registerGuardTests({ makeHub }) {
     const { hub, sent } = makeHub(t)
     hub.setOutboundGuard(() => null)
     const r = await hub.sendText('private:10001#qq/adapter-onebot', '命令回执')
-    assert.equal(r.message_id, 'm1', '内部发送不该被主动发言策略拦')
+    assert.deepEqual(r, ['m1'], '内部发送不该被主动发言策略拦')
     assert.equal(sent.length, 1)
   })
 
@@ -97,7 +131,7 @@ export function registerGuardTests({ makeHub }) {
       undefined,
       { sourceModule: 'tophub' },
     )
-    assert.equal(r.message_id, 'm1')
+    assert.deepEqual(r, ['m1'])
     assert.equal(sent.length, 1)
     assert.equal(calls, 1, 'sendText 判过之后不能再让 sendSegments 出口层重复判一次')
   })
@@ -115,7 +149,7 @@ export function registerGuardTests({ makeHub }) {
       undefined,
       { sourceModule: 'tophub' },
     )
-    assert.equal(r.message_id, 'm1')
+    assert.deepEqual(r, ['m1'])
     assert.equal(sent.length, 1)
   })
 
@@ -150,7 +184,7 @@ export function registerGuardTests({ makeHub }) {
       undefined,
       { sourceModule: 'x' },
     )
-    assert.equal(r.message_id, 'm1')
+    assert.deepEqual(r, ['m1'])
   })
 
   test('端到端：gate 档 + 策略源拒绝预算 → 模块发不出去', async (t) => {
@@ -224,7 +258,7 @@ export function registerGuardTests({ makeHub }) {
       undefined,
       { sourceModule: 'tophub' },
     )
-    assert.equal(r.message_id, 'm1')
+    assert.deepEqual(r, ['m1'])
     assert.equal(sent.length, 1)
   })
 
@@ -246,7 +280,7 @@ export function registerGuardTests({ makeHub }) {
       undefined,
       { sourceModule: 'tophub' },
     )
-    assert.equal(r.message_id, 'm1')
+    assert.deepEqual(r, ['m1'])
     assert.equal(sent.length, 1)
     assert.equal(svc.status().managed, false, '默认档必须显示尚未纳管')
   })
@@ -287,7 +321,7 @@ export function registerGuardTests({ makeHub }) {
         undefined,
         { sourceModule: 'm' },
       )
-      assert.equal(r?.message_id, 'm1', `tier=${JSON.stringify(tier)} 应放行`)
+      assert.deepEqual(r, ['m1'], `tier=${JSON.stringify(tier)} 应放行`)
       assert.equal(sent.length, 1)
       assert.equal(svc.status().tier, 'pass', `tier=${JSON.stringify(tier)} 应回落 pass`)
       assert.equal(reserved, 0, 'pass 档不该碰策略源')

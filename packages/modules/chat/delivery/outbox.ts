@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
-import { acknowledged } from '../../../../src/core/bot/send-events.ts'
+import { partialIds, sentIds } from '../../../../src/core/bot/receipts.ts'
 import { dataDir, ensureDir } from '../../../../src/core/store/index.ts'
 
 type CreateOutboxOptions = Partial<Record<'file' | 'log' | 'now' | 'maxItems' | 'maxBytes', any>>
@@ -168,7 +168,7 @@ export function createOutbox({
   async function drain(
     call: (item: OutboxItem) => Promise<unknown>,
     maySend: (item: OutboxItem) => boolean | 'defer' = () => true,
-    onFlushed?: (item: OutboxItem, result: unknown) => void,
+    onFlushed?: (item: OutboxItem, result: string[]) => void,
   ) {
     load()
     let sent = 0
@@ -202,19 +202,23 @@ export function createOutbox({
       try {
         const result = await call(item)
         remove(item.id)
-        if (!acknowledged(result)) {
+        const ids = sentIds(result)
+        if (!ids.length) {
+          log?.warn?.('补发未收到消息编号，停止补发避免重复')
           dropped++
           continue
         }
-        sent++
+        sent += ids.length
         log?.info?.(`补发成功：${item.note || item.chatId}`)
         try {
-          await onFlushed?.(item, result)
+          await onFlushed?.(item, ids)
         } catch (error) {
           log?.warn?.('补发回执通知失败：', error?.message || error)
         }
       } catch (error) {
         if (error?.uncertain || error?.outcome === 'unknown') {
+          const partial = partialIds(error)
+          sent += partial.length
           remove(item.id)
           dropped++
           log?.warn?.(`补发结果不确定，丢弃避免重复：${item.note || item.chatId}`)

@@ -98,19 +98,19 @@ export async function apply(ctx: PluginContext, cfg) {
           String(self.botId),
           self.nickname,
           ['text', 'at', 'image', 'voice', 'file', 'video', 'button', 'quote'],
-          async (id, direct, elements, options) => {
+          async (id, direct, elements, options, record) => {
             direct ||= id.startsWith('private:')
             const recvId = id.replace(direct ? /^private:/ : /^group:/, '')
             let parentId = options?.replyTo
-            let last
             async function send(contentType: string, content: object) {
-              last = await api('bot/send', {
+              const result = await api('bot/send', {
                 recvId,
                 recvType: direct ? 'user' : 'group',
                 contentType,
                 content,
                 ...(parentId && { parentId }),
               })
+              record(result?.messageInfo?.msgId)
               parentId = undefined
             }
             const mixed =
@@ -138,7 +138,7 @@ export async function apply(ctx: PluginContext, cfg) {
                   parentId,
                 })
                 if (result.code !== 1) throw Error('云湖流式发送失败')
-                last = result.data
+                record(result.data?.messageInfo?.msgId)
                 parentId = undefined
               }
               text = ''
@@ -285,7 +285,6 @@ export async function apply(ctx: PluginContext, cfg) {
               })
             }
             await flush()
-            return { id: last?.messageInfo?.msgId }
           },
         )
         const client = nativeClient(bot, cfg, deadline, runtime)

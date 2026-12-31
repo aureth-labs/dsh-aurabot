@@ -64,7 +64,8 @@ export function registerVideoTool(
           throw error
         receipt = await send(r, attachment())
       }
-      if (!ctx.text.sent(receipt) || !r.current()) return
+      if (!ctx.text.sent(receipt)) throw Error('未收到视频消息编号')
+      if (!r.current()) return
       const text = await review.selfView(file, r.prompt, r.seconds)
       if (text && r.current()) {
         if (descriptions.size >= 100) descriptions.delete(descriptions.keys().next().value)

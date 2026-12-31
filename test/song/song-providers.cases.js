@@ -190,7 +190,7 @@ export function registerProvidersTests({ makeZip, fakePth }, fixture) {
       },
       sendVoiceFile: (_id, file) => {
         resolve(readFileSync(file, 'utf8'))
-        return true
+        return ['voice-1']
       },
       say: ({ why }) => reject(Error(why)),
     })

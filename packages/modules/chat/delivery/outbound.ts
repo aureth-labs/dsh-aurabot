@@ -11,6 +11,7 @@ import { splitSpeakable } from '../../../../src/chat/reply/format/speech.ts'
 import { expandMentions, hasMention } from '../format/mentions.ts'
 import { activeCapture, failStore } from '../context/context.ts'
 import { sharedRoomId, isSharedRoom, roomOf } from '../../../../src/core/bot/room.ts'
+import { acknowledged } from '../../../../src/core/bot/receipts.ts'
 import { isDefiniteFailure } from '../../../../src/core/bot/delivery.ts'
 
 type SendOptions = Record<string, any>
@@ -124,7 +125,7 @@ export function createOutbound(deps: OutboundDeps) {
     if (!body.trim()) return false
     const fallback = () =>
       sendText(chatId, body, replyId, undefined, undefined, { literal: opts.modelReply })
-    if (botOf()?.supports('voice', roomOf(chatId)?.kind) === false) return Boolean(await fallback())
+    if (botOf()?.supports('voice', roomOf(chatId)?.kind) === false) return acknowledged(await fallback())
     const renderOnSend = !activeCapture() && tts?.renderInTransport?.()
     if (!renderOnSend && !activeCapture() && typeof hooks?.beforeVoice === 'function') {
       try {
@@ -173,7 +174,7 @@ export function createOutbound(deps: OutboundDeps) {
         renderOnSend ? '[语音]' : `[语音·${engine}] ${body.slice(0, 40)}`,
         { throwOnError: true, spoken: body },
       )
-      if (r || !getConfig().enabled) {
+      if (acknowledged(r) || activeCapture()) {
         if (extras && voiceCfg.emojiSeparate !== false) {
           try {
             if (getConfig().enabled && !opts.simulate) await pause(1200)
@@ -188,6 +189,7 @@ export function createOutbound(deps: OutboundDeps) {
         }
         return true
       }
+      if (r?.queued) return false
       const message = '语音没有发送'
       log.warn(message)
       failStore.getStore()?.push(message)
@@ -208,7 +210,7 @@ export function createOutbound(deps: OutboundDeps) {
     voicePart, sendVoiceFile, sendFile, sendSticker, localImageBlocked, sendImage,
     sendReplyElements, checkSendableFile,
   } = createMediaSender({
-    isDisposed, sendSegments, getConfig, log, quote, targetOf, botOf, cleaningFor, transmit, bump,
+    isDisposed, sendSegments, getConfig, log, quote, targetOf, botOf, cleaningFor, bump,
     outputScope, stickers,
   })
   function silenceTurn(chatId, reason = '她选择不说话') {
@@ -230,7 +232,14 @@ export function createOutbound(deps: OutboundDeps) {
         if (isDisposed() || bot?.status !== 'online' || bot.selfId !== item.selfId) return 'defer'
         return maySend ? maySend(item) : true
       },
-      onFlushed,
+      async (item, result) => {
+        for (const id of result) {
+          bump('sent')
+          sentIds.add(id)
+          if (sentIds.size > 500) sentIds.delete(sentIds.values().next().value)
+        }
+        await onFlushed?.(item, result)
+      },
     )
   }
 

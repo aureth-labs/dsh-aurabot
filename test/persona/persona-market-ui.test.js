@@ -193,6 +193,21 @@ test('插件告警展示具体原因、支持日志跳转，关闭后相同错�
   assert.match(moduleFailures([{ id: 'tts', instances: [{ id: 'second', error: '重复注册' }] }]).get('tts@second'), /second.*重复注册/)
 })
 
+test('#840 多个后台模块遇到同一个账号错误只提示一次，变动的请求编号不重开已关闭的提示', () => {
+  const rows = id => ['记忆', '主动私聊', '自主计划'].map(name => ({
+    name, id: name, error: '403: account_unavailable private-detail request=' + id,
+  }))
+  const ui = mountMarket(() => ({}), { modules: rows(1), go: () => {} }, undefined, 'PluginAlerts')
+  ui.render()
+  const alert = ui.render()
+  assert.match(text(alert), /记忆、主动私聊、自主计划.*账号不可用.*403/)
+  assert.equal(text(alert).match(/403/g).length, 1)
+  assert.doesNotMatch(text(alert), /private-detail|request=/)
+  findAll(alert, n => n.props?.['aria-label'] === '关闭插件错误提示')[0].props.onClick()
+  ui.render({ modules: rows(2) })
+  assert.equal(ui.render(), null)
+})
+
 test('插件首次安装失败弹窗保留错误原因，点击查看日志才离开市场', async () => {
   const item = { id: 'demo/test', name: '测试', version: '1.0' }
   const routes = []

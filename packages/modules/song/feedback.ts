@@ -14,7 +14,7 @@ export function failPrompt(title, why) {
 
 const SILENT = /^[\[【(（]\s*沉默\s*[\]】)）]$/
 const LEAK =
-  /error|enoent|traceback|http:\/\/|https:\/\/|api[ _-]?key|token|额度|字节|\d+\s*(?:mb|gb)\b/i
+  /排上了|等语音|已排队|已经唱好|做好会发|请主人|账号设置|翻唱面板|error|enoent|traceback|http:\/\/|https:\/\/|api[ _-]?key|token|额度|字节|\d+\s*(?:mb|gb)\b/i
 
 export function cleanFailLine(text) {
   const first =

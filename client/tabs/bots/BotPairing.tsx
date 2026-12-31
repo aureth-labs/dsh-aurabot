@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from '../../core/ui/react.ts'
 import { post } from '../../core/api/api.ts'
 import { copy } from '../../core/ui/format.ts'
 import { Btn } from '../../core/ui/ui.ts'
-import { accountNumber, adapterAccountName, platformLabel } from '../../core/ui/bot-account.ts'
+import { accountNumber, adapterAccountName, bindingOwners, platformLabel, reconnectBot } from '../../core/ui/bot-account.ts'
 import { useAdapters } from './use-adapters.ts'
 
 export function ConnectionProgress({ instance, enabled }) {
@@ -35,7 +35,7 @@ export function ConnectionProgress({ instance, enabled }) {
   async function reconnect() {
     setRetrying(true)
     try {
-      const result = await post('/bots/reconnect', { instance })
+      const result = await reconnectBot(instance)
       setMessage(result.ok ? '' : result.message)
       await load()
     } finally {
@@ -114,7 +114,7 @@ export function PairNewBot({ instance, selfId, toast, offerImport, onImportBusy 
   const row = data?.connections.find((bot) => bot.instance === instance)
   const mismatch = row?.status === 'online' && row.selfId && selfId && String(selfId) !== row.selfId
   const online = enabled && !error && !mismatch && row?.status === 'online' && Boolean(row.selfId)
-  const paired = data?.owners.some(owner => owner.botId && (owner.botId === instance || owner.botId === row?.id))
+  const paired = online && bindingOwners(row, data.owners).some(owner => (owner.role ?? 5) === 5)
   useEffect(() => {
     if (paired) onPaired?.(true)
   }, [paired, onPaired])
@@ -153,10 +153,9 @@ export function BindOwner({ row, owners, toast, reload, onBoundChange = undefine
   const [method, setMethod] = useState('manual')
   const [recipient, setRecipient] = useState('')
   const [code, setCode] = useState('')
+  const [problem, setProblem] = useState('')
   const manual = method === 'manual'
-  const current = owners.filter(
-    (o) => o.platform === row.platform && (o.botId === row.id || (!row.instanceScoped && !o.botId)),
-  )
+  const current = bindingOwners(row, owners)
   const hasOwner = current.some((o) => (o.role ?? 5) === 5)
   const autoIssue = !inline && !hasOwner && manual
   const issuedOnEntry = useRef(false)
@@ -171,6 +170,7 @@ export function BindOwner({ row, owners, toast, reload, onBoundChange = undefine
   }, [ticket])
   const bind = async (action: string) => {
     setBusy(true)
+    setProblem('')
     try {
       const result = await post('/panel/connect/owner', {
         action, recipient: manual ? undefined : recipient.trim(), code: action === 'verify' ? code.trim() : undefined,
@@ -179,8 +179,13 @@ export function BindOwner({ row, owners, toast, reload, onBoundChange = undefine
         botId: row.id,
         selfId: row.selfId,
       })
-      if (!result.ok) {
-        toast(result.message, 'err')
+      if (result?.ok !== true) {
+        setProblem(result?.message || '未能确认绑定状态，请刷新后核对')
+        return
+      }
+      if (action !== 'verify' && (!(result.expires > Date.now()) || (manual && !result.code))) {
+        setTicket(null)
+        setProblem('未收到有效的绑定验证码，请重试')
         return
       }
       setCode('')
@@ -215,15 +220,15 @@ export function BindOwner({ row, owners, toast, reload, onBoundChange = undefine
       ))}
       {!hasOwner && <SegmentedControl aria-label="绑定主人方式" fullWidth disabled={busy}
         options={[{ value: 'manual', label: '手动私聊验证' }, { value: 'send', label: '机器人主动私聊验证' }]}
-        value={method} onChange={value => { if (!busy && value !== method) { setTicket(null); setCode(''); setMethod(value) } }} />}
+        value={method} onChange={value => { if (!busy && value !== method) { setTicket(null); setCode(''); setProblem(''); setMethod(value) } }} />}
       {!manual && !hasOwner && <>
         <label>你的平台用户 ID
           <input className="ab-input wide" value={recipient} disabled={busy} placeholder="请输入自己的用户 ID"
-            onChange={e => { setRecipient(e.currentTarget.value); setTicket(null); setCode('') }} />
+            onChange={e => { setRecipient(e.currentTarget.value); setTicket(null); setCode(''); setProblem(''); setCode('') }} />
         </label>
         {activeTicket && <label>已发送私聊，请在 5 分钟内输入收到的验证码
           <input className="ab-input wide" value={code} disabled={busy} autoComplete="one-time-code" placeholder="AB-…"
-            onChange={e => setCode(e.currentTarget.value)} />
+            onChange={e => { setCode(e.currentTarget.value); setProblem('') }} />
         </label>}
       </>}
       {manual && activeTicket && (
@@ -232,6 +237,7 @@ export function BindOwner({ row, owners, toast, reload, onBoundChange = undefine
           <code style={{ display: 'block', userSelect: 'all' }}>{ticket.code}</code>
         </div>
       )}
+      {!hasOwner && problem && <div role="alert" className="ab-note err">{problem}</div>}
       {hasOwner ? (
         <small>主人可以在已放行的会话中授权管理员、管理名单。</small>
       ) : (

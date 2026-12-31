@@ -238,7 +238,7 @@ test('普通用户只能创建任务内的新文本并发回原会话，无法�
     sendFile: (id, file) => {
       assert.equal(id, 'group:g')
       paths.push(file)
-      return true
+      return ['file-id']
     },
   }
   const tool = outputTool(

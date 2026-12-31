@@ -1,3 +1,5 @@
+import { SegmentedControl } from '../affectui/SegmentedControl.tsx'
+import { usePersisted } from './ui/ControlLayout.tsx'
 import { LocalDevelopmentBadge } from './ui/LocalDevelopmentBadge.tsx'
 import { groupView, isPlatformAdapter } from './canvas.ts'
 import { hoverRowEvents, placeRowLight } from './ui/panel-motion.ts'
@@ -124,7 +126,6 @@ export function NavBar({
       }
     )
   }
-  const menu = useNavMenu({ select, rename, add, remove, canvas })
   const byId = new Map<string, any>(tabs.map((t) => [t.id, t] as const))
   const tree = canvas?.tree
   const mapped = new Map<string, any>(tree?.instances.map(row => [instanceTab(row), row]) || [])
@@ -138,12 +139,42 @@ export function NavBar({
   }
   const rootTabs = new Set<string>()
   for (const t of tabs) {
-    if (['bots', 'modules'].includes(t.id) || workbench.includes(t.id) || footer.includes(t.id) || sectionForTab(t.id)) continue
+    if (t.searchOnly || ['bots', 'modules'].includes(t.id) || workbench.includes(t.id) || footer.includes(t.id) || sectionForTab(t.id)) continue
     const entry = mapped.get(t.id)
     if (!entry || entry.groupId === tree.rootId) rootTabs.add(t.id)
   }
   const sorting = useNavOrdering(root, defaults, canvas, openGroup)
   const { index } = sorting
+  // Save only explicit favorites. A fresh console always starts with the full tree.
+  const [saved, setSaved] = usePersisted('nav.favorites', [])
+  const [favoritesOnly, filterFavorites] = useState(false)
+  const favorites = new Set<string>(Array.isArray(saved) ? saved.filter(id => typeof id === 'string') : [])
+  const plugins = new Set([...rootTabs, ...mapped.keys()].filter(id => {
+    const tab = byId.get(id)
+    return !!tab && !tab.searchOnly && !sectionForTab(id) && !internalFeatures.has(mapped.get(id)?.moduleId) &&
+      !!sidebarTarget(tab, cur)
+  }))
+  const pinned = [...plugins].filter(id => favorites.has(id))
+  const filtered = favoritesOnly && pinned.length > 0 && !tour
+  const currentPlugin = cur.pluginTabs?.primary || cur.id
+  const visible = new Set(pinned)
+  if (plugins.has(currentPlugin)) visible.add(currentPlugin)
+  const visibleGroups = new Set<string>()
+  if (filtered && index) for (const tab of visible) {
+    const row = mapped.get(tab)
+    if (row) for (const group of index.ancestors(row.id)) visibleGroups.add(group)
+  }
+  const favorite = id => plugins.has(id) && ({
+    active: favorites.has(id),
+    toggle: () => {
+      const next = new Set(favorites)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      setSaved([...next])
+      if (pinned.length === 1 && !next.has(id)) filterFavorites(false)
+    },
+  })
+  const menu = useNavMenu({ select, rename, add, remove, canvas, favorite })
   const arrange = (scope) => ordered(sorting.order, scope, defaults[scope])
 
   const activeSection = sectionForTab(cur.id)?.id ||
@@ -160,6 +191,8 @@ export function NavBar({
   }
   React.useLayoutEffect(() => {
     if (route === lastRoute) return
+    if (activeSection === 'canvas-root' && cur.id !== 'global' && !favorites.has(currentPlugin))
+      filterFavorites(false)
     revealSection()
     if (activeSection !== 'canvas-root' || index || cur.id === 'global') setLastRoute(route)
   }, [route, lastRoute, cur.id, activeSection, tree?.revision])
@@ -209,7 +242,7 @@ export function NavBar({
     el.querySelectorAll('[aria-current=page]').forEach((button) => observer.observe(button))
     el.querySelectorAll('.v2-group,.ab-nav-branch').forEach((group) => observer.observe(group))
     return () => observer.disconnect()
-  }, [cur.id, activeSection, tree?.revision, narrow, folded, openDrawer, sorting.order, tabs, tour])
+  }, [cur.id, activeSection, tree?.revision, narrow, folded, openDrawer, sorting.order, tabs, tour, filtered, saved])
   const pageSymbols = pageIcons([
     ...(tree?.groups || []).filter(group => group.id !== tree.rootId).map(group => ({ id: 'folder:' + group.id })),
     ...pages.map(id => {
@@ -247,14 +280,18 @@ export function NavBar({
   }
   const item = (id, scope?) => {
     const t = sidebarTarget(byId.get(id), cur)
-    if (!t) return null
+    if (!t || t.searchOnly || (filtered && plugins.has(id) && !visible.has(id))) return null
+    const fixed = filtered && (plugins.has(id) || id === 'global')
     const m = plugin(t),
       label = t.pluginTabs?.title || t.navLabel || t.label,
       community = m?.community || (!m?.builtin && m?.id?.includes('/'))
     const path = configIcons[id] || pageSymbols.get(id)
     const row = sectionForTab(id) ? undefined : mapped.get(id)
-    const binding = id === 'global' && tree ? sorting.bindings('canvas', GLOBAL_LINK) : row ? sorting.bindings('canvas', row.id)
-      : scope && t.id === id ? sorting.bindings(scope, id) : {}
+    const hold = plugins.has(id) ? menu.show(t, m, Boolean(t.page)) : undefined
+    const binding = fixed ? sorting.menuOnly(hold)
+      : id === 'global' && tree ? sorting.bindings('canvas', GLOBAL_LINK)
+      : row ? sorting.bindings('canvas', row.id, hold)
+      : scope && t.id === id ? sorting.bindings(scope, id, hold) : sorting.menuOnly(hold)
     return (
       <div
         key={id}
@@ -279,16 +316,17 @@ export function NavBar({
           ) : community && <small className="v2-community">社区</small>}
           {!isEntry(id) && mark(t)}
         </Button>
-        {scope && cur.id === t.id && (row || t.id === id) && grip}
+        {!fixed && scope && cur.id === t.id && (row || t.id === id) && grip}
       </div>
     )
   }
   const folder = (group, depth: number, paused: boolean) => {
     const key = group.id
+    if (filtered && !visibleGroups.has(key)) return null
     const open = !folded.includes(key)
     const suspended = paused || !group.enabled
     const children = index.children.get(key)
-    const binding = sorting.bindings('canvas', key)
+    const binding = filtered ? {} : sorting.bindings('canvas', key)
     const after = binding['data-insert'] === 'after'
     return (
       <section key={key} className="v2-group v2-folder" data-folder={key}
@@ -345,6 +383,19 @@ export function NavBar({
     e.preventDefault()
     setContext(context === scope ? '' : scope)
   }
+  const pluginFilter = plugins.size > 1 && !tour && (
+    <div className="v2-plugin-filter" data-nosort="">
+      <SegmentedControl aria-label="插件配置显示范围" fullWidth size="sm"
+        value={favoritesOnly ? 'favorites' : 'all'}
+        options={[
+          { value: 'all', label: '全部', count: plugins.size },
+          { value: 'favorites', label: '常用', count: pinned.length },
+        ]}
+        onChange={value => filterFavorites(value === 'favorites')} />
+      {favoritesOnly && !pinned.length &&
+        <small role="status">右键或长按下方插件，选择「设为常用」。</small>}
+    </div>
+  )
   const contents = (
     <nav
       className="v2-nav"
@@ -431,6 +482,7 @@ export function NavBar({
               </div>
               <NavBranch open={open}><div className={plugins ? 'canvas-entries' : 'canvas-entries nav-section-entries'}>
                 {plugins ? <>
+                  {pluginFilter}
                   {!tree && item('global')}
                   {tree && index.children.get(tree.rootId).map(row => {
                     if (row.id === GLOBAL_LINK) return item('global', tree.rootId)

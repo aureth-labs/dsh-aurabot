@@ -1,3 +1,4 @@
+import { collectSends, sentIds } from '../../../../src/core/bot/receipts.ts'
 import { Bot } from '../../../../src/core/bot/index.ts'
 import { mediaBlob } from '../../messaging.ts'
 import type { Element } from '../../../../src/types/core/element.ts'
@@ -45,6 +46,21 @@ const telegramElements = Object.fromEntries(
     },
   ]),
 )
+
+function typeOf(element: Element) {
+  if (Object.hasOwn(nativeMedia, element.type)) return element.type.slice('telegram:'.length)
+  const native = String(element.attrs.telegramType || '')
+  return Object.hasOwn(mediaTypes, element.type) &&
+    ['sticker', 'video_note', 'animation'].includes(native)
+    ? native
+    : element.type
+}
+
+function telegramReceipt(message: WireMessage) {
+  // Telegram can return 0 while a large video is still scheduled, without a usable ID.
+  const id = message?.message_id
+  return { id: String(id) === '0' ? undefined : id, channelId: message?.chat?.id }
+}
 
 export class TelegramBot extends Bot {
   readonly platform = 'telegram'
@@ -197,7 +213,7 @@ export class TelegramBot extends Bot {
         { chat_id: channelId, ...payload },
         options?.timeoutMs,
       )
-      return { id: String(result.message_id), channelId: String(result.chat.id) }
+      return telegramReceipt(result)
     }, options?.replyTo)
   }
   async getFileUrl(_channel: string, file: { id?: string; name?: string }) {
@@ -216,12 +232,18 @@ export class TelegramBot extends Bot {
     const elements = h.normalize(content).flatMap(flatten)
     if (!elements.some((e) => Object.hasOwn(mediaTypes, typeOf(e))))
       return super.sendMessage(channelId, content, options)
-    let pending: Element[] = [],
-      last
+    return collectSends(record => this.sendMediaParts(channelId, elements, options, record))
+  }
+
+  private async sendMediaParts(
+    channelId: string, elements: Element[], options: SendOptions | undefined,
+    record: (result: unknown) => void,
+  ) {
+    let pending: Element[] = []
     let replyTo = options?.replyTo
     const flush = async () => {
       if (pending.length) {
-        last = await super.sendMessage(channelId, pending, { ...options, replyTo })
+        record(await super.sendMessage(channelId, pending, { ...options, replyTo }))
         replyTo = undefined
         pending = []
       }
@@ -242,14 +264,6 @@ export class TelegramBot extends Bot {
       const blob = await mediaBlob(src, AbortSignal.timeout(options?.timeoutMs || 30000), kind)
       body.set(key, blob, String(attrs.name || field + '.' + (blob.type.split('/')[1] || 'bin')))
       return 'attach://' + key
-    }
-    function typeOf(element: Element) {
-      if (Object.hasOwn(nativeMedia, element.type)) return element.type.slice('telegram:'.length)
-      const native = String(element.attrs.telegramType || '')
-      return Object.hasOwn(mediaTypes, element.type) &&
-        ['sticker', 'video_note', 'animation'].includes(native)
-        ? native
-        : element.type
     }
     const albumTypes = ['image', 'img', 'video']
     for (let i = 0; i < elements.length; i++) {
@@ -289,7 +303,6 @@ export class TelegramBot extends Bot {
         } else await flush()
       }
       if (replyTo) body.set('reply_parameters', JSON.stringify({ message_id: Number(replyTo) }))
-      let result: WireMessage
       if (group.length > 1) {
         const items = []
         for (const [index, item] of group.entries()) {
@@ -302,7 +315,9 @@ export class TelegramBot extends Bot {
         }
         body.set('media', JSON.stringify(items))
         const sent = await this.api<WireMessage[]>('sendMediaGroup', body, options?.timeoutMs)
-        result = sent.at(-1)
+        const ids = sentIds(Array.isArray(sent) ? sent.map(telegramReceipt) : [])
+        record(ids)
+        if (ids.length !== group.length) throw Error('Telegram 相册回执数量与发出的媒体数量不一致')
       } else {
         const ref = await media(element, field, body, field)
         if (!body.has(field)) body.set(field, ref)
@@ -312,13 +327,11 @@ export class TelegramBot extends Bot {
             body.set('caption_entities', JSON.stringify(caption.entities))
           if (caption.reply_markup) body.set('reply_markup', JSON.stringify(caption.reply_markup))
         }
-        result = await this.api<WireMessage>(action, body, options?.timeoutMs)
+        record(telegramReceipt(await this.api<WireMessage>(action, body, options?.timeoutMs)))
       }
-      last = { id: String(result.message_id), channelId: String(result.chat.id) }
       replyTo = undefined
     }
     await flush()
-    return last
   }
   sendPrivateMessage(
     userId: string,

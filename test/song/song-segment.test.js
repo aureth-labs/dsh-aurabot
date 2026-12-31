@@ -101,7 +101,7 @@ test('制作队列固定账号和权限；面板、指令与工具共用片段�
   const events = []
   bot.sendMessage = async (id, content) => {
     sent.push([{ ...target, type: 'group', id }, content])
-    return true
+    return [String(sent.length)]
   }
   let tool,
     command,
@@ -131,7 +131,7 @@ test('制作队列固定账号和权限；面板、指令与工具共用片段�
   }
   bot.sendPrivateMessage = async (id, m) => {
     sent.push([{ ...target, id }, m])
-    return true
+    return [String(sent.length)]
   }
   const ctx = {
     scope: { isActive: true },
@@ -225,6 +225,7 @@ test('制作队列固定账号和权限；面板、指令与工具共用片段�
     song: '海阔天空', acapella: true, pitch: -2, start_sec: 10, duration_sec: 150,
   })
   assert.equal(result.ok, true)
+  assert.equal(result.status, 'pending')
   assert.deepEqual(requests.at(-1).clip, { startSec: 10, durationSec: 150 })
   assert.equal(requests.at(-1).acapella, true)
   assert.equal(requests.at(-1).pitch, -2)

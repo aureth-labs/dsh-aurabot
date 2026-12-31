@@ -111,6 +111,23 @@ test('管理功能默认只读取模型预览，可搜索子操作、切换完�
   assert.match(requests.at(-1).url, /view=model/)
 })
 
+test('#782 用宿主工具名查找任务入口时，区分服务能力与会话权限，查询不会启动任务', async () => {
+  const p = loadPanel(['ManageTools'])
+  const render = () => p.render('ManageTools', { st: {}, mods: [] }).tree
+  const item = { name: 'aura-tool-task', plugin: '框架', instance: '', description: '管理后台任务' }
+  p.setReply({ ok: true, taskReady: false, model: { resident: [item], groups: [] } })
+  render()
+  await tick()
+  assert.doesNotMatch(text(render()), /spawn_teammate/)
+  field(render(), '搜索 AI 工具').props.onChange({ target: { value: 'spawn_teammate' } })
+  assert.match(text(render()), /未提供可续接的子会话.*管理后台任务/s)
+  p.setReply({ ok: true, taskReady: true, tools: [] })
+  button(render(), '切换完整列表').props.onClick()
+  render()
+  await tick()
+  assert.match(text(render()), /检查在线账号和权限管理/)
+})
+
 test('工具概览随账号上下线更新，完整列表保留框架说明并隐藏无效的调试与设置入口', async () => {
   const p = loadPanel(['ManageTools'])
   const st = { connections: [{ id: 'one', platform: 'demo', status: 'offline' }] }

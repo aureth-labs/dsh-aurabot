@@ -152,15 +152,14 @@ export async function apply(ctx: PluginContext, cfg) {
           uid,
           account.name,
           ['text', 'image'],
-          async (target, direct, elements, options) => {
+          async (target, direct, elements, options, record) => {
             if (!direct && videoChannel(target))
               return comments.send(target, elements, options?.replyTo)
             const id = privateUid(target)
-            let text = '',
-              last: string | undefined
+            let text = ''
             async function flush() {
               if (text) {
-                last = await account.messages.sendText(id, text)
+                record(await account.messages.sendText(id, text))
                 text = ''
               }
             }
@@ -172,10 +171,9 @@ export async function apply(ctx: PluginContext, cfg) {
               await flush()
               const src = String(e.attrs.url || e.attrs.src || e.attrs.file || '')
               const blob = await mediaBlob(src, deadline())
-              last = await account.messages.sendImage(id, blob)
+              record(await account.messages.sendImage(id, blob))
             }
             await flush()
-            return { id: last }
           },
         )
         signal.addEventListener(

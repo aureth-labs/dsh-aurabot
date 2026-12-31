@@ -7,6 +7,7 @@ import { realpath, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { fetchImage } from '../../src/core/net/index.ts'
 import { mimeOf } from '../../src/core/message/media/inspect.ts'
+import { collectSends } from '../../src/core/bot/receipts.ts'
 import { Bot } from '../../src/core/bot/index.ts'
 import { normalize } from '../../src/core/message/element/element.ts'
 import type { Element, ElementSource } from '../../src/types/core/element.ts'
@@ -88,7 +89,8 @@ export class MessagingBot extends Bot {
     id: string,
     direct: boolean,
     elements: Element[],
-    options?: SendOptions,
+    options: SendOptions | undefined,
+    record: (result: unknown) => void,
   ) => Promise<unknown>
 
   constructor(
@@ -116,11 +118,17 @@ export class MessagingBot extends Bot {
   supports(cap: Capability) {
     return this.capabilities.includes(cap) || Object.hasOwn(this.replyElements ?? {}, cap)
   }
+  private dispatchParts(id: string, direct: boolean, content: ElementSource, options?: SendOptions) {
+    return collectSends(async record => {
+      const result = await this.transmit(id, direct, normalize(content), options, record)
+      if (result != null) record(result)
+    })
+  }
   sendMessage(channel: string, content: ElementSource, options?: SendOptions) {
-    return this.transmit(channel, false, normalize(content), options)
+    return this.dispatchParts(channel, false, content, options)
   }
   sendPrivateMessage(user: string, content: ElementSource, options?: SendOptions) {
-    return this.transmit(user, true, normalize(content), options)
+    return this.dispatchParts(user, true, content, options)
   }
 }
 

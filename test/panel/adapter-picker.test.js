@@ -325,6 +325,27 @@ test('已绑定主人和列表内的绑定入口不会自动生成验证码', ()
   }
 })
 
+test('绑定主人各入口在验证表单内显示失败，弹窗遮罩后的提示不能替代错误信息', async () => {
+  const row = { platform: 'qq', instance: 'adapter-onebot', id: 'bot', selfId: '123', status: 'online' }
+  for (const inline of [true, false]) {
+    const replies = { '/panel/connect/owner': { ok: false, message: '登录账号已变化，请重新核对账号' } }
+    const panel = mount('BindOwner', replies)
+    const toasts = []
+    const draw = () => panel.render({ inline, row, owners: [], toast: (...args) => toasts.push(args) }).tree
+    const tree = draw()
+    if (inline) await button(tree, '生成绑定验证码').props.onClick()
+    await flush()
+    const failed = draw()
+    assert.match(text(find(failed, el => el.props?.role === 'alert')), /登录账号已变化/)
+    assert.deepEqual(toasts, [])
+    replies['/panel/connect/owner'] = { ok: true, code: 'AB-example', expires: Date.now() + 300000 }
+    await button(failed, '生成绑定验证码').props.onClick()
+    const recovered = draw()
+    assert.doesNotMatch(text(recovered), /登录账号已变化/)
+    assert.match(text(recovered), /AB-example/)
+  }
+})
+
 test('接入参数页取消与 Esc 只提交一次撤销，且不进入配置页', async () => {
   const guide = mount('AdapterGuide', {
     '/panel/adapters': { ok: true, adapters: [qq] }, '/panel/connect/remove': { ok: true },

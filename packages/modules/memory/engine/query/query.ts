@@ -1,5 +1,5 @@
 import { isSecretMemory } from '../../../../../src/core/store/memory-visibility.ts'
-import { isSharedRoom, sameRoomAccount } from '../../../../../src/core/bot/room.ts'
+import { isSharedRoom, sameRoomAccount, sameRoomKind } from '../../../../../src/core/bot/room.ts'
 import {
   followUpHint, parseMemoryCommand, tokenize, matchesMemoryKeyword,
 } from '../../../../../src/chat/memory-text.ts'
@@ -77,6 +77,14 @@ export function buildIndex(items) {
   })
   const avgLen = docs.reduce((s, d) => s + d.len, 0) / (docs.length || 1)
   return { docs, df, avgLen, N: docs.length }
+}
+
+// A profile can use only the person's own private facts. Use the same criteria
+// when finding incomplete profiles so ineligible rows cannot exhaust the batch.
+export function isProfileFact(item) {
+  return !!item.about && !isSecretMemory(item) && isCurrent(item) && item.kind !== 'seen' &&
+    item.scope !== 'group' && !['hearsay', 'guess'].includes(item.status) &&
+    (!item.chatId || sameRoomKind(item.chatId, 'private', String(item.about)))
 }
 
 export function memoryVisible(item, o: MemoryVisibleOptions = {}) {

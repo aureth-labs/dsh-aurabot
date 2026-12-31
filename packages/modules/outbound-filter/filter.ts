@@ -1,5 +1,6 @@
 import { searchableText } from './inspect.ts'
 import { reviewCategory } from '../../../src/core/config/shape/outbound-patterns.ts'
+import { isOwnerVerification } from '../../../src/core/bot/owner-pairing.ts'
 import { trustedPrivateReply } from '../../../src/core/bot/review.ts'
 import type { Element, Ctx } from '../../sdk/aurabot.d.ts'
 
@@ -56,7 +57,9 @@ export function apply(ctx: Ctx) {
       return false
     }
     const content = searchable(elements)
-    const match = expressions.find(({ pattern }) =>
+    const verification = isOwnerVerification(event)
+    const match = expressions.find(({ pattern, category }) =>
+      !(verification && category === 'credential') &&
       content.some(field => pattern.test(field) || pattern.test(field.normalize('NFKC'))))
     if (match) {
       event.review = match.category

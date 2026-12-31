@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { createObserve, createChatCollector, createEmotionBridge } from './impl/observe/index.ts'
 import { resolveTags } from './impl/feedback/tags.ts'
 import { createSchedule } from './impl/plan/schedule.ts'
-import { check as constraintCheck, rulesText as rulesTextOf } from './impl/exec/constraint.ts'
+import { check as constraintCheck, parseConstraintRules, rulesText as rulesTextOf } from './impl/exec/constraint.ts'
 import { createPrefixCache } from './impl/feedback/prefix.ts'
 import { findFlipped, repressTakeover, takeoverView } from './impl/exec/takeover.ts'
 import { createJournal } from './impl/observe/reflect.ts'
@@ -125,11 +125,46 @@ export function apply(ctx, config) {
   }
 
   const { ctxOf, getBook, exec, makeReviewer, syncConstraints, isCurrent } = createPlanningEngine({
-    ctx, own, settings, log, constraintFile, note, hub, queueIgnite,
+    ctx, own, settings, log, constraintFile, note, hub, queueIgnite, restorePlan,
   })
   const { recordParked, scanOwnerReplies, scanParkMentions } = createObservationFeedback({
     own, observe, ctx, hub, scopeOf, ctxOf, note,
   })
+
+  function blockObservation(signature: string) {
+    const waiting = own('waiting-observations.json')
+    const keys = new Set<string>(readJsonSafe(waiting, []))
+    keys.add(signature)
+    writeJson(waiting, [...keys].slice(-256))
+  }
+
+  // Restore callbacks from current, authorized observations. A pending ticket stores
+  // only the reference and digest, never a second copy of the private chat.
+  function restorePlan(ticket, ref) {
+    if (!ref?.signature || !ref.ownerScope || !Array.isArray(ticket.evidence)) return
+    const c = ctxOf()
+    const constraints = String(settings().constraintRules || '')
+    const { rules } = parseConstraintRules(constraints)
+    const current = () => ctx.scope.isActive && ctx.root.config.enabled && isCurrent(c) &&
+      c.dir === own('') && ref.ownerScope === scopeOf(ownerRoom(ctx.root.config)) &&
+      (!ref.room || ref.scopeId === scopeOf(ref.room)) &&
+      constraints === String(settings().constraintRules || '')
+    if (!current() || constraintCheck(rules, { ...ticket, title: ticket.intent }).vetoed || c.feedback.isSilent() ||
+        c.feedback.weightOf(ticket.tag) <= 0) return
+    const ids = new Set(ticket.evidence)
+    const rows = observe.list({ since: Date.now() - 3 * 86400_000, limit: 100000 })
+      .filter(row => ids.has(row.id) && c.feedback.weightOf(row.tag) > 0)
+    const source = observationWindows(rows, scopeOf).find(w => w.room === ref.room && w.scopeId === ref.scopeId)
+    const snapshot = source && ticketEvidence(source, ticket.evidence)
+    if (!snapshot || snapshot.signature !== ref.signature ||
+        readJsonSafe(own('waiting-observations.json'), []).includes(ref.signature)) return
+    ticket.constraintRulesText = rulesTextOf(rules)
+    return {
+      resolveEvidence: () => current() ? snapshot : undefined,
+      reviewRound: makeReviewer(snapshot.target, current),
+      onBlocked: () => { if (current()) blockObservation(snapshot.signature) },
+    }
+  }
 
   async function runRound(reason, meta: { scheduled?: boolean } = {}) {
     if (!hasBackgroundBot()) return { outcome: 'skipped-no-bot' }
@@ -252,13 +287,13 @@ export function apply(ctx, config) {
         continue
       }
       const outcome = await exec.run(tk, { plan: {
+        reference: {
+          room: chosen.room, scopeId: chosen.scopeId, signature: snapshot.signature,
+          ownerScope: scopeOf(ownerRoom(ctx.root.config)),
+        },
         reviewRound: reviewer,
         resolveEvidence: () => current() ? snapshot : undefined,
-        onBlocked() {
-          const keys = blocked()
-          keys.add(snapshot.signature)
-          writeJson(waiting, [...keys].slice(-256))
-        },
+        onBlocked: () => { if (current()) blockObservation(snapshot.signature) },
       } })
 
       if (!tk.skillId && (outcome.status === 'done' || outcome.status === 'failed')) {

@@ -1,3 +1,5 @@
+import { partialIds } from '../../../../../src/core/bot/receipts.ts'
+import { purposeDeliveryOutcome, purposeFailureCode } from '../../../../../src/chat/proactive-results.ts'
 import { followUpStatus } from './follow-up.ts'
 import { isSessionBackoff } from '../../../../../src/chat/session-backoff.ts'
 import {
@@ -283,14 +285,10 @@ export function createPurposeRunner({
         saveState(state, friend)
         return { outcome: 'unavailable' }
       }
-      if (channel) {
-        const sent = await channel.send(text, 'purpose', draftTurn).catch((error) => {
-          log.warn('主动投递失败', error.message)
-          return false
-        })
-        outcome = sent ? 'sent' : 'delivery-failed'
-      } else {
-        try {
+      try {
+        if (channel) {
+          outcome = await channel.send(text, 'purpose', draftTurn) ? 'sent' : 'delivery-failed'
+        } else {
           const cred = friend ? null : engineCredential()
 
           const deliverOpts: Record<string, any> = { userText: MOOD_PREFIX, modelReply: true }
@@ -300,11 +298,11 @@ export function createPurposeRunner({
           }
           const r = await hub.deliver(chatIdOf(cfg, friend), text, deliverOpts)
 
-          outcome = r && typeof r === 'object' && String(r.sent || '').trim() ? 'sent' : 'silent'
-        } catch (error) {
-          outcome = 'delivery-failed'
-          log.warn?.('目的：投递失败：', error?.message)
+          outcome = purposeDeliveryOutcome(r)
         }
+      } catch (error) {
+        outcome = partialIds(error).length ? 'delivery-partial' : 'delivery-failed'
+        log.warn?.('目的：投递失败：', error?.message)
       }
     }
     const following = picked.purpose?.kind === 'memory-follow-up'
@@ -327,7 +325,7 @@ export function createPurposeRunner({
     if (!friend) reportMood(picked.purpose, outcome, memo, chatIdOf(cfg, friend))
     saveState(state, friend)
     log.info?.(`目的：回合结束 ${outcome}（今天第 ${state.countToday} 次）`)
-    return { outcome, text, memo }
+    return { outcome, text, memo, ...(genError && { failureCode: purposeFailureCode(genError) }) }
   }
 
   function mergeNeedFeedback(state, stats) {

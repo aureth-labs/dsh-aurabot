@@ -308,6 +308,9 @@ export function applyPurposeOutcome(
     } else if (planned?.fromPending && planned?.text) {
       resolvePendingPurpose(state, planned.text)
     }
+  } else if (state.lastOutcome === 'delivery-partial' || state.lastOutcome === 'delivery-failed') {
+    state.attempts = 0
+    if (state.lastOutcome === 'delivery-partial') state.lastSentAt = now
   } else if (state.lastOutcome === 'silent') {
     state.attempts = 0
     if (memo?.status === '待续') {
@@ -344,8 +347,7 @@ export function applyPurposeOutcome(
   })
 
   const retry =
-    state.lastOutcome !== 'sent' &&
-    state.lastOutcome !== 'silent' &&
+    !['sent', 'silent', 'delivery-partial', 'delivery-failed'].includes(state.lastOutcome) &&
     Number(state.attempts) < Number(config.maxAttempts)
   state.nextFireAt = retry
     ? now + Math.max(MINUTE, Number(config.retryMs) || DEFAULT_PURPOSE_CONFIG.retryMs)

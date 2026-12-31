@@ -1,3 +1,4 @@
+import { sentIds } from '../../../src/core/bot/receipts.ts'
 import { recordStep } from '../../../src/core/message/receipt.ts'
 import timers from 'node:timers'
 import { consumeTurnRequest } from '../../../src/core/pipeline/turn-request.ts'
@@ -64,8 +65,8 @@ export function createChatGateway({
             result?.queued
           )
             return
-          const sent = Array.isArray(result) ? result[0] : (result?.message_id ?? result?.id)
-          personaMemoryRuntime.confirmDelivery(item.chatId, sent, item.deliveryScope)
+          for (const id of sentIds(result))
+            personaMemoryRuntime.confirmDelivery(item.chatId, id, item.deliveryScope)
         },
       )
       if (r.sent || r.dropped || r.left)
@@ -96,7 +97,7 @@ export function createChatGateway({
     if (!live) return
     const chat = engines()
     const matches = matching(session)
-    if (!matches.length && basic && !session.parent && !session.sentCount && !session.quote?.deletedAt) {
+    if (!matches.length && basic && !session.parent && !session.sentCount && !session.sendAttempted && !session.quote?.deletedAt) {
       const cfg = getConfig()
       const origin = { platform: session.bot.platform, botId: session.bot.id, userId: session.userId }
       const addressed = session.type === 'private'

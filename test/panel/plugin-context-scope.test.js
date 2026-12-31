@@ -15,11 +15,11 @@ function fakeBot(id, platform = 'qq') {
     sends: [],
     async sendMessage(channelId, content) {
       this.sends.push(['channel', channelId, content])
-      return { ok: true }
+      return [platform + '-' + this.sends.length]
     },
     async sendPrivateMessage(userId, content) {
       this.sends.push(['private', userId, content])
-      return { ok: true }
+      return [platform + '-' + this.sends.length]
     },
     supports: () => true,
   }
@@ -140,6 +140,7 @@ test('ctx.broadcast 按 Target 逐个发，单条失败不影响其它条', asyn
   assert.equal(results[0].ok, true)
   assert.equal(results[1].ok, true)
   assert.equal(results[2].ok, false)
+  assert.deepEqual(results.map(result => result.messageIds), [['qq-1'], ['qq-2'], []])
   assert.match(results[2].error, /没有可用的「discord」机器人/)
   assert.deepEqual(
     qq.sends.map((item) => item.slice(0, 2)),

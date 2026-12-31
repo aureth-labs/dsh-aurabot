@@ -1,3 +1,4 @@
+import { purposeDeliveryOutcome } from '../../../../../src/chat/proactive-results.ts'
 import { isRoutineDeparture } from '../engine/plan/materials.ts'
 import { readJson, writeJson } from '../../../../../src/core/store/index.ts'
 import { isSessionBackoff } from '../../../../../src/chat/session-backoff.ts'
@@ -99,7 +100,7 @@ export function createNudge(deps: Record<string, any>) {
       }
       return true
     } catch (error) {
-      writeJson(nudgeFile(), flag)
+      if (error?.outcome !== 'unknown') writeJson(nudgeFile(), flag)
       if (isSessionBackoff(error)) return false
       log.warn?.('目的：追问出错：', error?.message)
       return false
@@ -126,8 +127,8 @@ export function createNudge(deps: Record<string, any>) {
         getConfig(),
       )
       if (!stillWaiting()) return 'silent'
-      if (text) await hub.deliver(chatId, text, { userText: MOOD_PREFIX, modelReply: true })
-      return text ? 'sent' : 'silent'
+      if (!text) return 'silent'
+      return purposeDeliveryOutcome(await hub.deliver(chatId, text, { userText: MOOD_PREFIX, modelReply: true }))
     }
 
     const r = await hub.runTurnInChat(chatId, prompt, {
@@ -141,9 +142,9 @@ export function createNudge(deps: Record<string, any>) {
       const text = cleanPurposeMessages(r.raw, {}, getConfig())
       if (!text || !stillWaiting()) return 'silent'
       const sent = await hub.deliver(chatId, text, { userText: MOOD_PREFIX, modelReply: true })
-      return sent?.sent ? 'sent' : 'unknown'
+      return purposeDeliveryOutcome(sent)
     }
-    if (r && r.ok === true) return r.sent ? 'sent' : 'silent'
+    if (r && r.ok === true) return purposeDeliveryOutcome(r)
 
     if (
       r &&

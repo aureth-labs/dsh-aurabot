@@ -355,6 +355,21 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
   during = undefined
   answer = '[沉默]'
   assert.equal((await purpose.fire('手动', bob)).outcome, 'silent')
+  const originalSend = bots[0].sendPrivateMessage
+  try {
+    const attempts = []
+    bots[0].sendPrivateMessage = async (_, item) => {
+      attempts.push(item.attrs.content)
+      return attempts.length === 1 ? ['first'] : []
+    }
+    answer = '<message>第一条</message><message>第二条</message><message>不能继续发</message>'
+    assert.equal((await purpose.fire('手动', bob)).outcome, 'delivery-partial')
+    assert.deepEqual(attempts, ['第一条', '第二条'])
+    assert.equal((await purpose.fire('手动', bob)).outcome, 'delivery-failed')
+    assert.equal(attempts.length, 3)
+  } finally {
+    bots[0].sendPrivateMessage = originalSend
+  }
   answer = '过期的草稿'
   const generateDraft = async () => {
     const channel = openOwnerChannel(ctx, bob, bots[0], () => true)

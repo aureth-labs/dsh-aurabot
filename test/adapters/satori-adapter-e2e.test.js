@@ -119,7 +119,7 @@ async function startSatoriServer(loginPlatform = 'discord', status = 1, features
       if (req.method === 'POST' && req.url === '/v1/message.create') {
         state.posts.push({ headers: req.headers, body })
         res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ data: { id: `sent-${state.posts.length}` } }))
+        res.end(JSON.stringify(state.createReply ?? { data: { id: `sent-${state.posts.length}` } }))
         return
       }
       res.writeHead(404, { 'content-type': 'application/json' })
@@ -268,7 +268,7 @@ test('Satori 适配器：真连服务端、收事件、发消息、断开', asyn
   assert.equal(message.content, '你好')
   assert.equal(message.guildId, 'guild-1')
 
-  await handle.bot.sendMessage('chan-1', '收到啦')
+  assert.deepEqual(await handle.bot.sendMessage('chan-1', '收到啦'), ['sent-1'])
   const post = await waitFor(() => server.state.posts[0])
   assert.equal(post.headers.authorization, 'Bearer secret-token')
   assert.equal(post.headers['satori-platform'], 'discord')
@@ -313,6 +313,16 @@ test('Satori 适配器：真连服务端、收事件、发消息、断开', asyn
     '<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"/>',
   )
 
+  // Standard Satori Message[] on the wire, including a multi-message private reply.
+  server.state.createReply = [{ id: 's1' }, { id: 's2' }]
+  assert.deepEqual(await handle.bot.sendPrivateMessage('fresh', '分成两条'), ['s1', 's2'])
+  server.state.createReply = [{ id: 'canonical', message_id: 'other' }]
+  assert.deepEqual(await handle.bot.sendMessage('chan-1', '按 Satori 消息编号'), ['canonical'])
+  for (const invalid of [[], {}, [{}], ['ok'], [{ id: '' }], [{ id: '', message_id: 'other' }], [{ message_id: 123 }]]) {
+    server.state.createReply = invalid
+    assert.deepEqual(await handle.bot.sendMessage('chan-1', '无有效编号'), [])
+  }
+
   await handle.dispose()
   await waitFor(() => server.state.closed)
   assert.equal(registry.get('42'), undefined)
@@ -341,7 +351,7 @@ test('QQ 经 Satori 接入时使用 OneBot 的登录标识，HTTP 仍使用服�
   assert.equal(handle.bot.replyElements, undefined)
   await handle.bot.sendMessage('group', '前<b><onebot:poke/></b><poke/>后')
   assert.doesNotMatch(server.state.posts.at(-1).body.content, /poke/)
-  assert.equal((await handle.bot.sendMessage('group', '<onebot:poke/>')).skipped, true)
+  assert.deepEqual(await handle.bot.sendMessage('group', '<onebot:poke/>'), [])
   assert.equal(server.state.posts.length, 1)
   assert.equal(server.state.posts.at(-1).headers['satori-platform'], 'onebot')
 })

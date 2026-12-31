@@ -1,3 +1,5 @@
+import { canStartTasks } from '../../../../src/tools/chat-visibility.ts'
+import { acknowledged } from '../../../../src/core/bot/receipts.ts'
 import {
   type Task,
   type Live,
@@ -183,7 +185,7 @@ export function createTaskRunner({
         await writeFile(path, text, { flag: 'wx', mode: 0o600, signal })
         if (!(await waitForControl(t.child, signal)) || !canDeliver())
           return finish(t, 'failed', '授权已变化或任务已停止，未发送产物')
-        if (!(await sendFile(t.room, path, t.filename))) throw Error('文件未送达')
+        if (!acknowledged(await sendFile(t.room, path, t.filename))) throw Error('文件未确认送达')
       }
       finish(t, 'completed', (t.filename ? t.filename + ' 已发送。\n' : '') + text)
     } catch (e) {
@@ -204,7 +206,7 @@ export function createTaskRunner({
     const cfg = getConfig()
     const accessMode = access(cfg, room, user, rank)
     if (!accessMode || (previous && previous.scope !== accessMode)) throw Error('当前没有相应的任务权限')
-    if (!service()?.startActivation || service().getProvider?.('spawn')?.continuable !== true)
+    if (!canStartTasks(service()))
       throw Error('宿主不支持独立子会话，未启动任务，请检查 DSH 子智能体服务')
     if (!goal.trim() || goal.length > 6000) throw Error('请提供不超过 6000 字的任务和验收标准')
     if (filename && (!cfg.files?.enabled || !/^[\p{L}\p{N}_ -]{1,80}\.(txt|md|csv)$/iu.test(filename) ||

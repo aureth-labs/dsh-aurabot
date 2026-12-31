@@ -49,10 +49,27 @@ export function FeedbackItem({ kind, children, close, duration, className = '', 
   </div>
 }
 
-export function Feedback({ channel, children }: { channel: ReturnType<typeof createFeedback>; children?: ReactNode }) {
+export function Feedback({ channel, children, pageId }: {
+  channel: ReturnType<typeof createFeedback>; children?: ReactNode; pageId?: string
+}) {
+  const ref = useRef(null as HTMLDivElement | null)
+  React.useLayoutEffect(() => {
+    const stack = ref.current
+    const headings = stack?.closest('.ab-root')?.querySelectorAll('.ab-topbar, .ab-view-heading')
+    if (!headings?.length) return
+    const position = () => {
+      const edge = Math.ceil(Math.max(...[...headings].map(el => el.getBoundingClientRect().bottom))) + 8
+      stack.style.setProperty('--feedback-header', edge + 'px')
+    }
+    position()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(position)
+    for (const el of headings) observer.observe(el)
+    return () => observer.disconnect()
+  }, [pageId])
   const [list, setList] = useState(channel.read)
   useEffect(() => channel.subscribe(setList), [channel])
-  return <div className="ab-feedback" data-ui="feedback">
+  return <div ref={ref} className="ab-feedback" data-ui="feedback">
     {children}
     {list.map((item: Notice) => <FeedbackItem key={item.id} kind={item.kind}
       close={() => channel.dismiss(item.id)} duration={item.action ? 8000 : item.kind === 'err' ? 7500 : 3500}>

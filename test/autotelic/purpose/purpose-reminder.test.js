@@ -139,6 +139,17 @@ test('到点触发系统提醒（purpose.tick），成功后从列表删除', as
   assert.ok(existsSync(intentionsPath()), '待复看念头独立保存到 intentions.json')
 })
 
+test('预约已尝试发送且回执不完整时不再重发，生成阶段失败仍按配置重试', async () => {
+  const { p, hub } = setup({ onTurnEnd: () => ({ ok: true, raw: '<message>约好了</message>' }) })
+  let calls = 0
+  hub.deliver = async () => { calls++; return { sent: '第一条', failed: 1 } }
+  await makeDue(p)
+  await p.tick()
+  await p.tick()
+  assert.equal(calls, 1)
+  assert.equal(p.state().intentions.length, 0)
+})
+
 test('触发失败保留 15 分钟；重试开关关闭时直接丢弃', async () => {
   const { p, cfg } = setup({ onTurnEnd: () => ({ ok: false, error: '模型调用失败' }) })
   await makeDue(p)

@@ -247,7 +247,7 @@ export function selectPurpose({
   emotions = DEFAULT_EMOTIONS,
 }: SelectPurposeOptions = {}) {
   const recent = (Array.isArray(history) ? history : [])
-    .filter((h) => !weigh || (h?.decision !== 'later' && !['failed', 'delivery-failed'].includes(h?.outcome)))
+    .filter((h) => !weigh || (h?.decision !== 'later' && !['failed', 'delivery-failed', 'delivery-partial'].includes(h?.outcome)))
     .slice(-10)
   const query = normalizeDrives(drives)
   const hoursSinceMaster = hoursSinceContact(now, lastMasterAt)

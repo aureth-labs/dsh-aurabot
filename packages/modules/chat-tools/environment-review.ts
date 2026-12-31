@@ -1,3 +1,4 @@
+import { acknowledged } from '../../../src/core/bot/receipts.ts'
 import { randomBytes } from 'node:crypto'
 import { hasFullAccess, permits } from '../../../src/core/config/permissions.ts'
 import { accountOwners, hasOwnerAccess, isSandboxAccount } from '../../../src/core/config/owners.ts'
@@ -132,8 +133,10 @@ export function createEnvironmentReview(ctx) {
         '」。长期许可仅对此用户在本会话有效，可发送「撤销环境授权」清空本账号的许可。',
     )
     try {
-      if (target.type === 'private') await bot.sendPrivateMessage(owner, note)
-      else await bot.sendMessage(target.id, [h.at(owner), note])
+      const receipt = target.type === 'private'
+        ? await bot.sendPrivateMessage(owner, note)
+        : await bot.sendMessage(target.id, [h.at(owner), note])
+      if (!acknowledged(receipt)) throw Error('审批未确认送达')
     } catch {
       pending.delete(code)
       return { ok: false, message: '审批通知未能送达，未授权' }

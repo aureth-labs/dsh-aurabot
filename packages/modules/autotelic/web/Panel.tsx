@@ -32,7 +32,7 @@ const AUTOTELIC_DEFAULTS = {
   scriptTimeoutMs: 120000,
 }
 
-function Autotelic({ st, draft, setDraft, toast }) {
+function Autotelic({ st, draft, setDraft, toast, go }) {
   const f = useField(draft, setDraft)
   const [s, setS] = useState(null)
   const [pv, setPv] = useState(null)
@@ -72,11 +72,13 @@ function Autotelic({ st, draft, setDraft, toast }) {
       setBusy('')
     }
   }
-  const act = async (key, path) => {
+  const act = async (key, path, body = {}) => {
     setBusy(key)
     try {
-      const r = await post(path, {})
-      toast(r.message || '这轮结束了', r.ok === false ? 'err' : 'ok')
+      const r = await post(path, body)
+      const ok = r?.ok === true
+      toast('自主计划 · ' + (r?.message || '未能确认执行结果'), ok ? 'ok' : 'err',
+        !ok && go ? { label: '查看日志', run: () => go('logs') } : undefined)
     } catch (e) {
       toast(e.message, 'err')
     } finally {
@@ -292,6 +294,35 @@ function Autotelic({ st, draft, setDraft, toast }) {
         </div>
       </Card>
 
+      {s?.pendingError && (
+        <div className="ab-note warn" role="status">
+          {s.pendingError} <Btn small onClick={() => go('logs')}>查看日志</Btn>
+        </div>
+      )}
+      {s?.pendingConfirms?.length > 0 && (
+        <Card title={'待确认行动单（' + s.pendingConfirms.length + '）'}>
+          {s.pendingConfirms.map(item => (
+            <div className="ab-li ab-plan-ticket" key={item.ticketId}>
+              <div className="body">
+                <b>{item.intent}</b>
+                <div className="ab-muted ab-small">
+                  {item.steps?.join(' → ')} · 截止 {new Date(item.expiresAt).toLocaleString()}
+                </div>
+              </div>
+              <div className="ab-flex">
+                <Btn small kind="primary" disabled={!!busy || !s.enabled || item.expiresAt <= Date.now()}
+                  onClick={() => act(item.ticketId, '/autotelic/confirm', { ticketId: item.ticketId, action: 'confirm' })}>
+                  确认执行
+                </Btn>
+                <Btn small disabled={!!busy}
+                  onClick={() => act(item.ticketId, '/autotelic/confirm', { ticketId: item.ticketId, action: 'cancel' })}>
+                  取消行动
+                </Btn>
+              </div>
+            </div>
+          ))}
+        </Card>
+      )}
       {taskList}
 
       <Card title="节奏与预算" desc="按设置的时区安排计划，时段可以跨天。">

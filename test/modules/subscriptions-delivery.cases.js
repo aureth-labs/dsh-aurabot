@@ -107,6 +107,23 @@ export function registerDeliveryTests({ fixture }) {
     assert.deepEqual(delivered, [['qq', '1']])
   })
 
+  test('#844 订阅缺少有效编号时不记成功、不自动重发，下一条正常投递', async t => {
+    const { origin, send, bots, start } = fixture(t)
+    const clock = Date.now
+    let times = 0
+    bots[0].sendMessage = async () => ++times === 1 ? [] : ['a', 'b']
+    const publish = () => send('no-id', { source: origin })
+    assert.equal((await publish()).ok, false)
+    start()
+    t.mock.method(Date, 'now', () => clock() + 6100)
+    assert.equal((await publish()).ok, false)
+    assert.equal(times, 1)
+    const next = await send('next-message', { source: origin })
+    assert.equal(next.ok, true)
+    assert.deepEqual(next.receipts[0].ids, ['a', 'b'])
+    assert.equal(times, 2)
+  })
+
   test('失败重试保留账号和目标，过期、停用与取消状态阻断投递', async (t) => {
     const { ctx, origin, send, bots, start, delivered } = fixture(t)
     const sendMessage = bots[0].sendMessage

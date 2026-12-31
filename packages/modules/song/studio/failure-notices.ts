@@ -1,6 +1,14 @@
 import { SongClipError } from '../audio/segment.ts'
 import { SongDeliveryError, songFailureReason } from './vocal/audio.ts'
 
+export function songChatFailure(error) {
+  if (error instanceof SongDeliveryError) return '这次没有确认语音是否发出，先看看聊天记录吧。'
+  if (error instanceof SongClipError) return '这个片段暂时唱不了，换一段试试吧。'
+  if (/没有人声|都没有人声/.test(error?.message)) return '这段没找到人声，换一段试试吧。'
+  if (/会员|版权限制|没搜到/.test(error?.message)) return '这个版本暂时唱不了，换个版本试试吧。'
+  return '这次没唱成，稍后再试吧。'
+}
+
 export function createFailureNotices({ sendText, say, log }) {
   const failNoticed = new Map()
   const FAIL_NOTICE_GAP = 60_000
@@ -21,9 +29,11 @@ export function createFailureNotices({ sendText, say, log }) {
     }
     failNoticed.set(job.chatId, { at: now, why })
 
-    const plain = `「${title}」：${songFailureReason(error)}`
+    const personal = job.destination ? job.destination.target?.type === 'private' : String(job.chatId).startsWith('private:')
+    const reason = personal ? songFailureReason(error) : songChatFailure(error)
+    const plain = personal ? `「${title}」：${reason}` : reason
     if (!say || error instanceof SongClipError || error instanceof SongDeliveryError) {
-      Promise.resolve(text(plain)).catch(() => {})
+      Promise.resolve().then(() => text(plain)).catch(() => {})
       return
     }
     Promise.resolve()
@@ -33,13 +43,13 @@ export function createFailureNotices({ sendText, say, log }) {
           chatId: job.chatId,
           title,
           query: job.query,
-          why: songFailureReason(error),
-          error: songFailureReason(error),
+          why: reason,
+          error: reason,
         }),
       )
       .catch((e) => {
         log.warn('翻唱失败提示没说出来，退回一句短的：', e?.message || e)
-        Promise.resolve(text(plain)).catch(() => {})
+        Promise.resolve().then(() => text(plain)).catch(() => {})
       })
   }
 

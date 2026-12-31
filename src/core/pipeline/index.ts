@@ -353,7 +353,7 @@ function messageOf(error: unknown): string {
 }
 
 function hasSent(session: PipelineSession): boolean {
-  return Number((session as { sentCount?: number }).sentCount) > 0
+  return Boolean((session as { sendAttempted?: boolean }).sendAttempted) || Number(session.sentCount) > 0
 }
 
 function forkSession(session: PipelineSession, content: string): PipelineSession {

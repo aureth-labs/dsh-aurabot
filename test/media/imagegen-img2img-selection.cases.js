@@ -76,12 +76,25 @@ export function registerSelectionTests({ sandbox, config, drawTool, privateChat,
     assert.equal(s.references.length + s.generated.length + s.sent.length + s.events.length, 0)
   })
 
+  test('画图通知与成品遇到空回执不能报成功或换一句自动重发', async t => {
+    sandbox(t)
+    let calls = 0
+    const first = drawTool(config(), { sendText: async () => { calls++; return [] } })
+    const result = await first.tool.execute({ prompt: '猫', image: 'last', notice: '我来画' })
+    assert.equal(result.ok, false)
+    assert.equal(calls, 1)
+    assert.equal(first.generated.length, 0)
+    const second = drawTool(config(), { sendSegments: async () => ({}) })
+    assert.equal((await second.tool.execute({ prompt: '猫', image: 'last' })).ok, false)
+    assert.equal(second.events.length, 0)
+  })
+
   test('发送失败沿用原流程：不保存画作、不记成功经历', async (t) => {
     const dir = sandbox(t),
       s = drawTool(config(), { sendSegments: async () => false })
     const out = await s.tool.execute({ prompt: '猫', image: 'last' })
     assert.equal(out.ok, false)
-    assert.match(out.message, /没有发出去/)
+    assert.match(out.message, /未能确认发出/)
     assert.equal(s.events.length, 0)
     assert.ok(!readdirSync(dir).includes('imagegen'))
   })

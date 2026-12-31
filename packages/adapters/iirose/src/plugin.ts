@@ -233,7 +233,7 @@ export async function apply(ctx: PluginContext, cfg) {
           uid,
           username,
           Boolean(cfg.onlyHangUpMode),
-          async (id, direct, elements) => {
+          async (id, direct, elements, _options, record) => {
             if (cfg.onlyHangUpMode) return { skipped: true }
             if (
               !direct &&
@@ -243,8 +243,7 @@ export async function apply(ctx: PluginContext, cfg) {
               throw Error('机器人不在目标房间')
             direct ||= id.startsWith('private:')
             const channel = id.replace(/^(private|group):/, '')
-            let text = '',
-              receipt
+            let text = ''
             const flush = () => {
               if (!text) return
               const color = bubbleColor(cfg.color)
@@ -252,7 +251,7 @@ export async function apply(ctx: PluginContext, cfg) {
                 ? privatePacket(channel, text, color)
                 : publicPacket(text, color)
               send(frame(packet.data))
-              receipt = { id: packet.messageId }
+              record(packet.messageId)
               text = ''
             }
             for (const element of elements) {
@@ -281,7 +280,6 @@ export async function apply(ctx: PluginContext, cfg) {
               } else text += render(element)
             }
             flush()
-            return receipt || { skipped: true }
           },
         )
         const wire = (payload: string) => {

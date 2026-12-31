@@ -1,3 +1,4 @@
+import { purposeRunResult } from '../../../src/chat/proactive-results.ts'
 import { isSandboxBot } from '../../../src/core/config/owners.ts'
 import { createPurposeScheduler } from './scheduler.ts'
 import { assertTarget } from '../../../src/core/pipeline/target.ts'
@@ -162,17 +163,8 @@ export function apply(ctx, config) {
     if (!body?.target?.selfId) return { ok: false, message: '请选择在线机器人和主人' }
     assertTarget(body.target)
     const r = await purpose.fire('手动', body?.target)
-    if (!r) return { ok: false, message: '没有结果' }
-    if (r.outcome === 'select-owner')
-      return { ok: false, message: '请选择要联系的主人账号', targets: purpose.targets() }
-    if (r.outcome === 'no-owner' || r.outcome === 'unavailable')
-      return { ok: false, message: '没有可用的主人私聊连接' }
-    if (r.outcome === 'delivery-failed') return { ok: false, message: '未确认消息送达' }
-    if (r.outcome === 'sent') return { ok: true, message: '已经去找你了' }
-    if (r.outcome === 'silent') return { ok: true, message: '她这轮想了想，决定不说（不硬发）' }
-    if (r.outcome === 'muted') return { ok: false, message: '主人在私聊里让她闭嘴了' }
-    if (r.outcome === 'disabled') return { ok: false, message: '主动私聊开关是关的' }
-    return { ok: true, message: `这轮结束：${r.outcome}` }
+    const result = purposeRunResult(r)
+    return result.outcome === 'select-owner' ? { ...result, targets: purpose.targets() } : result
   })
   const panelEngine = (req) => {
     const q = ctx.server.query(req)

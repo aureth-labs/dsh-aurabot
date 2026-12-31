@@ -184,7 +184,11 @@ export class SatoriBot extends Bot {
     return new SatoriMessageEncoder(async (elements) => {
       const body = await render(elements, this.prepareContent, this.replyElements)
       if (!body.trim()) return { ok: false, skipped: true }
-      return this.client.call('message.create', { channel_id: String(channelId), content: body })
+      const reply = await this.client.call('message.create', { channel_id: String(channelId), content: body })
+      // Also accept a single legacy Message. A status string is never a Message.
+      return (Array.isArray(reply) ? reply : [reply])
+        .filter(item => item && typeof item === 'object' && item.id != null)
+        .map(({ message_id: _nativeId, ...message }) => message)
     })
   }
 
@@ -192,7 +196,7 @@ export class SatoriBot extends Bot {
     userId: string,
     content: unknown,
     _options?: SendOptions,
-  ): Promise<unknown> {
+  ): Promise<string[]> {
     const revision = this.loginRevision
     const channelId = await this.directChannel(userId)
     this.checkLogin(revision)

@@ -1,13 +1,12 @@
 import { isSecretMemory } from '../../../../src/core/store/memory-visibility.ts'
 import { isChatId } from '../../../../src/core/bot/id.ts'
 import { ownerId } from '../../../../src/core/config/owners.ts'
-import { sameRoomKind } from '../../../../src/core/bot/room.ts'
 import { selfName } from '../../../../src/persona/personas.ts'
 import { factTiers, memoryPlatforms } from './query/rules.ts'
 import type { MemoryState } from '../../../../src/types/memory.ts'
 import { createPanelViews } from './panel.ts'
 import {
-  RELATED_LIMIT, isCurrent, validityText, eventText, buildIndex, memoryVisible, search, whenText,
+  RELATED_LIMIT, isCurrent, isProfileFact, validityText, eventText, buildIndex, memoryVisible, search, whenText,
   saidTime, relationText, relationPair, relationHas,
 } from './query/query.ts'
 import { createPeople } from './people.ts'
@@ -175,16 +174,7 @@ export function createProfileViews({
     if (state.profiles?.[String(qq)]?.ownerFields?.includes('text')) return false
     const dirty = Boolean((state.dirtyProfiles || {})[String(qq)])
     const mine = state.items
-      .filter(
-        (m) =>
-          !isSecretMemory(m) &&
-          isCurrent(m) &&
-          m.kind !== 'seen' &&
-          m.scope !== 'group' &&
-          (!m.chatId || sameRoomKind(m.chatId, 'private', String(qq))) &&
-          !['hearsay', 'guess'].includes(m.status) &&
-          String(m.about) === String(qq),
-      )
+      .filter(m => String(m.about) === String(qq) && isProfileFact(m))
       .sort((a, b) => a.at - b.at)
     if (mine.length < 3 && !dirty) return false
     if (!mine.length) {

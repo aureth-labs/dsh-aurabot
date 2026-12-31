@@ -12,14 +12,14 @@ import { isOwnerRoom, ownerRoom, isSandboxRoom } from '../../../src/core/config/
 import { personaDataDir, personaNow } from '../../../src/persona/personas.ts'
 
 export function createPlanningEngine({
-  ctx, own, settings, log, constraintFile, note, hub, queueIgnite,
+  ctx, own, settings, log, constraintFile, note, hub, queueIgnite, restorePlan,
 }) {
   let engine = null
   function ctxOf() {
     const dir = own('')
-    if (engine?.dir === dir) return engine
     const originalOwner = ownerRoom(ctx.root.config)
-    const active = () => ctx.scope.isActive && dir === own('')
+    if (engine?.dir === dir && engine.originalOwner === originalOwner) return engine
+    const active = () => ctx.scope.isActive && dir === own('') && originalOwner === ownerRoom(ctx.root.config)
     const feedback = createFeedback({
       file: own('feedback.json'),
 
@@ -45,6 +45,7 @@ export function createPlanningEngine({
       auditNote: note,
       dataDir: own(''),
       hooks: {
+        restorePlan: (ticket, reference) => active() ? restorePlan(ticket, reference) : null,
         selfCheck: selfCheckOwner,
         saveNote({ ticket, index }, text) {
           if (!active()) return false
@@ -72,7 +73,7 @@ export function createPlanningEngine({
       },
       log,
     })
-    engine = { dir, feedback, watcher, skillsStore, planner, exec }
+    engine = { dir, originalOwner, feedback, watcher, skillsStore, planner, exec }
     return engine
   }
   function personaCardPath() {
@@ -163,7 +164,7 @@ export function createPlanningEngine({
     run: (ticket, opts) => ctxOf().exec.run(ticket, opts),
     confirm: (id) => ctxOf().exec.confirm(id),
     cancel: (id) => ctxOf().exec.cancel(id),
-    pendingList: () => (engine ? engine.exec.pendingList() : []),
+    pendingList: () => ctxOf().exec.pendingList(),
   }
 
   async function syncConstraints() {

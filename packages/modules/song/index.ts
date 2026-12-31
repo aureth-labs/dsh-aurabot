@@ -80,6 +80,7 @@ export function apply(ctx) {
     target,
     permitted,
     actor = target?.type === 'private' ? target.id : '',
+    fromTool = false,
   ) => {
     if (!target) return { ok: false, message: '缺少接收会话' }
     const delivery = destination(
@@ -99,8 +100,9 @@ export function apply(ctx) {
           ).room
         : ''
     }
+    const submit = fromTool ? studio.requestForTool : studio.request
     return delivery
-      ? withActiveBot(target, () => studio.request({ ...options, destination: delivery, chatId: delivery.room }))
+      ? withActiveBot(target, () => submit({ ...options, destination: delivery, chatId: delivery.room }))
       : { ok: false, message: '当前会话未开放点歌、尚未上线或不支持语音' }
   }
 
@@ -135,7 +137,7 @@ export function apply(ctx) {
         name: 'song_cover',
         summary: '使用已配置的音色翻唱歌曲。',
         description:
-          '仅在对方点歌或邀唱时制作翻唱，做好后发到当前会话。歌名可带指定的歌手，清唱可选 acapella。指定片段时填写起点和时长。成功排队后才能答应已开始制作。',
+          '仅在对方点歌或邀唱时制作翻唱，做好后发到当前会话。歌名可带指定的歌手，清唱可选 acapella。指定片段时填写起点和时长。仅 sent 表示语音已发出，pending 表示结果未定，请勿提前承诺。',
         properties: {
           song: { type: 'string', description: '歌名和指定歌手' },
           pitch: { type: 'integer', description: '明确要求升降调时填写半音数' },
@@ -150,6 +152,7 @@ export function apply(ctx) {
             target,
             permitted,
             chat?.userId,
+            true,
           )
         },
       })
@@ -167,7 +170,7 @@ export function apply(ctx) {
       const permitted = () =>
         permits(ctx.root.config, session.authority, 'cover', session.target, session.userId) && canSing(session.target, session.userId)
       if (!permitted()) return session.send('当前等级或插件设置未允许翻唱，请联系主人检查权限。')
-      const result = request(input, session.target, permitted, session.userId)
+      const result = await request(input, session.target, permitted, session.userId)
       return session.send(result.message)
     })
   installSongPanel(ctx, studio, request)

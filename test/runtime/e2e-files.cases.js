@@ -57,6 +57,8 @@ export function registerFilesTests({ fileMessages, priv, OWNER, text, until, sen
     ).json()
     assert.equal(r.ok, true)
     assert.equal(r.result.ok, true, r.result.message)
+    assert.equal(r.result.simulated, true)
+    assert.match(r.result.message, /未实际上传/)
     assert.match(JSON.stringify(r.sent), /\[文件\]/)
     assert.equal(fileUploadCount(), before, '模拟里不能真上传')
   })

@@ -243,7 +243,7 @@ test('draw_image 的 size 参数暴露 2K/4K，传给生成器', async () => {
       },
       hub: {
         turnSendersAllOwner: () => true,
-        sendText: async () => true,
+        sendText: async () => ['notice-id'],
         sendSegments: async () => ({ message_id: 1 }),
         canSeeImages: async () => false,
       },

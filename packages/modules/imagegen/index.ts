@@ -1,3 +1,4 @@
+import { acknowledged } from '../../../src/core/bot/receipts.ts'
 import { installImageService } from './service.ts'
 import {
   createImageGen,
@@ -214,28 +215,13 @@ export function apply(ctx, config) {
               const text = typeof notice === 'string' ? notice.trim().slice(0, 200) : ''
               if (!current()) return changed
               const NOTICE_OPTS = { turnNotice: true }
-              let acknowledged = text
-                ? await hub.sendText(
-                    chat.chatId,
-                    text,
-                    undefined,
-                    undefined,
-                    undefined,
-                    NOTICE_OPTS,
-                  )
-                : null
+              const noticeResult = await hub.sendText(
+                chat.chatId, text || '好，我来画。', undefined, undefined, undefined, NOTICE_OPTS,
+              )
               if (!current()) return changed
-              if (acknowledged) hub.markSlowNotice(sessionId)
-              if (!acknowledged)
-                acknowledged = await hub.sendText(
-                  chat.chatId,
-                  '好，我来画。',
-                  undefined,
-                  undefined,
-                  undefined,
-                  NOTICE_OPTS,
-                )
-              if (!acknowledged) return { ok: false, message: '没能发送画图回复，请检查机器人连接' }
+              if (!noticeResult?.simulated && !noticeResult?.queued && !acknowledged(noticeResult))
+                return { ok: false, message: '画图提示未获发送确认，请先检查聊天记录，避免重复提交' }
+              if (text && acknowledged(noticeResult)) hub.markSlowNotice(sessionId)
               const progress = async (error, retrying) => {
                 const issue = reason(error)
                 const facts = retrying
@@ -270,8 +256,8 @@ export function apply(ctx, config) {
                 if (!current()) return
                 try {
                   const sent = await hub.sendText(chat.chatId, `${message || fallback}（${issue}）`)
-                  if (!sent && message && current())
-                    await hub.sendText(chat.chatId, `${fallback}（${issue}）`)
+                  if (!sent?.queued && !sent?.simulated && !acknowledged(sent))
+                    ctx.logger.debug('生图进度回复未获发送确认，未重复发送')
                 } catch (e) {
                   ctx.logger.debug('生图进度回复没发出去：', e.message)
                 }
@@ -396,25 +382,28 @@ export function apply(ctx, config) {
                 })),
                 `[生图] ${String(prompt).slice(0, 30)}`,
               )
-              if (!sent) return { ok: false, message: '画好了，但没有发出去（请检查机器人连接）' }
+              if (!sent?.queued && !sent?.simulated && !acknowledged(sent))
+                return { ok: false, message: '画好了，但未能确认发出，请先检查聊天记录，避免重复发送' }
               const saved = bufs
                 .map((item) => savePainting(item, String(prompt || '')))
                 .filter(Boolean)
               for (const path of saved) ctx.logger.debug(`生图已存盘：${path}`)
-              try {
-                const refNote = references.length
-                  ? `参考了${references.length === 1 ? '一张图' : references.length + ' 张图'}画了${bufs.length > 1 ? bufs.length + ' 张' : '一张'}`
-                  : bufs.length > 1
-                    ? `按提示词画了 ${bufs.length} 张`
-                    : '按提示词画了一张图'
-                await memory.addEvent?.({
-                  text: `${refNote}：${String(prompt).slice(0, 120)}（提示词不一定等于实际画面）`,
-                  about: chat.kind === 'private' ? chat.userId : '',
-                  tags: ['画画'],
-                  importance: 0.4,
-                })
-              } catch (error) {
-                ctx.logger.warn('生图已发送，但经历没记下来：', error.message)
+              if (acknowledged(sent)) {
+                try {
+                  const refNote = references.length
+                    ? `参考了${references.length === 1 ? '一张图' : references.length + ' 张图'}画了${bufs.length > 1 ? bufs.length + ' 张' : '一张'}`
+                    : bufs.length > 1
+                      ? `按提示词画了 ${bufs.length} 张`
+                      : '按提示词画了一张图'
+                  await memory.addEvent?.({
+                    text: `${refNote}：${String(prompt).slice(0, 120)}（提示词不一定等于实际画面）`,
+                    about: chat.kind === 'private' ? chat.userId : '',
+                    tags: ['画画'],
+                    importance: 0.4,
+                  })
+                } catch (error) {
+                  ctx.logger.warn('生图已发送，但经历没记下来：', error.message)
+                }
               }
               const seeOwn = ctx.root.config.imageGen.seeOwn !== false
               const img = seeOwn

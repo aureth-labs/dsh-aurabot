@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { purposeChoiceKey, runPurpose, storedPurposeOwner } from '../../client/core/ui/purpose-run.ts'
+import { purposeFailureCode, purposeRunResult } from '../../src/chat/proactive-results.ts'
 import { createFeedback } from '../../client/core/ui/feedback-channel.ts'
 
 test('同类反馈去重并延长展示时间，旧计时器无法移除更新的反馈', () => {
@@ -33,4 +35,54 @@ test('最多三条普通反馈，只在所属控制台展示，挂载和卸载�
   channel.toast('下一个页面')
   assert.equal(events.length, 4)
   assert.equal(channel.read()[0].text, '下一个页面')
+})
+
+test('#846 只有一个绑定时可自动选择，保存的账号离线或换号后不得默认改发给另一人', () => {
+  const key = (selfId, id) => JSON.stringify({ platform: 'qq', botId: 'ob', selfId, id, type: 'private' })
+  const a = { value: key('one', 'owner') }
+  const b = { value: key('two', 'owner') }
+  const c = { value: key('one', 'another') }
+  assert.equal(purposeChoiceKey([], a.value), '')
+  assert.equal(purposeChoiceKey([a], ''), a.value)
+  assert.equal(purposeChoiceKey([a, b], ''), '')
+  assert.equal(purposeChoiceKey([a, b], b.value), b.value)
+  const primary = { ...a, primary: true }
+  assert.equal(purposeChoiceKey([c, primary], ''), a.value)
+  assert.equal(purposeChoiceKey([primary, { ...c, primary: true }], ''), '')
+  assert.equal(purposeChoiceKey([primary, c], c.value), c.value)
+  assert.equal(purposeChoiceKey([primary, c], b.value), '')
+  assert.equal(purposeChoiceKey([b], a.value), '')
+  assert.equal(purposeChoiceKey([c], a.value), '')
+  assert.equal(storedPurposeOwner(a.value, { platform: 'qq', botId: 'ob' }), a.value)
+  assert.equal(storedPurposeOwner(a.value, { platform: 'qq', botId: 'other' }), '')
+  assert.equal(storedPurposeOwner(a.value, { platform: 'tg', botId: 'ob' }), '')
+})
+
+test('#840 两个入口展示一致的发送、沉默和失败结果，仅错误提供日志入口', async t => {
+  const failure = purposeFailureCode({ status: 403, code: 'account_unavailable', message: 'private-text' })
+  const target = { id: 'owner', selfId: 'one' }
+  let response
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    assert.deepEqual(JSON.parse(init.body), { target })
+    return Response.json(response)
+  })
+  for (const [outcome, kind] of [
+    ['sent', 'ok'], ['silent', 'info'], ['disabled', 'warn'], ['skipped-busy', 'warn'],
+    ['failed', 'err'], ['delivery-failed', 'err'], ['delivery-partial', 'err'], ['unknown', 'err'],
+  ]) {
+    response = purposeRunResult({ outcome, failureCode: failure })
+    const channel = createFeedback()
+    const pages = []
+    for (const path of ['/purpose/fire', '/panel/purpose/run']) {
+      await runPurpose(path, target, channel.toast, page => pages.push(page))
+      const [notice] = channel.read()
+      assert.equal(notice.kind, kind, outcome)
+      assert.equal(notice.action?.label, kind === 'err' ? '查看日志' : undefined)
+      notice.action?.run()
+      assert.doesNotMatch(notice.text, /private-text|account_unavailable/)
+      if (outcome === 'failed') assert.match(notice.text, /生成失败.*403/)
+    }
+    assert.equal(channel.read().length, 1)
+    assert.deepEqual(pages, kind === 'err' ? ['logs', 'logs'] : [])
+  }
 })

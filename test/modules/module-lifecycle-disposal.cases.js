@@ -16,7 +16,7 @@ export function registerDisposalTests({ fixture, silent, gate, sleep }) {
       platform: 'fixture',
       id: 'a',
       status: 'online',
-      sendMessage: async (_id, content) => ({ ok: content !== '取消' }),
+      sendMessage: async (_id, content) => content === '取消' ? [] : content === '空回执' ? { ok: true } : ['msg-' + content],
     })
     const hub = { noteProactive: (...args) => spoken.push(args) }
     const options = {
@@ -39,6 +39,7 @@ export function registerDisposalTests({ fixture, silent, gate, sleep }) {
       const target = { platform: 'fixture', botId: 'a', type: 'group', id: '1' }
       await ctx.sendTo(target, '普通消息')
       await ctx.sendTo(target, '取消', { proactive: true })
+      await ctx.sendTo(target, '空回执', { proactive: true })
       await ctx.sendTo(target, '主动消息', { proactive: true, proactiveCause: '提醒' })
       await ctx.sendTo(target, '默认原因', { proactive: true })
     }

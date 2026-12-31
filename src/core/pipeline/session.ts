@@ -8,7 +8,8 @@ import type { Element } from '../../types/core/element.ts'
 import type { PipelineResult, PipelineRunner } from '../../types/plugin/pipeline.ts'
 import type { MessageQuote, SessionInit, SessionLike } from '../../types/core/session.ts'
 import type { Target, TargetType } from '../../types/core/target.ts'
-import { acknowledged, sentIds, observeChannel, withSendSession } from '../bot/send-events.ts'
+import { partialIds } from '../bot/receipts.ts'
+import { sentIds, observeChannel, withSendSession } from '../bot/send-events.ts'
 import { targetOfBot } from '../bot/index.ts'
 import type { InboundMessage } from '../../types/adapter/adapter.ts'
 import { assertCommandActive, waitForMessage } from './prompt.ts'
@@ -74,6 +75,7 @@ export class Session implements SessionLike {
   readonly pipeline?: PipelineRunner
 
   sentCount = 0
+  sendAttempted = false
 
   readonly sentLog: Array<{ text: string; at: number }> = []
 
@@ -132,19 +134,18 @@ export class Session implements SessionLike {
 
   async send(content: unknown, options?: SendOptions): Promise<string[]> {
     assertCommandActive()
-    this.sentCount += 1
+    this.sendAttempted = true
     const replyOptions = {
       ...(this.replyTo && { replyTo: this.replyTo }),
       ...options,
       sourceUserId: this.userId,
     }
-    const result = await withSendSession(this, () =>
+    const result = withSendSession(this, () =>
       this.type === 'private'
         ? this.bot.sendPrivateMessage(this.userId, content, replyOptions)
         : this.bot.sendMessage(this.channelId, content, replyOptions),
     )
-    if (acknowledged(result)) this.rememberSent(content)
-    return sentIds(result)
+    return this.recordSent(content, result)
   }
 
   sendQueued(content: unknown, delay = 0) {
@@ -159,20 +160,31 @@ export class Session implements SessionLike {
     userId: string,
     content: unknown,
     options?: SendOptions,
-  ): Promise<unknown> {
+  ): Promise<string[]> {
     assertCommandActive()
-    this.sentCount += 1
-    const result = await this.bot.sendPrivateMessage(userId, content, options)
-    if (acknowledged(result)) this.rememberSent(content)
-    return result
+    this.sendAttempted = true
+    const result = this.bot.sendPrivateMessage(userId, content, options)
+    return this.recordSent(content, result)
   }
 
-  async sendMessage(channelId: string, content: unknown, options?: SendOptions): Promise<unknown> {
+  async sendMessage(channelId: string, content: unknown, options?: SendOptions): Promise<string[]> {
     assertCommandActive()
-    this.sentCount += 1
-    const result = await this.bot.sendMessage(channelId, content, options)
-    if (acknowledged(result)) this.rememberSent(content)
-    return result
+    this.sendAttempted = true
+    const result = this.bot.sendMessage(channelId, content, options)
+    return this.recordSent(content, result)
+  }
+
+  private async recordSent(content: unknown, result: Promise<unknown>): Promise<string[]> {
+    let ids: string[]
+    try {
+      ids = sentIds(await result)
+    } catch (error) {
+      this.sentCount += partialIds(error).length
+      throw error
+    }
+    this.sentCount += ids.length
+    if (ids.length) this.rememberSent(content)
+    return ids
   }
 
   private rememberSent(content: unknown): void {

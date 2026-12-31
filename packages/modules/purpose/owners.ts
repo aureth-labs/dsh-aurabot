@@ -8,7 +8,9 @@ import { currentPersona, composePersonaBody, renderPersonaText } from '../../../
 import { boundPersona } from '../../../src/persona/bindings.ts'
 import { onlineOwnerTargets } from '../../../src/core/bot/owner-targets.ts'
 import { createHash } from 'node:crypto'
-import { acknowledged, captureSentContent } from '../../../src/core/bot/send-events.ts'
+import { captureSentContent } from '../../../src/core/bot/send-events.ts'
+import { partialDelivery, sentIds } from '../../../src/core/bot/receipts.ts'
+import { DeliveryError } from '../../../src/core/bot/delivery.ts'
 import { TEXT_MESSAGE_FORMAT, splitReplyMessages } from '../../../src/chat/reply/format/messages.ts'
 import { fromSatori } from '../../../src/core/message/satori/satori.ts'
 import type { Element } from '../../../src/core/message/element/element.ts'
@@ -69,7 +71,7 @@ export interface OwnerChannel {
 }
 
 export function ownerTargets(ctx: PluginContext): Target[] {
-  return onlineOwnerTargets(ctx.root.config.owners ?? [], ctx.bots.list().filter((bot) => !isSandboxBot(bot)))
+  return onlineOwnerTargets(ctx.root.config, ctx.bots.list().filter((bot) => !isSandboxBot(bot)))
 }
 
 export function scheduledTargets(ctx: PluginContext): Target[] {
@@ -230,12 +232,15 @@ export function openOwnerChannel(
     const { card } = expected
     const account = ctx.bots.get(target.botId, target.platform)
     if (!account || account.selfId !== self) return false
-    let sent = false
+    const ids: string[] = []
     const source = timeline()
     for (const { body, framed } of splitReplyMessages(text, true)) {
       const content = framed ? spokenText(fromSatori(body)).trim() : body
       if (!content) continue
-      if (!expected.valid(sent)) return sent
+      if (!expected.valid(ids.length > 0)) {
+        if (!ids.length) return false
+        throw partialDelivery(Error('会话已变化'), ids)
+      }
       const before = source.read(target, self, card.id)
       const receipt = await captureSentContent(account, target.id, () =>
         account.sendPrivateMessage(target.id, h.text(content), {
@@ -243,14 +248,13 @@ export function openOwnerChannel(
           proactiveCause,
         }),
       ).catch((error) => {
-        if (!sent) throw error
-        ctx.logger.warn('主动私聊部分气泡已送达，停止重复投递', error)
-        return null
+        throw partialDelivery(error, ids)
       })
-      if (!receipt || !acknowledged(receipt.result)) return sent
+      const part = sentIds(receipt.result)
+      if (!part.length) throw partialDelivery(new DeliveryError('私聊消息未获回执', 'unknown'), ids)
+      ids.push(...part)
       const { elements } = receipt
       const delivered = elements ? spokenText(elements) : content
-      sent = true
       sentRevision++
       try {
         if (active() && ctx.get<RoomTimeline>('room-timeline') === source && source.enabled()) {
@@ -273,7 +277,7 @@ export function openOwnerChannel(
         ctx.logger.warn('主动私聊已送达，补记聊天记录失败', error)
       }
     }
-    return sent
+    return ids.length > 0
   }
   return {
     friend,

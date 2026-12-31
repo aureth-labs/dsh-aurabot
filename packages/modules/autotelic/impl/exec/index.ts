@@ -1,3 +1,4 @@
+import { pendingQueue } from './pending.ts'
 import { existsSync, copyFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { isSessionBackoff } from '../../../../../src/chat/session-backoff.ts'
@@ -65,7 +66,7 @@ export function createExecV5({
     else lastSpokeByTag.set(tag, at)
   }
 
-  const pendingConfirms = new Map()
+  const pending = pendingQueue(dataDir ? join(dataDir, 'pending-confirms.json') : '')
 
   const sOf = () => {
     try {
@@ -206,7 +207,8 @@ export function createExecV5({
     if (!check.pass) return fail('实际发言未通过自查', true)
     try {
       const receipt = await hooks.sendOwner(text)
-      if (!receipt?.sent || receipt.error || receipt.failed)
+      if (typeof receipt?.sent !== 'string' || !receipt.sent.trim() || receipt.error || receipt.failed ||
+          receipt.queued || receipt.queuedTypes?.length || receipt.ok === false)
         return fail('未确认送达，暂停等待核实', true)
       return { ok: true, observation: String(receipt.sent), blocked: false }
     } catch {
@@ -294,12 +296,15 @@ export function createExecV5({
       .filter(([s]) => (LEVELS.includes(s.level) ? s.level : 'touch-owner') === 'touch-owner')
     const autoConfirm = sOf().autoConfirmOwner === true
     if (touchSteps.length && !autoConfirm) {
-      pendingConfirms.set(ticket.id, {
-        ticket,
-        plan,
-        expiresAt: now() + confirmWindowMs(),
-        touchIndexes: touchSteps.map(([, i]) => i),
-      })
+      try {
+        const added = pending.add({
+          ticket, plan, reference: plan?.reference, expiresAt: now() + confirmWindowMs(),
+        })
+        if (!added) return { status: 'rejected', why: '相同编号的行动单已在等待确认' }
+      } catch (error) {
+        log?.warn?.('保存待确认行动单失败', error.message)
+        return { status: 'failed', why: '待确认行动单保存失败，未执行' }
+      }
       auditNote?.({
         kind: 'autotelic/ticket-queued',
         tool: 'exec-v5',
@@ -317,24 +322,33 @@ export function createExecV5({
   }
 
   async function confirm(ticketId) {
-    const item = pendingConfirms.get(String(ticketId))
+    const item = pending.take(String(ticketId))
     if (!item) return { status: 'unknown', why: '没有这张待确认的行动单' }
-    if (now() > item.expiresAt) {
-      pendingConfirms.delete(String(ticketId))
+    if (now() >= item.expiresAt) {
       return settle(item.ticket, {
         status: 'aborted',
         why: '确认窗口超时，自动取消',
         plan: item.plan,
       })
     }
-    pendingConfirms.delete(String(ticketId))
-    return execute(item.ticket, { plan: item.plan }, item.touchIndexes)
+    const { ticket } = item
+    const reject = why => settle(ticket, { status: 'aborted', why })
+    if (ticketError(ticket) || ticket.steps.some(step => isForbidden(step).forbidden))
+      return reject('当前规则不允许执行此行动单')
+    let plan = item.plan
+    if (hooks.restorePlan) {
+      plan = await hooks.restorePlan(ticket, item.reference)
+      if (!plan) return reject('账号、授权、约束或关联观察已变化，已取消')
+    } else if (item.reference && !plan) {
+      return reject('无法核验关联观察，已取消')
+    }
+    if (now() >= item.expiresAt) return reject('确认窗口超时，自动取消')
+    return execute(ticket, { plan })
   }
 
   function cancel(ticketId) {
-    const item = pendingConfirms.get(String(ticketId))
+    const item = pending.take(String(ticketId))
     if (!item) return { status: 'unknown', why: '没有这张待确认的行动单' }
-    pendingConfirms.delete(String(ticketId))
     auditNote?.({
       kind: 'autotelic/ticket-cancel',
       tool: 'exec-v5',
@@ -345,21 +359,15 @@ export function createExecV5({
   }
 
   function pendingList() {
-    const out = []
-    for (const [id, item] of pendingConfirms.entries()) {
-      if (now() > item.expiresAt) {
-        pendingConfirms.delete(id)
-        settle(item.ticket, { status: 'aborted', why: '确认窗口超时，自动取消', plan: item.plan })
-        continue
-      }
-      out.push({
-        ticketId: id,
-        tag: item.ticket.tag,
-        intent: item.ticket.intent,
-        expiresAt: item.expiresAt,
-      })
-    }
-    return out
+    return pending.list(now(), item => {
+      settle(item.ticket, { status: 'aborted', why: '确认窗口超时，自动取消', plan: item.plan })
+    }).map(item => ({
+      ticketId: String(item.ticket.id),
+      tag: item.ticket.tag,
+      intent: item.ticket.intent,
+      steps: item.ticket.steps.map(step => String(step.desc)),
+      expiresAt: item.expiresAt,
+    }))
   }
 
   async function execute(ticket, { plan }, touchIndexes = []) {

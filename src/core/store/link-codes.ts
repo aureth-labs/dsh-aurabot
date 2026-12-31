@@ -1,3 +1,4 @@
+import { acknowledged } from '../bot/receipts.ts'
 import { randomBytes } from 'node:crypto'
 import type { IdentityDirectory } from './identity.ts'
 
@@ -43,7 +44,7 @@ export async function issueLinkCode(
       '请在 ' + destination + ' 用自己的账号私聊机器人，单独发送以下验证码（5 分钟有效）：\n' +
       code + '\n请勿转发。关联仅用于识别账号，不会绑定主人或转移权限。',
     )
-    if (receipt === false || (Array.isArray(receipt) && !receipt.length) ||
+    if (!acknowledged(receipt) || entry.expires <= Date.now() ||
       entries.get(code) !== entry || !ticket.active()) throw Error()
     entry.ready = true
   } catch {

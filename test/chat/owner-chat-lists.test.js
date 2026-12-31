@@ -35,7 +35,7 @@ test('真实入站管线用同一份名单处理绑定、跨会话授权、黑�
     id: 'bot',
     selfId: 'self',
     status: 'online',
-    async sendPrivateMessage() {},
+    async sendPrivateMessage() { return ['notice-id'] },
     async getUserList() {
       return [{ nick: '小明', user: { id: 'guest' } }]
     },

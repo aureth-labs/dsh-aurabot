@@ -29,7 +29,8 @@ test('Yunhu webhook dispatches private and group messages and encodes A2UI audio
     if (new URL(input).pathname.endsWith('/bot/info'))
       return Response.json({ code: 1, data: { botId: 'self', nickname: 'bot' } })
     outgoing.push(JSON.parse(init.body))
-    return Response.json({ code: 1, data: { messageInfo: { msgId: 'receipt' } } })
+    const text = outgoing.at(-1).content?.text
+    return Response.json({ code: 1, data: text === '空回执' ? {} : { messageInfo: { msgId: 'yh-' + outgoing.length } } })
   })
   const ctx = {
     on() {},
@@ -86,7 +87,7 @@ test('Yunhu webhook dispatches private and group messages and encodes A2UI audio
   assert.equal(bot.supports('quote'), true)
   assert.equal(bot.supports('button'), true)
   assert.equal(bot.supports('yunhu:markdown'), true)
-  await bot.sendPrivateMessage('user', h.voice('https://example.com/voice.mp3'))
+  assert.deepEqual(await bot.sendPrivateMessage('user', h.voice('https://example.com/voice.mp3')), ['yh-1'])
   assert.equal(outgoing[0].recvType, 'user')
   assert.equal(outgoing[0].contentType, 'a2ui')
   assert.match(outgoing[0].content.text, /AudioPlayer/)
@@ -109,7 +110,7 @@ test('Yunhu webhook dispatches private and group messages and encodes A2UI audio
     new URL(image.attrs.url).searchParams.get('url'),
     'https://chat-img.jwznb.com/photo.jpg',
   )
-  await bot.sendPrivateMessage('user', [image])
+  assert.deepEqual(await bot.sendPrivateMessage('user', [image]), ['yh-2'])
   assert.deepEqual(outgoing.at(-1).content, { imageKey: 'native-image' })
   await handler({
     query: { key: 'test' },
@@ -120,9 +121,12 @@ test('Yunhu webhook dispatches private and group messages and encodes A2UI audio
   })
   assert.equal(events[0][0], 'interaction/button')
   assert.equal(events[0][1].button.id, 'menu')
-  await bot.sendMessage('group:g', h('yunhu:markdown', {}, [h.text('**hello**')]))
+  assert.deepEqual(await bot.sendMessage('group:g', h('yunhu:markdown', {}, [h.text('**hello**')])), ['yh-3'])
   assert.equal(outgoing.at(-1).contentType, 'markdown')
   assert.equal(outgoing.at(-1).content.text, '**hello**')
+  assert.deepEqual(await bot.sendMessage('group:g', [h.text('甲'), h.at('u'), h.text('乙')]),
+    ['yh-4', 'yh-5', 'yh-6'])
+  assert.deepEqual(await bot.sendPrivateMessage('user', '空回执'), [])
   await bot.internal('setBoard', { chatId: 'private:u', contentType: 'text', content: 'hello' })
   assert.equal(outgoing.at(-1).chatId, 'u')
   assert.equal(outgoing.at(-1).chatType, 'user')
@@ -248,8 +252,11 @@ test('IIROSE native room and private messages map to separate targets', async (t
   assert.equal(bot.supports('iirose:markdown'), true)
   assert.equal(bot.supports('sharp'), true)
   assert.equal(bot.supports('file'), false)
-  await bot.sendMessage('room', 'hello')
-  await bot.sendPrivateMessage('bob', 'hi')
+  const roomIds = await bot.sendMessage('room', 'hello')
+  const privateIds = await bot.sendPrivateMessage('bob', 'hi')
+  assert.deepEqual(roomIds, [sent[0].i])
+  assert.deepEqual(privateIds, [sent[1].i])
+  assert.match(privateIds[0], /^\d+$/)
   assert.deepEqual(
     sent.map((m) => [m.g, m.m]),
     [
@@ -259,6 +266,8 @@ test('IIROSE native room and private messages map to separate targets', async (t
   )
   await bot.sendMessage('room', [h.text('图'), h.image('https://example.test/a.png')])
   assert.equal(sent.at(-1).m, '图[https://example.test/a.png#e]')
+  const mixed = await bot.sendMessage('room', [h.text('甲'), h('iirose:markdown', {}, [h.text('乙')]), h.text('丙')])
+  assert.deepEqual(mixed, sent.slice(-3).map(packet => packet.i))
   await bot.deleteMessage('private:bob', '11')
   assert.equal(sent.at(-1), 'v0*bob#11')
   receive('v0*bob\"self_11')
@@ -438,7 +447,7 @@ test('Bilibili DM polling, filtering and sending work while comment feeds are ra
     assert.match(url.searchParams.get('w_rid'), /^[a-f0-9]{32}$/)
     assert.equal(options.body.get('msg[receiver_id]'), '123')
     outgoing.push(JSON.parse(options.body.get('msg[content]')))
-    return ok({ msg_key: 'receipt' })
+    return ok(outgoing.at(-1)?.content === '空回执' ? {} : { msg_key: 'bili-' + outgoing.length })
   })
   const stop = new AbortController()
   t.after(() => stop.abort())
@@ -489,11 +498,17 @@ test('Bilibili DM polling, filtering and sending work while comment feeds are ra
     log() {},
     speak: () => assert.fail('unexpected TTS'),
   })
-  await wrapped.sendMessage('private:123', [
+  const receipt = await wrapped.sendMessage('private:123', [
     h('voice', {}, [h.text('你好')]),
     h.image('data:image/png;base64,aW1hZ2U='),
   ])
   assert.equal(outgoing.length, 1, '未注册语音渲染器时不发送 voice 包裹的文字')
   assert.equal(outgoing[0].url, 'https://img/result.png')
+  assert.deepEqual(receipt, ['bili-1'])
+  const mixed = await wrapped.sendPrivateMessage('123', [
+    h.text('甲'), h.image('data:image/png;base64,aW1hZ2U='), h.text('乙'),
+  ])
+  assert.deepEqual(mixed, ['bili-2', 'bili-3', 'bili-4'])
+  assert.deepEqual(await wrapped.sendPrivateMessage('123', '空回执'), [])
   await assert.rejects(() => wrapped.sendMessage('group:123', 'test'), /UID/)
 })

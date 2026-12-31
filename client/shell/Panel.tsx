@@ -466,7 +466,7 @@ function AurabotPage() {
           tourConnect, finishGuide, openLayoutTour, overviewMode, overviewVisit,
         }} />
       </PanelLayout>
-      <Feedback channel={feedback}><PluginAlerts modules={st.modules} go={go} /></Feedback>
+      <Feedback channel={feedback} pageId={pageId}><PluginAlerts modules={st.modules} go={go} /></Feedback>
       {spotlight ? (
         <div
           key={spotlight.seq}

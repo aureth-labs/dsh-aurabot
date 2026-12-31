@@ -21,7 +21,8 @@ const outcomes = {
   sent: '已发送',
   silent: '决定暂不打扰',
   failed: '生成失败',
-  'delivery-failed': '发送失败',
+  'delivery-partial': '部分发送未确认',
+  'delivery-failed': '未确认发送',
   interrupted: '已中断',
 }
 

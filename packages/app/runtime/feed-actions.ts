@@ -70,8 +70,8 @@ export function registerFeedActions(http: ReturnType<typeof createHttp>, ctx,
     try {
       const result = await withSendTarget(bot, target, () =>
         bot.sendMessage(row.room, content, { signal: AbortSignal.timeout(60000) }))
-      const accepted = Array.isArray(result) ? result.length > 0 && result.every(acknowledged) : acknowledged(result)
-      return accepted ? { ok: true } : { ok: false, message: '发送未完成，请检查群聊权限和机器人状态' }
+      const accepted = acknowledged(result)
+      return accepted ? { ok: true } : { ok: false, message: '未确认发送成功，请先核对群内消息和适配器日志' }
     } catch {
       return { ok: false, message: '未确认发送成功，请先核对群内消息和适配器日志' }
     }

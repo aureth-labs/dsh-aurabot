@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { realpath, stat } from 'node:fs/promises'
-import { acknowledged, sentIds } from '../../../../src/core/bot/send-events.ts'
+import { sentIds } from '../../../../src/core/bot/send-events.ts'
 import { roomKey, targetForAccount } from '../../../../src/core/bot/room.ts'
 import { inRange } from '../../../../src/core/bot/adapter-range.ts'
 import { listMembership } from '../../../../src/chat/inbound/filter/global-access.ts'
@@ -14,7 +14,7 @@ type Grant = { room: string, uid: string, until: number, brief: string, choices:
 export interface Collaboration {
   grant?: Grant
   scopedChanges?: boolean
-  delivery?: { room: string, description: string, receipt?: string }
+  delivery?: { room: string, description: string, receipt?: string, receipts?: string[] }
 }
 function deny(): never { throw Error('当前账号、会话或任务授权不允许此操作') }
 const ok = (message: string) => ({ ok: true, message })
@@ -95,7 +95,7 @@ export function createCoordination(deps) {
     const rank = rankOf(targetForAccount(room, botOf()), user)
     if (!permits(getConfig(), rank, 'tools', targetForAccount(room, botOf()), user)) return []
     return [...jobs.values()].filter(t => t.login === botOf().selfId && t.delivery?.room === room &&
-      t.delivery.receipt && (!id || id === t.id) && (!receipt || receipt === t.delivery.receipt))
+      t.delivery.receipt && (!id || id === t.id) && (!receipt || receipt === t.delivery.receipt || t.delivery.receipts?.includes(receipt)))
       .slice(-10).map(t => ({ id: t.id, description: t.delivery.description, receipt: t.delivery.receipt }))
   }
   function takeNotice(room, user) {
@@ -158,8 +158,10 @@ export function createCoordination(deps) {
           literal: true, queue: false, isCurrent: () => valid(t, room),
           sourceModule: 'chat', itemId: t.id, cause: 'task',
         })
-      if (!receipt || !acknowledged(receipt)) throw Error('交付回执不确定，请核实，未自动重发')
-      t.delivery.receipt = sentIds(receipt)[0] || '已送达'
+      const ids = sentIds(receipt)
+      if (!ids.length) throw Error('交付回执不确定，请核实，未自动重发')
+      t.delivery.receipt = ids[0]
+      if (ids.length > 1) t.delivery.receipts = ids
       notices.set(room, t.id)
       save()
       return ok('已交付到指定群')

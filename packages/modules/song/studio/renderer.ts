@@ -270,6 +270,7 @@ export function createSongRenderer({
     job.workDir = dir
     current.stage = '下载歌曲'
     const song = job.file || (await download(job, dir))
+    job.sourceReady?.()
     current.title = job.title || job.query
     const parts = local?.active('song') ? status().parts : null
     if (parts && !(parts.venv && parts.separator && parts.ffmpeg && parts.separatorModel)) {

@@ -1,5 +1,17 @@
+import { post } from '../api/api.ts'
+import { connectionOwners } from '../../../src/core/bot/owner-targets.ts'
 import React from './react.ts'
 export { platformHomepage } from './platform-links.ts'
+
+export function bindingOwners(row, owners) {
+  return connectionOwners({ owners }, row)
+}
+
+export async function reconnectBot(instance: string) {
+  const r = await post('/bots/reconnect', { instance })
+  const ok = r?.ok === true
+  return { ok, message: r?.message || (ok ? '已重新连接' : '重新连接失败') }
+}
 
 export const STATUS_TEXT: Record<string, string> = {
   online: '在线',
@@ -88,7 +100,9 @@ export function AccountIdentity({ row, rows }) {
   )
 }
 
-export function ownerChoices(targets, accounts) {
+export function ownerChoices(targets, accounts, config) {
+  const first = targets[0]
+  const sameBot = first && targets.every(t => t.platform === first.platform && t.botId === first.botId)
   return targets.flatMap((target) => {
     const bot = accounts.find(
       (row) =>
@@ -100,12 +114,14 @@ export function ownerChoices(targets, accounts) {
     )
     if (!bot) return []
     const value = JSON.stringify({ ...target, selfId: bot.selfId })
+    const primary = sameBot && connectionOwners(config, bot)
+      .some(owner => owner.userId === target.id && (owner.role ?? 5) === 5)
     const identity = [accountName(bot, accounts), bot.platform, accountNumber(bot)]
       .filter((value, index, values) => values.indexOf(value) === index)
       .join(' · ')
     return [
       {
-        value,
+        value, primary,
         label: identity + ' → ' + target.id,
         optionLabel: accountName(bot, accounts),
         desc: bot.platform + ' · ' + accountNumber(bot) + ' → ' + target.id,

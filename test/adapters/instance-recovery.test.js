@@ -70,8 +70,8 @@ test('同一 OneBot 账号多开，分群隔离、重合群只回复一次并在
   assert.notEqual(first.id, other.id)
   assert.notEqual(app.stickers.of(first), app.stickers.of(other))
   const sends = () => mock.sent('send_group_msg')
-  assert.equal((await other.sendMessage('777', '越界')).ok, false)
-  assert.equal((await other.sendPrivateMessage(userId, '越界')).ok, false)
+  assert.deepEqual(await other.sendMessage('777', '越界'), [])
+  assert.deepEqual(await other.sendPrivateMessage(userId, '越界'), [])
   assert.equal(sends().length, 0)
   mock.state.history = []
   function say(group_id, message_id, text) {

@@ -1,5 +1,5 @@
 import type { ElementSource } from '../../../types/core/element.ts'
-import { acknowledged } from '../../bot/send-events.ts'
+import { broadcastIds, incompleteDelivery, partialIds, sentIds } from '../../bot/receipts.ts'
 import type { BotsAccessor } from '../../../types/adapter/bot.ts'
 import type { BroadcastResult, PluginContext, ModuleSendOptions } from '../../../types/plugin/ctx.ts'
 import type { Target } from '../../../types/core/target.ts'
@@ -56,11 +56,11 @@ export async function broadcast(
   for (const target of Array.isArray(targets) ? targets : []) {
     assertActive?.()
     try {
-      const receipt = await send(target, content, options)
-      if (!acknowledged(receipt)) throw Error('消息未投递')
-      results.push({ target, ok: true })
+      const messageIds = sentIds(await send(target, content, options))
+      if (!messageIds.length) throw Error('未确认消息送达')
+      results.push({ target, ok: true, messageIds })
     } catch (error) {
-      results.push({ target, ok: false, error: messageOf(error) })
+      results.push({ target, ok: false, messageIds: partialIds(error), error: messageOf(error) })
     }
   }
   return results
@@ -81,22 +81,27 @@ export async function assignedBroadcast(
     assignee: string
     flag: number
   }[] = await database.get('channel', {})
-  return (
-    await Promise.all(
-      bots.map((bot) => {
-        const channels = rows.filter(
-          (row) =>
-            row.kind !== 'private' &&
-            row.platform === bot.platform &&
-            row.botId === bot.id &&
-            row.assignee === bot.selfId &&
-            (forced || !(row.flag & 4)) &&
-            (!wanted || wanted.has(row.platform + ':' + row.id)),
-        )
-        return bot.broadcast([...new Set(channels.map((row) => row.id))], content)
-      }),
-    )
-  ).flat()
+  const results = await Promise.allSettled(
+    bots.map((bot) => {
+      const channels = rows.filter(
+        (row) =>
+          row.kind !== 'private' &&
+          row.platform === bot.platform &&
+          row.botId === bot.id &&
+          row.assignee === bot.selfId &&
+          (forced || !(row.flag & 4)) &&
+          (!wanted || wanted.has(row.platform + ':' + row.id)),
+      )
+      return bot.broadcast([...new Set(channels.map((row) => row.id))], content)
+    }),
+  )
+  const ids = broadcastIds([])
+  const firstFailure = results.find(row => row.status === 'rejected')
+  for (const row of results) {
+    ids.push(...(row.status === 'fulfilled' ? row.value : partialIds(row.reason)))
+  }
+  if (firstFailure) throw incompleteDelivery(firstFailure.reason, ids)
+  return ids
 }
 
 function messageOf(error: unknown): string {

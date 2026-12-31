@@ -39,7 +39,7 @@ function setup(
     look = { image: PNG, appearance: '蓝色短发' },
     owner = true,
     local,
-    send = true,
+    send = ['image-id'],
     external,
     userImage,
   } = {},

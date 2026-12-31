@@ -40,12 +40,12 @@ export declare abstract class Bot {
   abstract supports(capability: Capability, type?: Target['type']): boolean
 
   protected createMessageEncoder(channelId: string, options?: SendOptions): MessageEncoder
-  sendMessage(channelId: string, content: unknown, options?: SendOptions): Promise<unknown>
+  sendMessage(channelId: string, content: unknown, options?: SendOptions): Promise<string[]>
   abstract sendPrivateMessage(
     userId: string,
     content: unknown,
     options?: SendOptions,
-  ): Promise<unknown>
+  ): Promise<string[]>
 
   getSelfId(): string
   getSelf(): Promise<User>

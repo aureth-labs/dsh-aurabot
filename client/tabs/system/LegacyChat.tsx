@@ -17,7 +17,7 @@ export function legacyChatTabs(cfg, tree, route: string) {
   }
   if (isLegacyChat(route) && !rows.has(route)) rows.set(route, '')
   return Array.from(rows, ([id, name]) => ({
-    id, label: (name ? '聊天 · ' + name : '聊天') + '（无效配置）', navGroup: 'builtin',
+    id, searchOnly: true, label: (name ? '聊天 · ' + name : '聊天') + '（无效配置）', navGroup: 'builtin',
   }))
 }
 

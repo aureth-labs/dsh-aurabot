@@ -1,3 +1,6 @@
+import { blockedReceipt, collectSends, messageIds, partialIds } from './receipts.ts'
+export { acknowledged, isSendReceipt, messageIds, sentIds } from './receipts.ts'
+import { isOwnerVerification } from './owner-pairing.ts'
 import { adapterMessage, messageEvent } from '../message/satori/event.ts'
 import type { MessageEvent } from '../../types/core/session.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -52,18 +55,6 @@ export async function captureSentContent<T>(bot: BotLike, id: string, send: () =
   return { result, elements: record.elements, review: record.review }
 }
 
-const receipts = new WeakSet<string[]>()
-export function sentIds(result: unknown): string[] {
-  const ids = acknowledged(result)
-    ? messageIds(result).flatMap((receipt) => (receipt.id ? [receipt.id] : []))
-    : []
-  receipts.add(ids)
-  return ids
-}
-export function isSendReceipt(value: unknown) {
-  return Array.isArray(value) && receipts.has(value)
-}
-
 const current = new AsyncLocalStorage<SendContext>()
 export function withSendTarget<T>(bot: BotLike, target: Target, send: () => T): T {
   return current.run(
@@ -81,34 +72,6 @@ export function withSendTarget<T>(bot: BotLike, target: Target, send: () => T): 
 export const currentSendSession = () => current.getStore()
 export const withSendSession = <T>(session: SessionLike, send: () => T): T =>
   current.run(session, send)
-
-export function acknowledged(result: unknown): boolean {
-  if (result === false || result === null) return false
-  if (!result || typeof result !== 'object') return true
-  const receipt = result as Record<string, unknown>
-  return (
-    receipt.ok !== false &&
-    !receipt.simulated &&
-    !receipt.queued &&
-    !receipt.skipped &&
-    !receipt.cancelled
-  )
-}
-
-export function messageIds(result: unknown): Array<{ id?: string; channelId?: string }> {
-  if (!acknowledged(result)) return []
-  if (Array.isArray(result)) return result.flatMap(messageIds)
-  if (typeof result === 'string' || typeof result === 'number') return [{ id: String(result) }]
-  if (!result || typeof result !== 'object') return []
-  const receipt = result as {
-    id?: unknown
-    message_id?: unknown
-    channel?: { id?: string }
-    channelId?: string
-  }
-  const id = receipt.id ?? receipt.message_id
-  return id == null ? [] : [{ id: String(id), channelId: receipt.channel?.id ?? receipt.channelId }]
-}
 
 export function createSendEvents(
   claim: (event: string, data: SendEvent) => Promise<boolean>,
@@ -152,35 +115,52 @@ export function createSendEvents(
       target: { ...target },
       elements: structuredClone(data.elements),
     }
+    const login = bot.selfId
+    const verification = isOwnerVerification(event)
     const before = JSON.stringify(event.elements)
     if (await claim('before-send', event)) {
       const observer = deliveryContent.getStore()
       if (event.review && observer?.bot.id === bot.id && observer.bot.platform === bot.platform && observer.id === id)
         observer.review = event.review
-      return { ok: false, cancelled: true }
+      return blockedReceipt()
     }
     const after = JSON.stringify(event.elements)
     const changed = before !== after
+    if (verification && (changed || !isOwnerVerification(event))) return blockedReceipt()
     if (changed) {
       data.elements = structuredClone(event.elements)
-      if (!data.elements.length) return { ok: false, skipped: true }
+      if (!data.elements.length) return blockedReceipt()
     }
-    const login = bot.selfId
+    if (bot.selfId !== login) return blockedReceipt()
     const batches = prepare ? await prepare(data) : [data.elements]
-    if (!batches.length) return { ok: false, skipped: true }
-    const results: unknown[] = []
-    for (const elements of batches) {
-      if (bot.selfId !== login) break
-      const result = await send(elements, changed)
-      results.push(result)
-      await report({ ...data, elements }, result)
-      if (!acknowledged(result)) return result
-    }
-    if (!results.length) return { ok: false, skipped: true }
-    return results.length === 1 ? results[0] : results
+    if (!batches.length) return blockedReceipt()
+    const emitted = new Set<string>()
+    return collectSends(async record => {
+      for (const elements of batches) {
+        if (bot.selfId !== login) return record([])
+        if (verification && !isOwnerVerification({ ...data, elements })) return record(blockedReceipt())
+        let result: unknown
+        try {
+          result = await send(elements, changed)
+        } catch (error) {
+          if (bot.selfId !== login) return record([])
+          const ids = messageIds(partialIds(error)).filter(item => !emitted.has(item.id))
+          // Do not describe an unconfirmed attachment as delivered.
+          if (ids.length) await report({ ...data, elements: [] }, ids)
+          throw error
+        }
+        if (bot.selfId !== login) return record([])
+        record(result)
+        const ids = messageIds(result).filter(receipt => !emitted.has(receipt.id))
+        if (!ids.length) continue
+        await report({ ...data, elements }, ids)
+      }
+    })
 
-    async function report(data: SendEvent, result: unknown) {
-      if (acknowledged(result) && bot.selfId === login) {
+    async function report(data: SendEvent, ids: ReturnType<typeof messageIds>) {
+      if (bot.selfId === login) {
+        // Observers and message history receive the receipt without the login code.
+        if (verification) data = { ...data, elements: [{ type: 'text', attrs: { content: '【绑定主人验证码已隐藏】' } }] }
         const observer = deliveryContent.getStore()
         if (
           observer &&
@@ -189,13 +169,10 @@ export function createSendEvents(
           observer.id === id
         )
           observer.elements = [...(observer.elements ?? []), ...data.elements]
-        const ids = messageIds(result)
-        const emitted = new Set<string>()
-        for (const receipt of ids.length ? ids : [{}]) {
+        for (const receipt of ids) {
+          if (bot.selfId !== login) break
           const channelId = receipt.channelId ?? data.channelId
-          const key = JSON.stringify([channelId, receipt.id])
-          if (emitted.has(key)) continue
-          emitted.add(key)
+          emitted.add(receipt.id)
           const sent = adapterMessage({
             type: target.type,
             channelId: channelId ?? target.id,

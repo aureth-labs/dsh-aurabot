@@ -1,3 +1,4 @@
+import { purposeChoiceKey, purposeOwnerPreference, runPurpose } from '../../../../client/core/ui/purpose-run.ts'
 import styles from './panel.css'
 import { onlineOwnerTargets } from '../../../../src/core/bot/owner-targets.ts'
 import {
@@ -17,10 +18,11 @@ import {
   MultiSelect,
   Select,
   useField,
+  usePersisted,
 } from '../../../../client/core/ui/ui.ts'
 import { PACING_PRESETS, PurposeStatus } from './Activity.tsx'
 
-export function SpeakUp({ st, draft, setDraft, toast }) {
+export function SpeakUp({ st, draft, setDraft, toast, go }) {
   const more = (title, items) =>
     items.length ? (
       <Card
@@ -33,11 +35,11 @@ export function SpeakUp({ st, draft, setDraft, toast }) {
       </Card>
     ) : null
   const [closedReminders, setClosedReminders] = useState(() => new Set())
-  const [selected, setSelected] = useState('')
+  const [selected, setSelected] = usePersisted(purposeOwnerPreference, '')
   const [detail, setDetail] = useState(null)
-  const targets = onlineOwnerTargets(draft.owners || [], st.connections || [])
-  const choices = ownerChoices(targets, st.connections || [])
-  const key = choices.some((option) => option.value === selected) ? selected : ''
+  const targets = onlineOwnerTargets(draft, st.connections || [])
+  const choices = ownerChoices(targets, st.connections || [], draft)
+  const key = purposeChoiceKey(choices, selected)
   const target = key ? JSON.parse(key) : undefined
   const accountKey = target && proactiveAccountKey(target)
   const settings = target && accountSettings(draft, target)
@@ -67,9 +69,9 @@ export function SpeakUp({ st, draft, setDraft, toast }) {
     if (key)
       get('/panel/purpose/status?target=' + encodeURIComponent(key))
         .then((r) => {
-          if (active && r.ok) setDetail({ key, purpose: r.purpose })
+          if (active) setDetail({ key, purpose: r.ok ? r.purpose : null })
         })
-        .catch(() => {})
+        .catch(() => { if (active) setDetail({ key, purpose: null }) })
     return () => {
       active = false
     }
@@ -116,18 +118,18 @@ export function SpeakUp({ st, draft, setDraft, toast }) {
           <div className="ab-flex" style={{ marginTop: 12, gap: 10, flexWrap: 'wrap' }}>
             <span className="ab-muted ab-small">
               {current
-                ? '今天已尝试主动搭话 ' + current.count + ' 次'
+                ? !current.available ? '主动私聊未运行'
+                  : current.enabled ? '后台已启用 · 今天已尝试主动搭话 ' + current.count + ' 次'
+                  : '此账号尚未启用主动私聊'
                 : key
-                  ? '正在读取会话'
+                  ? detail?.key === key ? '未能读取后台状态' : '正在读取会话'
+                  : selected ? '上次选择的账号当前不可用，后台设置不受影响'
                   : choices.length ? '请选择机器人和主人' : '请先在全局设置中绑定已接入的机器人和主人。'}
             </span>
             <Btn
               small
-              disabled={!target || !st.purpose?.available || !settings.enabled}
-              onClick={async () => {
-                const r = await post('/panel/purpose/run', { target })
-                toast(r.message, r.ok ? 'ok' : 'err')
-              }}
+              disabled={!target || !current?.available || !current?.enabled || !settings.enabled}
+              onClick={() => runPurpose('/panel/purpose/run', target, toast, go)}
             >
               现在就让ta来找我
             </Btn>

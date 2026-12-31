@@ -123,7 +123,7 @@ test('10. 操作反馈统一顶部居中，不再渲染底部重复打勾浮层'
   const feedbackCss = read('client/core/ui/visuals.css')
   const panelSrc = shellFiles.map(read).join('\n')
   assert.ok(!panelSrc.includes('v2-saved'), 'Panel 不再渲染底部 .v2-saved 浮层')
-  assert.match(feedbackCss, /\.ab-feedback\s*\{[\s\S]*?top:\s*max\(16px,\s*env\(safe-area-inset-top\)\)/)
+  assert.match(feedbackCss, /\.ab-feedback\s*\{[\s\S]*?--feedback-top:\s*max\([^;]+safe-area-inset-top[^;]+titlebar-area-height[^;]+;[\s\S]*?top:\s*var\(--feedback-top\)/)
 })
 
 test('11. 前端性能优化：移除顶层 :has(...)、静态标识和系统减少动态效果', () => {
@@ -150,10 +150,14 @@ test('11. 前端性能优化：移除顶层 :has(...)、静态标识和系统减
     'client/core/ui/canvas-panels.css', 'client/core/ui/canvas-navigation.css',
     'client/core/ui/canvas-reveal.css', 'client/core/ui/canvas-responsive.css',
     'client/affectui/segments.css', 'client/affectui/dialog.css',
-    'client/affectui/cover-flow.css', 'client/affectui/components.css', 'client/affectui/canvas.css',
+    'client/affectui/components.css', 'client/affectui/canvas.css',
   ]) {
     assert.doesNotMatch(read(sheet), /prefers-reduced-motion|data-(reduced|full)-motion|\$\{/, sheet)
   }
+
+  const carousel = read('client/affectui/cover-flow.css')
+  assert.match(carousel, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?animation: none;[\s\S]*?transition: none;/)
+  assert.doesNotMatch(carousel, /data-(reduced|full)-motion|\$\{/)
 
   const map = new Map([
     ['aurabot.theme', 'mono'],

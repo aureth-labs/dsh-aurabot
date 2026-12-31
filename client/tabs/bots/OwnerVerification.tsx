@@ -1,5 +1,5 @@
 import { sandboxAdapterId } from '../../../src/core/bot/sandbox.ts'
-import { accountOwners } from '../../../src/core/config/owners.ts'
+import { connectionOwners } from '../../../src/core/bot/owner-targets.ts'
 import React, { useState } from '../../core/ui/react.ts'
 import { Btn } from '../../core/ui/ui.ts'
 import { BindOwner } from './BotPairing.tsx'
@@ -24,7 +24,7 @@ export function OwnerVerification({ account, toast, reloadAccounts, inline = tru
 export function needsOwner(account, cfg) {
   return account.status === 'online' && account.enabled !== false && Boolean(account.selfId) &&
     account.instanceId !== sandboxAdapterId &&
-    !accountOwners(cfg, account.platform, account.id).some(owner => (owner.role ?? 5) === 5)
+    !connectionOwners(cfg, account).some(owner => (owner.role ?? 5) === 5)
 }
 
 export function AdapterOwnerNotice({ account, dirty, toast, reloadAccounts }) {

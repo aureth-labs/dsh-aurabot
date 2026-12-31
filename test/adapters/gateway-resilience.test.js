@@ -322,6 +322,18 @@ test('读取 HTTP 回执时超时仍然报告超时，不按业务失败处理',
   }
 })
 
+test('#844 HTTP 失败与 OneBot 成功字段冲突时不计作送达也不重发', async () => {
+  for (const reply of [{ status: 'ok' }, { retcode: 0 }, { retcode: '0' }]) {
+    const h = client(async () => Response.json({ ...reply, data: { message_id: 45 } }, { status: 502 }))
+    try {
+      await assert.rejects(h.c.call('send_group_msg', {}), { uncertain: true, outcome: 'unknown' })
+      assert.equal(h.calls.length, 1)
+    } finally {
+      h.restore()
+    }
+  }
+})
+
 test('连接建立后断开或回执无法解析：结果不确定，不自动重试', async () => {
   for (const fetchImpl of [
     async () => {

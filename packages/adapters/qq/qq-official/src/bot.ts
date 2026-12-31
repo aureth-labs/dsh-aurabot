@@ -1,3 +1,4 @@
+import { collectSends, sentIds } from '../../../../../src/core/bot/receipts.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { InboundMessage } from '../../../../../src/types/adapter/adapter.ts'
 import type {
@@ -191,7 +192,7 @@ export class QQOfficialBot extends Bot {
   }
 
   async sendPrivateMessage(userId: string, content: unknown, options?: SendOptions) {
-    return this.createMessageEncoder(userId, options, true).send(content as ElementSource)
+    return sentIds(await this.createMessageEncoder(userId, options, true).send(content as ElementSource))
   }
 
   private replyFields(type: 'group' | 'private', id: string, options?: SendOptions) {
@@ -220,7 +221,7 @@ export class QQOfficialBot extends Bot {
 
 class QQOfficialMessageEncoder extends MessageEncoder {
   private text = ''
-  private receipts: unknown[] = []
+  private record: (part: unknown) => void
   private attachmentError?: Error
   private readonly log?: QQOfficialBotInit['log']
   private readonly submit: (body: QQOfficialMessageParams) => Promise<unknown>
@@ -243,12 +244,19 @@ class QQOfficialMessageEncoder extends MessageEncoder {
     this.log = log
   }
 
+  override async send(content: ElementSource) {
+    return collectSends(async record => {
+      this.record = record
+      await super.send(content)
+    }, message => this.log?.warn(message))
+  }
+
   protected async visit(element: Element) {
     if (element.type === 'qq:markdown') {
       await this.flushText()
       const content = this.renderText(element)
       if (content.trim())
-        this.receipts.push(await this.submit({ msg_type: 2, markdown: { content } }))
+        this.record(await this.submit({ msg_type: 2, markdown: { content } }))
       return
     }
     const type = mediaType(element.type, this.voiceEnabled)
@@ -267,7 +275,7 @@ class QQOfficialMessageEncoder extends MessageEncoder {
         this.log?.warn('官方 QQ 语音上传失败：' + error.message)
         return
       }
-      this.receipts.push(await this.submit({ msg_type: 7, media: { file_info } }))
+      this.record(await this.submit({ msg_type: 7, media: { file_info } }))
     } else if (
       element.children &&
       select(
@@ -282,14 +290,12 @@ class QQOfficialMessageEncoder extends MessageEncoder {
   }
 
   private async flushText() {
-    if (this.text.trim()) this.receipts.push(await this.submit({ msg_type: 0, content: this.text }))
+    if (this.text.trim()) this.record(await this.submit({ msg_type: 0, content: this.text }))
     this.text = ''
   }
 
   protected async flush() {
     await this.flushText()
-    if (!this.receipts.length && this.attachmentError) throw this.attachmentError
-    if (!this.receipts.length) return { ok: false, skipped: true }
-    return this.receipts.length === 1 ? this.receipts[0] : this.receipts
+    if (this.attachmentError) throw this.attachmentError
   }
 }

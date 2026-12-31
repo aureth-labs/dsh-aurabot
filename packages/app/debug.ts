@@ -18,11 +18,11 @@ function debugBot(platform: string, report: (message: string) => void) {
     supports: () => true,
     async sendMessage(channelId: string, content: unknown) {
       sent.push({ method: 'sendMessage', target: String(channelId), content })
-      return { ok: true, message_id: `debug-${sent.length}` }
+      return [`debug-${sent.length}`]
     },
     async sendPrivateMessage(userId: string, content: unknown) {
       sent.push({ method: 'sendPrivateMessage', target: String(userId), content })
-      return { ok: true, message_id: `debug-${sent.length}` }
+      return [`debug-${sent.length}`]
     },
   }
   return { stub: wrapAdapterBot(raw, { allowed: () => true, log: report }), sent }

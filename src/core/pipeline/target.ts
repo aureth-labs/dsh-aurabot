@@ -21,6 +21,6 @@ export function groupTarget(platform: string, botId: string, groupId: string | n
   return { platform, botId, type: 'group', id: String(groupId) }
 }
 
-export function privateTarget(platform: string, botId: string, userId: string | number): Target {
+export function privateTarget(platform: string, botId: string, userId: string | number): Target & { type: 'private' } {
   return { platform, botId, type: 'private', id: String(userId) }
 }

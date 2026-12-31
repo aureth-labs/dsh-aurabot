@@ -122,7 +122,7 @@ test(
       h.image('https://example.test/a.jpg'),
       h.image('data:image/png;base64,Yg=='),
     ])
-    assert.equal(album.id, '15')
+    assert.deepEqual(album, ['14', '15'])
     assert.equal(calls.at(-1).action, 'sendMediaGroup')
     assert.match(calls.at(-1).body, /attach:\/\/file1/)
     for (const [field, meta, expected] of [

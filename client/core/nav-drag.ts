@@ -183,7 +183,7 @@ export function useNavOrdering(root, defaults, canvas?, expand?: (id: string) =>
     }
     const move = (e) => {
       const wait = pending.current
-      if (wait?.pointer === e.pointerId && Math.hypot(e.clientX - wait.x, e.clientY - wait.y) > 4) {
+      if (wait?.pointer === e.pointerId && Math.hypot(e.clientX - wait.x, e.clientY - wait.y) > (wait.hold ? 8 : 4)) {
         if (wait.triggerOnMove) wait.startFn()
         else {
           cancelTimer()
@@ -201,8 +201,15 @@ export function useNavOrdering(root, defaults, canvas?, expand?: (id: string) =>
       if (e.type === 'keydown' && e.key !== 'Escape') return
       if (e.pointerId != null && (gesture.current || pending.current)?.pointer !== e.pointerId)
         return
+      const wait = pending.current
       cancelTimer()
       releaseTouch()
+      if (e.type === 'pointerup' && wait?.ready && wait.hold &&
+          Math.hypot(e.clientX - wait.x, e.clientY - wait.y) <= 8) {
+        blockClick.current = true
+        wait.hold(wait.anchor, wait.x, wait.y)
+        return
+      }
       const g = gesture.current
       if (!g) return
       if (e.type === 'pointerup') {
@@ -252,7 +259,8 @@ export function useNavOrdering(root, defaults, canvas?, expand?: (id: string) =>
     }
   }, [])
 
-  const bindings = (scope, id) => ({
+  type Hold = (anchor: HTMLElement, x: number, y: number) => void
+  const bindings = (scope, id, hold?: Hold) => ({
     'data-order-key': JSON.stringify([scope, id]),
     'data-canvas-id': scope === 'canvas' ? id : undefined,
     'data-order-id': id,
@@ -269,7 +277,9 @@ export function useNavOrdering(root, defaults, canvas?, expand?: (id: string) =>
         y = e.clientY,
         pointer = e.pointerId,
         touch = e.pointerType === 'touch'
-      if (touch) unwatch.current = watchTouchDrag(el, () => gesture.current?.pointer === pointer)
+      if (!scope && !touch) return
+      if (touch) unwatch.current = watchTouchDrag(el, () =>
+        gesture.current?.pointer === pointer || (pending.current?.pointer === pointer && pending.current.ready && !!scope))
       const start = () => {
         cancelTimer()
         const nav = root.current
@@ -321,9 +331,25 @@ export function useNavOrdering(root, defaults, canvas?, expand?: (id: string) =>
       if (e.target.closest('.v2-grip')) {
         e.preventDefault()
         start()
+      } else if (touch && hold) {
+        // On touch a stationary hold opens the item menu on release. Only
+        // movement after the hold starts a drag. A quick scroll does neither.
+        const wait = pending.current = {
+          x, y, pointer, hold, anchor: el.querySelector('[data-tab]'), startFn: start,
+          ready: false, triggerOnMove: false, timer: undefined,
+        }
+        wait.timer = setTimeout(() => {
+          wait.ready = true
+          wait.triggerOnMove = !!scope
+        }, 400)
       } else if (!touch && scope === 'canvas') {
         pending.current = { x, y, pointer, triggerOnMove: true, startFn: start }
       } else pending.current = { x, y, pointer, timer: setTimeout(start, touch ? 400 : 250) }
+    },
+    onContextMenuCapture: (e) => {
+      if (!pending.current?.hold) return
+      e.preventDefault()
+      e.stopPropagation()
     },
     onClickCapture: (e) => {
       if (blockClick.current) {
@@ -356,5 +382,10 @@ export function useNavOrdering(root, defaults, canvas?, expand?: (id: string) =>
     'data-insert':
       drag?.scope === scope && drag.over === id && drag.valid && drag.id !== id ? drag.edge : undefined,
   })
-  return { index, order, drag, bindings, reset, announcement }
+  const menuOnly = (hold?: Hold) => {
+    if (!hold) return {}
+    const { onPointerDown, onContextMenuCapture, onClickCapture } = bindings(null, null, hold)
+    return { onPointerDown, onContextMenuCapture, onClickCapture }
+  }
+  return { index, order, drag, bindings, menuOnly, reset, announcement }
 }

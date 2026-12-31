@@ -26,6 +26,7 @@ import { registerSimulationRoutes } from './simulation.ts'
 const compress = promisify(gzip)
 
 export function registerModuleRoutes({
+  taskReady = () => undefined,
   http,
   mods,
   getConfig,
@@ -73,9 +74,10 @@ export function registerModuleRoutes({
   registerGroupRoutes(http, mods)
   const preview = (room: string, user: string) => hub?.previewChatTools?.(room, user)
   route('/modules/tool-catalog', req => query(req).view === 'model'
-    ? { ok: true, model: mods.modelToolCatalog(preview) }
+    ? { ok: true, taskReady: taskReady(), model: mods.modelToolCatalog(preview) }
     : ({
       ok: true,
+      taskReady: taskReady(),
       tools: mods.toolCatalog(preview),
       accounts: (bots?.list() || [])
         .filter((b) => b.status === 'online')

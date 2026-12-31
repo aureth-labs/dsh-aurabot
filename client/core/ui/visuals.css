@@ -27,10 +27,11 @@
 }
 @keyframes ab-pending-appear { from { opacity: 0; } }
 .ab-root .ab-feedback {
-  position: fixed; left: 50%; top: max(16px, env(safe-area-inset-top)); z-index: 80;
+  --feedback-top: max(min(34dvh, var(--feedback-header, 68px)), calc(env(safe-area-inset-top, 0px) + 52px), calc(env(titlebar-area-height, 0px) + 52px));
+  position: fixed; left: 50%; top: var(--feedback-top); z-index: 80;
   transform: translateX(-50%); width: min(540px, calc(100% - 28px));
-  display: grid; justify-items: center; gap: 8px; pointer-events: none;
-  max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 8px; pointer-events: none;
+  max-height: calc(100dvh - var(--feedback-top) - 16px - env(safe-area-inset-bottom));
   overflow-y: auto; scrollbar-width: thin; padding: 10px; margin-top: -10px;
   box-sizing: border-box; grid-auto-rows: max-content;
 }
@@ -49,7 +50,11 @@
   flex: none; border-radius: 50%; box-sizing: content-box; padding: 2px;
   background: color-mix(in srgb, var(--signal) 13%, transparent); color: var(--signal);
 }
-.ab-root .ab-feedback-text { overflow-wrap: anywhere; max-height: 24dvh; overflow-y: auto; white-space: pre-line }
+.ab-root .ab-toast .ab-notice-action {
+  color: var(--acc); margin-inline-start: .4em; font-weight: 600; white-space: nowrap;
+  text-decoration: underline; text-underline-offset: .2em;
+}
+.ab-root .ab-feedback-text { min-width: 0; overflow-wrap: anywhere; max-height: 24dvh; overflow-y: auto; white-space: pre-line }
 .ab-root .ab-toast button {
   background: transparent; color: inherit; border: 0; border-radius: 10px; cursor: pointer;
   text-align: start; font: inherit; padding: 4px; min-width: 0;
@@ -59,9 +64,11 @@
   display: grid; place-items: center; color: var(--sub); flex: none; min-width: 34px; min-height: 34px;
 }
 .ab-root .ab-toast .ab-feedback-close:hover { background: var(--t-line); color: var(--ink) }
+.ab-root .ab-plugin-alert > button:not(.ab-feedback-close) {
+  overflow-y: auto; max-height: 36dvh; overflow-wrap: anywhere; white-space: normal;
+}
 .ab-root .ab-plugin-alert span {
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  overflow: hidden; overflow-wrap: anywhere; margin-top: 3px; color: var(--sub); font-size: .92em;
+  display: block; overflow-wrap: anywhere; margin-top: 3px; color: var(--sub); font-size: .92em;
 }
 .ab-root .ab-toast { animation: ab-feedback-in .23s var(--t-spring) both; }
 @keyframes ab-feedback-in { from { opacity: 0; transform: translateY(-8px) scale(.97) } }

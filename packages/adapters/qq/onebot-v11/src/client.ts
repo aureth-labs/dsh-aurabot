@@ -77,6 +77,18 @@ function deliveryOutcome(
   return transport || data?.status === 'failed' || rejected ? 'rejected' : 'unknown'
 }
 
+// A gateway may omit one success field. Conflicting fields leave delivery unknown.
+function responseData(action: string, data: ErrorData & { data?: any }, httpError?: number) {
+  const hasCode = data?.retcode != null
+  const ok = data?.retcode === 0 || data?.retcode === '0'
+  if (httpError != null && (data?.status === 'ok' || ok))
+    throw new OneBotError(action, { message: '网关状态冲突（HTTP ' + httpError + '）' }, { uncertain: true })
+  if ((data?.status === 'ok' && (!hasCode || ok)) || (data?.status == null && ok))
+    return data.data
+  const uncertain = data?.status === 'ok' || ok || data?.status === 'async'
+  throw new OneBotError(action, data || {}, { uncertain })
+}
+
 const notConnected = (error) =>
   ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'].includes(
     error?.cause?.code,
@@ -148,8 +160,7 @@ export function createOneBotClient({
             { uncertain: true },
           )
         }
-        if (j.status === 'ok' || j.retcode === 0) return j.data
-        throw new OneBotError(action, j)
+        return responseData(action, j, r.ok === false ? r.status : undefined)
       } catch (error) {
         if (error instanceof OneBotError) throw error
 
@@ -303,8 +314,11 @@ export function createOneBotClient({
         const p = pending.get(data.echo)
         pending.delete(data.echo)
         clearTimeout(p.t)
-        if (data.status === 'ok' || data.retcode === 0) p.resolve(data.data)
-        else p.reject(new OneBotError(p.action, data))
+        try {
+          p.resolve(responseData(p.action, data))
+        } catch (error) {
+          p.reject(error)
+        }
         return
       }
       if (data && data.post_type) {

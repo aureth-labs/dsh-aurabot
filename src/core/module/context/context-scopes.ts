@@ -9,6 +9,7 @@ import { assertTarget } from '../../pipeline/target.ts'
 import type { BotsAccessor, BotLike } from '../../../types/adapter/bot.ts'
 import type { PluginContext, ModuleSendOptions } from '../../../types/plugin/ctx.ts'
 import type { Target } from '../../../types/core/target.ts'
+import { sentIds } from '../../bot/receipts.ts'
 import { botCollection } from '../../bot/instance/registry.ts'
 import { installAccountState, withActiveBot } from './bot-scope.ts'
 import { resolveBotRef, type BotRef } from '../../bot/ref.ts'
@@ -202,7 +203,7 @@ export function installScopes(
             ? bot.sendPrivateMessage(target.id, content, sendOptions)
             : bot.sendMessage(target.id, content, sendOptions),
         ))
-      return api.deliver ? api.deliver(target, content, transmit, options) : transmit()
+      return sentIds(await (api.deliver ? api.deliver(target, content, transmit, options) : transmit()))
     }
     const thoughtTarget = async (bot: BotLike, channel: string | Pick<Target, 'id' | 'type'>) => {
       if (

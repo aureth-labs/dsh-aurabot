@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { isBaseBotMethod, UnsupportedApiError } from '../index.ts'
-import { sentIds } from '../send-events.ts'
+import { broadcastIds, partialDelivery, sentIds } from '../receipts.ts'
 import type {
   AdapterBot,
   ConnectedBot,
@@ -167,12 +167,16 @@ export async function broadcastMessages(
   content: unknown,
   interval = 0,
 ) {
-  const ids: string[] = []
-  for (const [index, channel] of channels.entries()) {
-    if (index && interval > 0) await delay(interval)
-    ids.push(...sentIds(await bot.sendMessage(channel, content)))
+  const ids = broadcastIds([])
+  try {
+    for (const [index, channel] of channels.entries()) {
+      if (index && interval > 0) await delay(interval)
+      ids.push(...sentIds(await bot.sendMessage(channel, content)))
+    }
+    return ids
+  } catch (error) {
+    throw partialDelivery(error, ids)
   }
-  return ids
 }
 
 export function protocolMethods(

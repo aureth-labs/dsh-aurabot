@@ -79,6 +79,16 @@ test('图片：先按图发，不走 sendFile', async () => {
   assert.deepEqual(s.sent, [])
 })
 
+test('#844 空对象和空数组不能确认文件送达，也不会把图片当文件再发一遍', async () => {
+  for (const result of [[], {}, true, { queued: true }]) {
+    const image = setup({ hubOver: { sendImage: async () => result } })
+    assert.equal((await image.tool.execute({ file: '/tmp/a.png' })).ok, false)
+    assert.deepEqual(image.sent, [])
+    const file = setup({ hubOver: { sendFile: async () => result } })
+    assert.equal((await file.tool.execute({ file: '/tmp/a.zip' })).ok, false)
+  }
+})
+
 test('图片明确发不出去时，按文件发', async () => {
   const s = setup({ hubOver: { sendImage: async () => null } })
   const r = await s.tool.execute({ file: '/tmp/a.png' })

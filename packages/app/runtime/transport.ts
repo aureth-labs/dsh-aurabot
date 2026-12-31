@@ -1,3 +1,4 @@
+import { acknowledged } from '../../../src/core/bot/receipts.ts'
 import { linkReceipt, recordStep } from '../../../src/core/message/receipt.ts'
 import { commandAllowed } from '../../../src/core/config/access-policy.ts'
 import { inboundFromEvent } from '../../../src/core/message/satori/event.ts'
@@ -146,6 +147,14 @@ export function createTransport({
     return 0
   }
 
+  async function notifyAccount(bot: BotLike, userId: string, text: string, operation: string) {
+    // The change has already been committed. A failed confirmation must not undo or repeat it.
+    try {
+      if (acknowledged(await bot.sendPrivateMessage(userId, text))) return
+    } catch {}
+    log.warn(`${operation} · ${bot.platform}/${bot.id} · 未确认私聊通知发送成功`)
+  }
+
   const deniedPrivate = new WeakMap<BotLike, Map<string, number>>()
   function privateNotice(bot: BotLike, message: InboundMessage, reason: string): undefined {
     if (message.type !== 'private') return
@@ -198,7 +207,9 @@ export function createTransport({
         const linked = await redeemLinkCode(directory, body, { platform: bot.platform, id: message.userId })
           .catch(() => false)
         if (linked) await directory.observe(scope, message)
-        await bot.sendPrivateMessage(message.userId, linked ? '已关联两个平台的身份，账号权限保持不变。' : '关联失败，请核对平台、验证码和已有身份分组。')
+        await notifyAccount(bot, message.userId, linked
+          ? '已关联两个平台的身份，账号权限保持不变。'
+          : '关联失败，请核对平台、验证码和已有身份分组。', '身份关联')
         return
       }
       const code = ownerCode(body) || (message.content && message.elements && ownerCode(toText(message.elements)))
@@ -215,7 +226,7 @@ export function createTransport({
           return privateNotice(bot, message, '绑定主人未通过，请检查发送账号并使用本实例最新的有效验证码')
         log.info?.(`绑定主人成功 · ${bot.platform}/${bot.id}`)
         await directory.observe(scope, message)
-        await bot.sendPrivateMessage(message.userId, '已绑定此机器人。')
+        await notifyAccount(bot, message.userId, '已绑定此机器人。', '绑定主人')
         return
       }
       if (!hasOwner(bot)) return privateNotice(bot, message, '请先使用验证码绑定主人')

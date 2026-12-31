@@ -1,3 +1,4 @@
+import { canStartTasks } from '../../src/tools/chat-visibility.ts'
 import { safeMode } from '../../src/core/runtime/safe-mode.ts'
 import { registerUpdateRoutes } from './panel/system/update.ts'
 import { registerDiagnostics } from './panel/platform/diagnostics.ts'
@@ -396,6 +397,7 @@ export function registerPanel(
   registerLocalRoutes({ http, local, openFolder, getConfig })
   registerContributors({ http, log })
   registerModuleRoutes({
+    taskReady: () => canStartTasks(ctx.get?.('subagents') ?? ctx.subagents),
     waitPlugins: () => app.pluginConfigApplied,
     directory,
     bots: botRegistry,

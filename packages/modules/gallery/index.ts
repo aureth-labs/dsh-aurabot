@@ -1,3 +1,4 @@
+import { acknowledged } from '../../../src/core/bot/receipts.ts'
 import { readFileSync, realpathSync } from 'node:fs'
 import { sep } from 'node:path'
 import { mimeOf } from '../../../src/core/message/media/inspect.ts'
@@ -347,7 +348,7 @@ export function apply(ctx: PluginContext) {
                     strict: true,
                   },
                 )
-                if (res) {
+                if (acknowledged(res)) {
                   sent.push({ id: entry.id, category: entry.category, name: entry.name })
                 } else {
                   errors.push(`${entry.name}：发送未完成`)
@@ -362,7 +363,7 @@ export function apply(ctx: PluginContext) {
               return { ok: false, message: `发图失败：${errors.join('；') || '未知错误'}` }
             }
             return {
-              ok: true,
+              ok: !errors.length,
               personaId,
               sent,
               message:

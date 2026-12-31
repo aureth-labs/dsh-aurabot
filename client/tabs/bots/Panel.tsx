@@ -10,7 +10,7 @@ import { post } from '../../core/api/api.ts'
 import { Btn, Card, Pending, cx } from '../../core/ui/ui.ts'
 import {
   AccountIdentity, accountName, accountNumber, adapterLabel, isAccountEnabled, platformLabel, STATUS_DOT,
-  STATUS_TEXT,
+  STATUS_TEXT, reconnectBot,
 } from '../../core/ui/bot-account.ts'
 import { useAdapters } from './use-adapters.ts'
 import { docsUrl, connectionRequestId, ConnectGuide } from './ConnectGuide.tsx'
@@ -95,8 +95,8 @@ export function AccountCards({ rows, go, right, toast, reload, onAdd }) {
 }
 
 function BotList({ rows, owners, toast, reload, go, config }) {
-  const reconnect = async (instance?: string) => {
-    const r = await post('/bots/reconnect', instance ? { instance } : {})
+  const reconnect = async (instance: string) => {
+    const r = await reconnectBot(instance)
     toast(r.message, r.ok ? 'ok' : 'err')
     reload()
   }

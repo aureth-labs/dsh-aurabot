@@ -1,3 +1,4 @@
+import { sentIds } from '../../../../../src/core/bot/receipts.ts'
 import type { RecordResolver } from './voice.ts'
 import type {
   BotStatus,
@@ -180,7 +181,7 @@ export class OneBotBot extends Bot {
   }
 
   async sendPrivateMessage(userId: string, content: unknown, options?: SendOptions) {
-    return this.createMessageEncoder(userId, options, true).send(content as ElementSource)
+    return sentIds(await this.createMessageEncoder(userId, options, true).send(content as ElementSource))
   }
 
   async getSelf(): Promise<User> {
