@@ -1,4 +1,4 @@
-import { isPluginImageProvider } from '../shape/imagegen.ts'
+import { imageProviderNeedsKey, isPluginImageProvider } from '../shape/imagegen.ts'
 import { DEFAULTS } from '../shape/defaults.ts'
 import { isObj } from './shared.ts'
 import type { AurabotConfig } from '../shape/defaults.ts'
@@ -31,7 +31,7 @@ export function normalizeGeneration(c: AurabotConfig, raw: RawConfig) {
   c.modules.imagegen = {
     ...imageModule,
     enabled:
-      (isPluginImageProvider(c.imageGen.provider) || Boolean(c.imageGen.apiKey)) &&
+      (!imageProviderNeedsKey(c.imageGen.provider) || Boolean(c.imageGen.apiKey)) &&
       (explicitImageSwitch ? imageModule?.enabled === true : c.imageGen.enabled),
   }
   c.imageGen.stylePrompt = String(c.imageGen.stylePrompt || '')
@@ -51,7 +51,8 @@ export function normalizeGeneration(c: AurabotConfig, raw: RawConfig) {
     : 'her'
 
   if (!isObj(c.video)) c.video = structuredClone(DEFAULTS.video)
-  if (!['local', 'minimax', 'custom'].includes(c.video.provider)) c.video.provider = 'local'
+  // 旧版 local 是默认值，不能据此推断用户选择了脚本。
+  if (!['script', 'minimax', 'custom'].includes(c.video.provider)) c.video.provider = 'none'
   c.video.confirm = bool(c.video.confirm, true)
   c.video.enhance = bool(c.video.enhance, true)
   c.video.selfView = bool(c.video.selfView, true)
@@ -84,7 +85,7 @@ export function normalizeGeneration(c: AurabotConfig, raw: RawConfig) {
 
   c.imageGen.provider =
     isPluginImageProvider(c.imageGen.provider) ||
-    ['ark', 'custom', 'codex', 'minimax'].includes(c.imageGen.provider)
+    ['script', 'ark', 'custom', 'codex', 'minimax'].includes(c.imageGen.provider)
       ? c.imageGen.provider
       : 'openai'
 

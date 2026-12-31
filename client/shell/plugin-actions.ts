@@ -3,13 +3,13 @@ import { askDialog } from '../core/ui/dialog.ts'
 import { bustPanelGet, post } from '../core/api/api.ts'
 import { pluginTab } from '../core/nav.ts'
 import {
-  imageGenSavedFlags, imageGenStartupFields, isPluginImageProvider,
+  imageGenSavedFlags, imageGenStartupFields, imageProviderNeedsKey,
 } from '../../src/core/config/shape/imagegen.ts'
 import { findMissingRequiredFields, pluginInstanceValues } from '../tabs/system/required-fields.ts'
 
 export const startupMissing = (mod, instance, values, baseline) => {
   if (mod.id === 'imagegen') {
-    if (isPluginImageProvider(values.imageGen.provider)) return []
+    if (!imageProviderNeedsKey(values.imageGen.provider)) return []
     return findMissingRequiredFields(
       imageGenStartupFields,
       values.imageGen,

@@ -148,7 +148,7 @@ export function registerReferencesTests({ config, log, result, PNG, unsupported,
 
   test('本地 call(image) 收到纯 base64 image 和原有 prompt / size；无图时不增加字段', async () => {
     const seen = [],
-      cfg = config()
+      cfg = config({ provider: 'script' })
     const local = {
       active: () => true,
       call: async (slot, args) => {
@@ -169,7 +169,7 @@ export function registerReferencesTests({ config, log, result, PNG, unsupported,
   test('本地旧脚本未声明支持时，在执行前报错；已适配脚本可收到参考图', async (t) => {
     const dir = sandbox(t),
       cfg = config()
-    cfg.local.image = true
+    cfg.imageGen.provider = 'script'
     const local = createLocal({ getConfig: () => cfg, log })
     mkdirSync(join(dir, 'local'), { recursive: true })
     writeFileSync(

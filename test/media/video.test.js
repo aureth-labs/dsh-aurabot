@@ -34,7 +34,7 @@ function setup({
   sendFails = false,
   confirm = false,
   enhance = false,
-  provider = 'local',
+  provider = 'script',
   minimaxKey = '',
   customReady = false,
   asked = [],
@@ -157,7 +157,9 @@ test('三个接口各自的就绪判断', () => {
   const mk = (patch) => ({
     video: { minimax: { apiKey: '' }, custom: { createUrl: '', queryUrl: '' }, ...patch },
   })
-  assert.equal(videoReady(mk({ provider: 'local' }), { active: () => true }), true)
+  assert.equal(videoReady(mk({ provider: 'local' }), { active: () => true }), false)
+  assert.equal(videoReady(mk({ provider: 'script' }), { active: () => true }), true)
+  assert.equal(videoReady(mk({ provider: 'minimax' }), { active: () => true }), false)
   assert.equal(videoReady(mk({ provider: 'local' }), local), false)
   assert.equal(videoReady(mk({ provider: 'minimax' }), local), false)
   assert.equal(videoReady(mk({ provider: 'minimax', minimax: { apiKey: 'k' } }), local), true)
@@ -339,11 +341,11 @@ test('视频页使用同一份配置声明呈现接口分支和共用超时', as
     fields
       .filter((field) => !field.when || field.when['video.provider'] === provider)
       .map((field) => field.key)
-  assert.ok(paths('local').includes('local.video'))
+  assert.ok(paths('script').includes('local.video'))
   assert.ok(paths('minimax').includes('video.minimax.apiKey'))
   assert.ok(!paths('minimax').includes('video.custom.headers'))
   assert.ok(!paths('custom').includes('video.custom.createUrl'))
-  for (const provider of ['local', 'minimax', 'custom']) {
+  for (const provider of ['none', 'script', 'minimax', 'custom']) {
     assert.ok(paths(provider).includes('local.videoTimeoutMin'))
     assert.ok(paths(provider).includes('video.confirm'))
   }

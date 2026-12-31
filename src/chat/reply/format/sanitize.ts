@@ -1,4 +1,5 @@
 import type { ReplyElements } from '../../../types/adapter/bot.ts'
+import { blockTag } from './inline-html.ts'
 import {
   chatRecordRanges,
   contextInjectionRanges,
@@ -75,7 +76,8 @@ export function clockLabel(at, now = Date.now()) {
 export function stripMarkdown(text) {
   return String(text || '')
     .replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, '$1')
-    .replace(/`([^`\n]+)`/g, '$1')
+    // 后续仍会清理多次，保留引用标记到最后的纯文本出口。
+    .replace(/`([^`\n]+)`/g, (whole, body) => blockTag.test(body) ? whole : body)
     .replace(/\*\*([^*\n]+)\*\*/g, '$1')
     .replace(/__([^_\n]+)__/g, '$1')
     .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1$2')
@@ -186,7 +188,8 @@ export function stripRetiredFaces(text: string): string {
 
 function outboundMarkupRanges(raw: string, toolRanges, replyElements?: ReplyElements) {
   if (!raw.includes('<')) return []
-  const protectedRanges = [...codeRanges(raw), ...toolRanges]
+  const code = codeRanges(raw)
+  const protectedRanges = [...code, ...toolRanges]
 
   for (const m of raw.matchAll(retiredFaceTag))
     protectedRanges.push({ start: m.index, end: m.index + m[0].length })
@@ -205,6 +208,18 @@ function outboundMarkupRanges(raw: string, toolRanges, replyElements?: ReplyElem
   const discarded = discardedElementRanges(source, (type) =>
     acceptsReplyElement(type, replyElements),
   )
+  // 单行反引号不能把内部协议变成可投递正文。完整代码围栏仍按代码处理。
+  for (const range of code) {
+    if (range.fence) continue
+    const fragment = raw.slice(range.start, range.end)
+    for (const match of fragment.matchAll(/`([^`\n]+)`/g)) {
+      const body = match[1]
+      if (/^<state>\s*<\/state>$/i.test(body)) continue // 不含状态内容的代码示例
+      if (!/<\s*\/?\s*(?:acp|state|x?invoke|x?parameter|x?function_calls?|x?tool_calls?|x?tool_use|antml:[a-z_]+)(?=[\s/>:])/i.test(body)) continue
+      const start = range.start + match.index
+      discarded.push({ start, end: start + match[0].length })
+    }
+  }
   for (const m of source.matchAll(/<\s+\/\s*[\w:-]+\s*>/g))
     discarded.push({ start: m.index, end: m.index + m[0].length })
   return discarded

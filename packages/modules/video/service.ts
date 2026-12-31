@@ -12,6 +12,8 @@ export function videoService(ctx: PluginContext) {
   let busy = false
   const ready = () => !lifetime.signal.aborted && videoReady(ctx.root.config, local)
   async function generate(prompt: string, options: GenerateVideoOptions = {}) {
+    if (ctx.root.config.video?.provider === 'script' && !local?.active('video'))
+      throw Error('请在「自定义服务」中生成并配置 video.mjs')
     if (!ready() || !prompt.trim()) throw Error('视频服务未就绪或缺少提示词')
     if (busy) throw Error('上一段视频仍在生成')
     busy = true
@@ -34,7 +36,9 @@ export function videoService(ctx: PluginContext) {
         timeoutMs: Math.max(1, Number(cfg.local?.videoTimeoutMin) || 20) * 60000,
         signal: lifetime.signal,
       }
-      const provider = local?.active('video') ? 'local' : cfg.video?.provider
+      const provider = cfg.video?.provider
+      if (provider !== 'minimax' && provider !== 'custom' && provider !== 'script')
+        throw Error('请先选择视频服务')
       const file =
         provider === 'minimax'
           ? await minimaxGenerate(remote)

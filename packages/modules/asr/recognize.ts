@@ -43,6 +43,11 @@ export function createRecognizer(ctx: PluginContext, media: string) {
           ? ctx.scope.run((signal) => pcmAudio(bytes, ctx.root.config.local.ffmpegPath, signal))
           : Promise.reject(Error('没有音频')))
     const local = ctx.get<any>('local-scripts')
+    const script = voice.asrApi?.provider === 'script'
+    if (script && !local?.active('asr')) {
+      ctx.logger.warn('未找到 asr.mjs，请在「自定义服务」中配置语音识别脚本')
+      return { url, text: '' }
+    }
     const cloud =
       asrSettings(voice) &&
       (() =>
@@ -51,7 +56,7 @@ export function createRecognizer(ctx: PluginContext, media: string) {
         ))
     const platform = input.platformText
     const providers = [
-      local?.active('asr') &&
+      script &&
         (async () => {
           if (preparedWav) {
             const dir = await mkdtemp(join(tmpdir(), 'aurabot-transcribe-'))
@@ -88,7 +93,7 @@ export function createRecognizer(ctx: PluginContext, media: string) {
         return typeof value === 'string' ? value : value?.text || value?.transcript
       },
     ]
-    for (const run of local?.active('asr')
+    for (const run of script
       ? providers.slice(0, 1)
       : localOnly
         ? providers.slice(-1)

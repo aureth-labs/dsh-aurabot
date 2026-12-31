@@ -56,7 +56,7 @@ function options(data, source) {
         : '包含已配置的地址和服务密钥。',
     )
   for (const file of data.scripts)
-    add('script:' + file.slot, '本地脚本 · ' + file.file, '导入后可执行，依赖和环境文件不会导入。')
+    add('script:' + file.slot, '本地脚本 · ' + file.file, '不导入依赖和环境文件。需在对应服务中选择「自定义本地脚本」并保存。')
   return rows
 }
 

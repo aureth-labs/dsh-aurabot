@@ -31,7 +31,7 @@ export function registerLocalRoutes({ http, local, openFolder, getConfig, getFFm
     try {
       if (slot === 'tts') {
         const file = fileOf(
-          await local.call('tts', { text: '你好呀，我是大肥鱼，这是本地语音测试。' }),
+          await local.test('tts', { text: '你好呀，我是大肥鱼，这是本地语音测试。' }),
         )
         if (body.qq !== true)
           return { ok: true, message: 'tts.mjs 已生成音频，尚未测试平台转码和发送' }
@@ -48,7 +48,7 @@ export function registerLocalRoutes({ http, local, openFolder, getConfig, getFFm
       }
       if (slot === 'image') {
         const buf = await toImageBuffer(
-          await local.call('image', {
+          await local.test('image', {
             prompt: '一条胖乎乎的蓝色小鱼，可爱，插画',
             size: getConfig().imageGen.size || '1024x1024',
           }),

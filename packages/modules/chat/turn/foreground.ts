@@ -3,6 +3,7 @@ import { targetForAccount } from '../../../../src/core/bot/room.ts'
 import { chatPolicy } from '../../../../src/core/module/context/chat-policy.ts'
 import { permits } from '../../../../src/core/config/permissions.ts'
 import { checkAllowed, groupResponseMode } from '../../../../src/chat/policy/rules/access.ts'
+import { groupBudgetReason } from '../../../../src/chat/policy/rules/group.ts'
 import { currentTimeStamp } from '../../../../src/chat/reply/context/time-context.ts'
 import { withPromptCapture } from '../../../../src/security/leak-guard.ts'
 import { composePersonaBody, currentPersona, renderPersonaText } from '../../../../src/persona/personas.ts'
@@ -19,6 +20,7 @@ const policy = [
 // A short text-only foreground turn never writes to the busy agent's inbox or
 // borrows the worker's tools. Non-social requests retain the exact original input.
 export function foregroundChat({
+  groupInterjects,
   turnGuard,
   botOf,
   getConfig,
@@ -91,6 +93,12 @@ export function foregroundChat({
       }
       if (!canSend()) return
       if (turnGuard.busyTurns.get(room) !== worker || !worker.working) return enqueue()
+      // 工作中接话不走普通队列。等待期间上一轮可能已实际开口。
+      if (voluntary && groupEntry?.budgetPolicy) {
+        const at = Date.now()
+        const times = (groupInterjects.get(room) || []).filter(t => at - t < 3600_000)
+        if (groupBudgetReason(mode, groupEntry.budgetPolicy, times, at)) return
+      }
       let delivered = false
       try {
         const identity =

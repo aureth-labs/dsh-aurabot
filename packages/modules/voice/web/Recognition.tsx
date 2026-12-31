@@ -11,12 +11,13 @@ export function Asr({ draft, setDraft, toast }) {
       <Card
         title="听语音（语音转文字）"
         right={f.sw('voice.asr')}
-        desc="别人发来的语音会先转成文字再交给ta：本地接口 → 平台自带转文字 → 云端识别（可选）→ DSH 自带识别。任何一层失败都会继续试下一层。"
+        desc="默认尝试平台、可选的云端识别和 DSH。选择本地脚本后只使用 asr.mjs。"
       >
-        <Row label="云端识别" hint="可选；不选就维持原来的顺序（本地 → 平台 → DSH）">
+        <Row label="选择供应商">
           {f.select(
             'voice.asrApi.provider',
             [
+              { value: 'script', label: '自定义本地脚本' },
               { value: 'modelscope', label: '魔搭社区（Hugging Face 备用）' },
               { value: 'huggingface', label: 'Hugging Face · SenseVoice' },
               { value: '', label: '不用云端识别' },
@@ -37,7 +38,7 @@ export function Asr({ draft, setDraft, toast }) {
         {provider === 'huggingface' && (
           <p className="ab-note">录音将发往 Hugging Face 的 SenseVoice 公共空间，无需密钥。</p>
         )}
-        {provider
+        {provider && provider !== 'script'
           ? [
               !community && (
                 <Row
@@ -118,7 +119,7 @@ export function Asr({ draft, setDraft, toast }) {
               </Row>,
             ]
           : null}
-        <AsrStatus toast={toast} />
+        {provider === 'script' ? <p className="ab-note">请在「自定义服务」中生成并配置 asr.mjs。</p> : <AsrStatus toast={toast} />}
       </Card>
     </div>
   )

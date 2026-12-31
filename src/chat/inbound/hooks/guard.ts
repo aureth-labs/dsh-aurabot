@@ -1,4 +1,5 @@
 import type { ReplyElements } from '../../../types/adapter/bot.ts'
+import { renderInlineTags } from '../../reply/format/inline-html.ts'
 
 export const SILENCE = '[沉默]'
 
@@ -10,7 +11,10 @@ const META_WORDS =
 const META_ZH = /(?:^|[。！？；，\s])(?:这条不是对我说的|不用接|不想接|保持沉默|先不接|跟我没关系)/
 
 const DRAFT_MARK =
-  /(?:^|\n)[ \t]*(?:Reply|Careful|Note|Watch|Draft|Final|Plan|自检|注意|定稿|草稿|思考|内心)[ \t]*[:：]/i
+  /(?:^|\n)[ \t]*(?:Reply|Draft|Final|Plan|自检|定稿|草稿|思考|内心)[ \t]*[:：]/i
+
+const NOTICE_MARK = /(?:^|\n)[ \t]*(?:Careful|Note|Watch|注意)[ \t]*[:：]/i
+const INTERNAL_NOTE = /(?:保持沉默|不(?:要|用|该)回[复应]|(?:我|模型)(?:应该|需要|可以|得|要)(?:先|如何|怎么)?(?:回[复应]|扮演|遵守)|系统提示|提示词|用户(?:想要|要求|希望|意图)|本轮(?:回复|输出)|思考过程|\b(?:system prompt|the user|i should|i need to|do not reply|silence)\b)/i
 
 const EN_SENTENCE = /[A-Za-z][^\u4e00-\u9fff\n]{0,200}?[.!?]/g
 
@@ -86,7 +90,7 @@ function isProtocolResidue(text, declared?: ReplyElements) {
   )
     return false
 
-  const hollow = t
+  const hollow = renderInlineTags(t, () => 'html')
     .replace(/```[\s\S]*?```/g, '')
     .replace(PROTO_TAG_ALL, '')
     .replace(ANY_TAG, '')
@@ -141,6 +145,8 @@ export function guardOutgoing(
   if (!LONG_TOKEN.test(work) && isDegenerate(work))
     return { ok: false, text: '', reason: 'degenerate' }
   if (DRAFT_MARK.test(work)) return { ok: false, text: '', reason: 'draft' }
+  if (NOTICE_MARK.test(work) && ((opts.source && opts.source !== 'message') || INTERNAL_NOTE.test(work)))
+    return { ok: false, text: '', reason: 'draft' }
 
   return { ok: true, text: work, reason: '' }
 }

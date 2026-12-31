@@ -214,6 +214,7 @@ export function createHubEvents({
       ),
   })
   const foreground = foregroundChat({
+    groupInterjects: groups.groupInterjects,
     turnGuard,
     botOf,
     getConfig,

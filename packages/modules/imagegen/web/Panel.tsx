@@ -6,7 +6,7 @@ import { post } from '../../../../client/core/api/api.ts'
 import { setPath } from '../../../../client/core/ui/format.ts'
 import { Btn, Card, Row, Select, useField } from '../../../../client/core/ui/ui.ts'
 import {
-  isPluginImageProvider,
+  imageProviderNeedsKey,
   imageGenSavedFlags,
   imageGenStartupFields,
 } from '../../../../src/core/config/shape/imagegen.ts'
@@ -113,7 +113,8 @@ function ImageGen({ st, draft, setDraft, toast, reload, go, triggerFieldSpotligh
   }
   const tab = c.provider
   const isCustom = tab === 'custom'
-  const community = isPluginImageProvider(tab)
+  const needsKey = imageProviderNeedsKey(tab)
+  const script = tab === 'script'
   const supported = tab === 'openai' || tab === 'ark'
   return (
     <div className="ab-grid ab-imagegen-panel">
@@ -122,7 +123,7 @@ function ImageGen({ st, draft, setDraft, toast, reload, go, triggerFieldSpotligh
         title="让ta画图"
         right={f.sw('imageGen.enabled', {
           onChange: (enabled) => {
-            if (enabled && !community) {
+            if (enabled && needsKey) {
               const [missing] = findMissingRequiredFields(imageGenStartupFields, c, savedFlags)
               if (missing) {
                 toast('请先填写生图服务的 API Key。', 'err')
@@ -153,8 +154,10 @@ function ImageGen({ st, draft, setDraft, toast, reload, go, triggerFieldSpotligh
             }}
           />
         </Row>
-        {!supported && !community && keyRow}
-        {community ? (
+        {!supported && needsKey && keyRow}
+        {script ? (
+          <p className="ab-note">请在「自定义服务」中配置 image.mjs 并保存供应商。脚本失败时不会调用备用接口。</p>
+        ) : !needsKey ? (
           <p className="ab-note">
             使用所选插件的连接和模型配置。服务不可用时停止生成，不转交其他接口。
           </p>
@@ -204,11 +207,11 @@ function ImageGen({ st, draft, setDraft, toast, reload, go, triggerFieldSpotligh
             />
           </div>
         )}
-        <div className="ab-muted ab-small">
+        {!script && <div className="ab-muted ab-small">
           测试会实际生成图片，可能消耗额度；使用当前页面配置，不自动切换或发送到聊天。
-        </div>
-        {(supported || community) && testButton('')}
-        {!community && (
+        </div>}
+        {(supported || (!needsKey && (!script || st.config?.imageGen?.provider === 'script'))) && testButton('')}
+        {needsKey && (
           <>
             <Row
               label="生图失败自动切换"

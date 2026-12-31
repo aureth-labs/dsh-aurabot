@@ -91,7 +91,7 @@ function Song({ st, draft: rootDraft, setDraft: saveDraft, toast, go }) {
     if (!busy) return
     const t = window.setInterval(load, 3000)
     return () => clearInterval(t)
-  }, [songRunning, s && s.install?.running, s && Boolean(s.current), s && s.queue?.length])
+  }, [songRunning, saved.provider, s && s.install?.running, s && Boolean(s.current), s && s.queue?.length])
   if (!s && loading) return <Empty icon="⏳" text="加载中…" />
   const status = s || FALLBACK_SONG_STATUS
   const search = async () => {

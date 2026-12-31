@@ -60,7 +60,7 @@ function setup(t, { beforeDraw, ownerOnly = true, rank = 1 } = {}) {
     },
     voice: { enabled: false },
     merge: { enabled: true, groupWaitSec: 0.02, groupMaxSec: 0.04 },
-    imageGen: { enabled: true, ownerOnly },
+    imageGen: { enabled: true, ownerOnly, provider: 'script' },
   })
   let hub,
     buildImage,

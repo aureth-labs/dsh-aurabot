@@ -389,7 +389,7 @@ export function registerV1Migration({
       }, undefined)
       for (const file of files) {
         await step('本地脚本「' + file.slot + '」', () => {
-          if (!local || local.active(file.slot)) {
+          if (!local || local.exists(file.slot)) {
             task?.issues.push('本地脚本「' + file.slot + '」未导入，服务不可用或位置已被占用。')
             return
           }

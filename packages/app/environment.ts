@@ -194,7 +194,7 @@ export function createEnvironment(ctx, {
       ...new Set([...Object.keys(before.modules), ...Object.keys(cfg.modules)]),
     ].filter((id) => JSON.stringify(before.modules[id]) !== JSON.stringify(cfg.modules[id]))
     if (app.mods && (globalChange || moduleChanges.length)) app.mods.stopDisabled()
-    if (app.mods && JSON.stringify(before.local) !== JSON.stringify(cfg.local)) refreshLocalServices()
+    if (app.mods) refreshLocalServices()
     app.mods?.emit('config', cfg, before)
 
     if (app.mods && before !== cfg) {

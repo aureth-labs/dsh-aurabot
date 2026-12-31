@@ -69,6 +69,30 @@ function setup(t, patch = {}, canRender) {
 
 const segmentsOf = (calls) => calls.flatMap((c) => (c.params && c.params.message) || [])
 
+test('#819 #837 模型回复、工具正文和带消息框的工具回复保留提醒和明确引用的 HTML 标签', async (t) => {
+  const { hub, calls } = setup(t, { voice: { enabled: false }, stickers: { enabled: false } })
+  const room = 'private:1#qq/adapter-onebot'
+  for (const [input, expected] of [
+    ['注意：明天记得带伞。', '注意：明天记得带伞。'],
+    ['`</div>`', '</div>'],
+    ['`</p>`', '</p>'],
+    ['示例：`<section>` 和 `</section>`', '示例：<section> 和 </section>'],
+    ['普通正文</div>', '普通正文'],
+    ['正文`<acp>`', '正文'],
+    ['正文`<tool_call>`', '正文'],
+    ['正文`<state>内部状态</state>`', '正文'],
+    ['`<acp tokens="1">m1</acp>`', ''],
+  ]) {
+    for (const mode of ['model', 'plain', 'wrapped']) {
+      const body = mode === 'plain' ? input : '<message>' + input + '</message>'
+      const start = calls.length
+      await hub.deliver(room, body, { modelReply: mode === 'model' })
+      const sent = segmentsOf(calls.slice(start)).map(s => s.data.text)
+      assert.deepEqual(sent, expected ? [expected] : [], mode + ' ' + input)
+    }
+  }
+})
+
 test('群里替人传话时只提及模型指定的对象，不引用或提醒请求者', async (t) => {
   const s = setup(t, { persona: { current: 'xiaohui' }, voice: { enabled: false } })
   const room = 'group:9#qq/adapter-onebot'

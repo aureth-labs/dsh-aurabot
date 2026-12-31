@@ -44,6 +44,7 @@ type DecideRoundOptions = Partial<
     | 'persona'
     | 'constraintRulesText'
     | 'observations'
+    | 'alreadyDone'
     | 'selfState'
     | 'skillIndex'
     | 'backgroundHistory'
@@ -99,6 +100,7 @@ export function createPlanner({
       persona = {},
       constraintRulesText = '',
       observations = [],
+      alreadyDone = undefined,
       selfState = '',
       skillIndex = '',
       backgroundHistory = '',
@@ -141,6 +143,14 @@ export function createPlanner({
           maxOutputTokens: budgetOf('intentMaxOutputTokens', DEFAULT_BUDGETS.intentMaxOutputTokens),
         })
         const parsed = parseIntents(raw, { observations: assembled.keptObservations })
+        if (alreadyDone) {
+          const count = parsed.candidates.length
+          parsed.candidates = parsed.candidates.filter(candidate => !alreadyDone(candidate.title, candidate.evidence))
+          if (count > parsed.candidates.length) {
+            parsed.deadReasons.push('近期已办，未引用新的观察')
+            if (!parsed.candidates.length) out.outcome = 'skipped-completed'
+          }
+        }
         out.candidates = parsed.candidates
         out.deadReasons = parsed.deadReasons
         await logLine.append('intent', round, {

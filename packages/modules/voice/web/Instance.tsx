@@ -6,7 +6,7 @@ import { getPath, setPath } from '../../../../client/core/ui/format.ts'
 import { post } from '../../../../client/core/api/api.ts'
 import { voiceEngines } from '../../../../src/core/config/shape/voice-instance.ts'
 
-export function VoiceInstance({ instance, config, onChange, running, runtimeHint = '', toast, scriptActive = false }) {
+export function VoiceInstance({ instance, config, onChange, running, runtimeHint = '', toast }) {
   const [text, setText] = useState('你好，这是我的声音。')
   const [src, setSrc] = useState('')
   const [start, setStart] = useState(0)
@@ -36,11 +36,11 @@ export function VoiceInstance({ instance, config, onChange, running, runtimeHint
     }
   }
   return <>
-    {scriptActive && <ScriptVoiceCheck />}
     <Row label="选择供应商">
       <Select ariaLabel="选择供应商" options={voiceEngines} value={engine.value}
-        onChange={value => onChange(setPath(config, 'engine', value))} />
+        disabled={busy} onChange={value => { setSrc(''); onChange(setPath(config, 'engine', value)) }} />
     </Row>
+    {engine.value === 'script' && <ScriptVoiceCheck />}
     {engine.fields.map(([path, label, kind]) => {
       const value = getPath(config, path)
       const change = value => onChange(setPath(config, path, value))
@@ -59,7 +59,7 @@ export function VoiceInstance({ instance, config, onChange, running, runtimeHint
     <Row className="ab-voice-preview-row" label="试听" hint={previewBlocked || '试听只验证合成。QQ 发送还需转码并取得回执，部分音频格式需要 FFmpeg。'}>
       <div className="voice-preview-input">
         <FieldControl className="ab-input wide" aria-label="试听文字" value={text} onChange={event => setText(event.target.value)} />
-        <Btn small disabled={!!previewBlocked || busy || !text.trim()} onClick={preview}>{busy ? '正在生成…' : scriptActive ? '试听供应商' : '播放试听'}</Btn>
+        <Btn small disabled={!!previewBlocked || busy || !text.trim()} onClick={preview}>{busy ? '正在生成…' : '播放试听'}</Btn>
       </div>
     </Row>
     {src && <VoicePreview src={src} start={start} />}

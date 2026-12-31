@@ -6,6 +6,7 @@ import { displayNameKey } from '../canvas.ts'
 import { pluginTab } from '../nav.ts'
 import { useState } from './react.ts'
 import { Btn, Select } from './ui.ts'
+import { scriptSelected } from '../../../src/core/config/shape/local.ts'
 import { ScriptTakeover, scriptSlots, useLocalScripts } from './script-takeover.ts'
 import { post } from '../api/api.ts'
 
@@ -76,7 +77,9 @@ export function PluginControls({
     }
   }
   const slot = scriptSlots[mod.id]
-  const scripts = useLocalScripts(Boolean(slot), st.config?.local)
+  const selected = Boolean(slot && st.config && scriptSelected(st.config, slot, instance))
+  const scripts = useLocalScripts(selected, st.config?.local)
+  const script = scripts.find((item) => item.slot === slot)
   const actions = canvas.pluginActions({ ...mod, instance })
   const toggle = async () => {
     setBusy(true)
@@ -156,7 +159,7 @@ export function PluginControls({
           onClick={probe}
         />
       )}
-      <ScriptTakeover script={scripts.find((item) => item.slot === slot)} />
+      {selected && script && <ScriptTakeover script={{ ...script, enabled: true, active: script.exists }} />}
       {(!mod.locked || instance) && <ActionIcon icon="power" aria-pressed={actions.on}
         label={actions.on ? '停用插件' : '启用插件'} disabled={busy || canvas.busy} onClick={toggle}
         title={actions.on ? undefined : actions.frozen ? '所属分组启用后运行'

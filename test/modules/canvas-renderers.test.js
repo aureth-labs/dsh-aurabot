@@ -153,8 +153,8 @@ test('内置语音可多开，真实注册随分组回收，服务调用沿用�
   for (const row of tree.instances) if (row.instance) row.groupId = game.id
   const cfg = {
     modules: { voice: { enabled: true }, caller: { enabled: true }, bridge: { enabled: true } },
-    ext: { voice: { instances: [{ id: 'game' }] }, caller: { instances: [{ id: 'game' }] } },
-    voice: { enabled: true },
+    ext: { voice: { instances: [{ id: 'game', config: { engine: 'script' } }] }, caller: { instances: [{ id: 'game' }] } },
+    voice: { enabled: true, engine: 'script' },
   }
   const observations = {}, calls = [], warnings = []
   const modules = createModules({
@@ -163,7 +163,7 @@ test('内置语音可多开，真实注册随分组回收，服务调用沿用�
     version: 'test',
     initialServices: {
       'local-scripts': {
-        active: slot => slot === 'tts',
+        exists: slot => slot === 'tts',
         call: (slot, { text }) => {
           calls.push([slot, text])
           return file

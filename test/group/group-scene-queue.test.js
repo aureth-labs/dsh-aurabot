@@ -95,6 +95,17 @@ function harness(t, { read, submit, history = [], mustMaxPerHour = 1 } = {}) {
   return { say, tick, messages, pending, calls, groups, rows, prompt: prompt.groupPrompt, errors, recall: queue.recall }
 }
 
+test('主动插话提交后沉默，下一场景仍可插话，不提前消耗配额和冷却', async (t) => {
+  const { say, tick, calls, groups, errors } = harness(t)
+  for (const sceneId of ['one', 'two']) {
+    say(sceneId, '甲', '大家吃了吗', { sceneId, mode: 'interject', wake: false })
+    await tick(100)
+  }
+  assert.deepEqual(errors, [])
+  assert.equal(calls.length, 2)
+  assert.equal(groups.groupInterjects.has(chat.chatId), false)
+})
+
 test('同批多人各自等到说完，同人补充可缩短自己的等待，整批有上限', async (t) => {
   const { say, tick, pending, calls } = harness(t)
   say('1', '甲', '开头', { waitMs: 14000 })

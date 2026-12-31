@@ -31,12 +31,12 @@ export const TABS: TabDef[] = [
     label: '生成视频',
     flagFn: (cfg) => {
       const v = cfg.video || {}
-      const p = v.provider || 'local'
-      return p === 'local'
+      const p = v.provider
+      return p === 'script'
         ? Boolean(cfg.local && cfg.local.video)
         : p === 'minimax'
           ? Boolean(v.minimax && v.minimax.apiKeySet)
-          : Boolean(v.custom && v.custom.createUrl && v.custom.queryUrl)
+          : p === 'custom' && Boolean(v.custom && v.custom.createUrl && v.custom.queryUrl)
     },
   },
   {

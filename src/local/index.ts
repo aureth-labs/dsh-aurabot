@@ -16,6 +16,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dataDir } from '../core/store/index.ts'
+import { scriptSelected } from '../core/config/shape/local.ts'
 import { selfName } from '../persona/personas.ts'
 import { checkScriptVoice, ScriptVoiceError } from './tts.ts'
 import { redact } from '../core/support/log/redact.ts'
@@ -93,7 +94,9 @@ export function createLocal({ getConfig, log }) {
     for (const listener of listeners) listener()
   }
   const stat = (slot: string) => lstatSync(pathOf(slot), { throwIfNoEntry: false, bigint: true })
-  const active = (slot: string) => definitions.has(slot) && stat(slot)?.isFile() === true
+  const exists = (slot: string) => definitions.has(slot) && stat(slot)?.isFile() === true
+  const selected = (slot: string) => scriptSelected(getConfig(), slot)
+  const active = (slot: string) => selected(slot) && exists(slot)
   const hash = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
   const fingerprints = new Map<string, { revision: string; hash: string }>()
   function digest(slot: string) {
@@ -183,7 +186,14 @@ export function createLocal({ getConfig, log }) {
   }
   const supportsImage = async () => (await referenceLimit()) > 0
 
-  async function call(slot, args) {
+  // 重新检查已保存的供应商，防止旧服务引用在切换后继续调用脚本。
+  async function call(slot: string, args: object, instance?: string) {
+    if (!scriptSelected(getConfig(), slot, instance))
+      throw Error('本地脚本未启用，请在对应服务中选择「自定义本地脚本」并保存')
+    return run(slot, args)
+  }
+
+  async function run(slot, args) {
     const spec = definitions.get(slot)
     const t = Date.now()
 
@@ -260,7 +270,7 @@ export function createLocal({ getConfig, log }) {
       ok: true,
       created: true,
       path: dest,
-      message: '模板放好了，照里面的注释改，或者让 DSH 帮你改',
+      message: '模板已生成。配置完成后，请在对应服务里选择「自定义本地脚本」',
     }
   }
 
@@ -278,18 +288,24 @@ export function createLocal({ getConfig, log }) {
   }
 
   function status() {
-    return [...definitions].map(([slot, s]) => ({
-      slot,
-      digest: digest(slot),
-      title: s.title,
-      file: s.file,
-      path: pathOf(slot),
-      exists: active(slot),
-      enabled: active(slot),
-      active: active(slot),
-      last: last[slot] || null,
-      prompt: promptFor(slot),
-    }))
+    const instances = getConfig().ext?.voice?.instances
+    const secondary = Array.isArray(instances) && instances.some(row => row?.config?.engine === 'script')
+    return [...definitions].map(([slot, s]) => {
+      const installed = exists(slot)
+      const enabled = selected(slot) || (slot === 'tts' && secondary)
+      return {
+        slot,
+        digest: digest(slot),
+        title: s.title,
+        file: s.file,
+        path: pathOf(slot),
+        exists: installed,
+        enabled,
+        active: enabled && installed,
+        last: last[slot] || null,
+        prompt: promptFor(slot),
+      }
+    })
   }
 
   return {
@@ -298,8 +314,10 @@ export function createLocal({ getConfig, log }) {
     remove,
     digest,
     has: (id) => definitions.has(id),
+    exists,
     active,
     call,
+    test: run,
     supportsImage,
     referenceLimit,
     template,

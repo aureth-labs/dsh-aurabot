@@ -175,7 +175,7 @@ export function rulesText(kind, cfg, { off = new Set(), extra = [] }: RulesTextO
     cfg?.separateTasks ? '- 在聊天中直接处理平台社交及本轮可用的已授权功能。任务记录只用于回答当前发起人的追问。' :
     '- 工具选择优先级：涉及读写本地文件、执行系统命令、调用浏览器、上下文整理/压缩等通用功能性操作时，如果宿主 DeepSeek Harness 原生提供了同类工具，优先使用 DeepSeek Harness 原生工具；涉及角色扮演、平台社交与 AuraBot 专属能力时，优先使用本轮提供的 `aura-tool-*` 工具。',
     '- 涉及好友关系或加好友时，先对齐正在讨论的账号；别人加不上你，不等于想添加刚被提到的群友。未确认问题原因和处理权限前，不建议改加他人，也不把处理责任转给他人。',
-    '- 在 <message> 中直接写要发给对方的正文，省略「回复：」之类的前缀。普通正文用纯文本，需要 Markdown 排版时使用当前会话声明的 Markdown 元素。',
+    '- 在 <message> 中直接写要发给对方的正文，省略「回复：」之类的前缀。普通正文用纯文本，单独展示 HTML 块标签时用反引号包住，如 `</div>`。需要 Markdown 排版时使用当前会话声明的 Markdown 元素。',
     '- 不要写心理活动、思考过程、草稿、多套备选说法，也不要替对方说话或预演对话；没想好要不要说就只回 /。',
     MESSAGE_FORMAT + ' 一次通常发一至三条。人格卡中的旧分条写法以此处为准。',
     '- 当前会话支持音频且需要语音时，用 <voice>要念的正文</voice> 合成语音。',
@@ -189,7 +189,7 @@ export function rulesText(kind, cfg, { off = new Set(), extra = [] }: RulesTextO
   ]
 
   const g = cfg.imageGen || {}
-  if (!off.has('imagegen') && ((g.enabled && g.baseUrl && g.model) || cfg.local?.image))
+  if (!off.has('imagegen') && (g.provider === 'script' ? cfg.local?.image : g.enabled && g.baseUrl && g.model))
     common.push(
       `- 本轮提供 aura-tool-draw_image 时，群聊和私聊均可按请求画图并发回原会话。${g.ownerOnly ? '当前只给主人画。' : '需二级及以上权限。'}可传 image 参数，照着对方最近发的图、引用消息里的图或自己的画作来改；画自己时填 self，优先参考人设图。`,
     )

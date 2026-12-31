@@ -56,6 +56,16 @@ test('空白 / 纯标点 / 只有沉默标记：不发', () => {
   }
 })
 
+test('#819 正文提醒可以发送，思考、中间稿及混合草稿继续拦截', () => {
+  for (const text of ['注意：明天记得带伞。', '行程如下\n注意: 请提前十分钟到场。', 'Note: Bring an umbrella.']) {
+    assert.equal(guardOutgoing(text, { source: 'message' }).text, text)
+    for (const source of ['interim', 'reasoning']) assert.equal(guardOutgoing(text, { source }).ok, false)
+  }
+  for (const text of ['注意：我应该先回复用户。', '注意：保持沉默', '注意：明天带伞\n自检：不够亲切',
+    'Note: The user wants a warmer answer', '草稿：先问候一下。', '思考：如何回复？'])
+    assert.equal(guardOutgoing(text).ok, false, text)
+})
+
 test('草稿标记：整条不发', () => {
   const r = guardOutgoing('Reply: 今天有点累，先睡')
   assert.equal(r.ok, false)

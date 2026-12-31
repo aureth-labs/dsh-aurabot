@@ -10,7 +10,6 @@ import styles from './panel.css'
 
 function Voice({ st, draft, setDraft, toast, reload, go, extensions = [], runtimeHint = '' }) {
   const f = useField(draft, setDraft)
-  const scriptActive = st.voice?.scriptActive
   const voiceDirty =
     Boolean(st && st.config) && JSON.stringify(draft.voice) !== JSON.stringify(st.config.voice)
   const [txt, setTxt] = useState(
@@ -68,6 +67,7 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [], runtim
       label: 'MiniMax 语音',
       desc: '在线，音色多，支持自定义音色和情绪',
     },
+    { value: 'script', label: '自定义本地脚本', desc: '使用自定义服务中的 tts.mjs' },
     { value: 'windows', label: 'Windows 自带', desc: '离线可用，机械感重一些' },
     ...extensions.map((m) => ({
       value: 'ext:' + m.id,
@@ -87,16 +87,15 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [], runtim
       <Card
         title="说话（文字转语音）"
         right={f.sw('voice.enabled', { title: '允许发送语音' })}
-        desc={scriptActive ? '下方的供应商设置和试听不会改变当前的聊天语音。' : '选择供应商并调整音色。保存后，新的设置将用于聊天。'}
+        desc="试听使用当前选择的供应商，保存后应用到聊天。"
       >
-        {voiceDirty && !scriptActive ? <div className="ab-note">有未保存的改动，聊天仍使用之前的声音。</div> : null}
+        {voiceDirty ? <div className="ab-note">有未保存的改动，聊天仍使用之前的声音。</div> : null}
         {st.voice?.lastFailure && (
           <div className="ab-note warn" role="status">
             最近一次异常 · {new Date(st.voice.lastFailure.at).toLocaleTimeString()} · {st.voice.lastFailure.message}
             {' '}<Btn small onClick={() => go('logs')}>查看日志</Btn>
           </div>
         )}
-        {scriptActive && <ScriptVoiceCheck />}
         <Row label="选择供应商">
           <BoundField
             path="voice.engine"
@@ -109,8 +108,10 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [], runtim
             <Select
               ariaLabel="选择供应商"
               value={activeValue}
+              disabled={busy}
               options={providerOptions}
               onChange={(v) => {
+                setSrc('')
                 if (v.startsWith('ext:')) {
                   setSelectedExt(v)
                   return
@@ -134,7 +135,7 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [], runtim
               embedded
             />
           </div>
-        ) : fieldServiceId && fieldServiceId !== 'windows' ? (
+        ) : fieldServiceId === 'script' ? <ScriptVoiceCheck /> : fieldServiceId && fieldServiceId !== 'windows' ? (
           <div className="ab-voice-service" style={{ marginTop: 10 }}>
             <VoiceServiceFields
               id={fieldServiceId}
@@ -178,7 +179,7 @@ function Voice({ st, draft, setDraft, toast, reload, go, extensions = [], runtim
                 }
               }}
             >
-              {busy ? '正在生成…' : scriptActive ? '试听供应商' : '播放试听'}
+              {busy ? '正在生成…' : '播放试听'}
             </Btn>
           </div>
         </Row>

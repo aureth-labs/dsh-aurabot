@@ -63,7 +63,10 @@ export function registerImageRoutes(ctx, providers) {
       }
       c.enabled = true
       c.fallbackEnabled = false
-      const test = createImageGen({ providers, getConfig: () => config, log: ctx.logger })
+      const test = createImageGen({
+        providers, getConfig: () => config, log: ctx.logger,
+        local: c.provider === 'script' ? ctx.get('local-scripts') : undefined,
+      })
       const start = Date.now()
       try {
         await test.generate('一只蓝色小鱼的简洁插画')

@@ -129,9 +129,9 @@ export function createSongStudio({
       separatorModel: separatorReady(p.separatorModels, cfg().separatorModel),
     }
 
-    const localSong = Boolean(local?.active('song'))
-    const external = Boolean(renderer()?.render)
-    const localReady = localSong || (Object.values(parts).every(Boolean) && voices.length > 0)
+    const localSong = cfg().provider === 'script'
+    const external = !localSong && Boolean(renderer()?.render)
+    const localReady = localSong ? Boolean(local?.active('song')) : Object.values(parts).every(Boolean) && voices.length > 0
     return {
       enabled: cfg().enabled,
       ready: external || localReady,
@@ -152,7 +152,7 @@ export function createSongStudio({
       })),
       history: history.slice(0, 10),
       message: localSong
-        ? '本地脚本已接管翻唱'
+        ? (localReady ? '本地脚本已接管翻唱' : '请在「自定义服务」中生成并配置 song-convert.mjs')
         : external
           ? '制作服务已就绪'
           : !voices.length
@@ -315,7 +315,7 @@ export function createSongStudio({
           throw new SongDeliveryError('接收账号或点歌权限已变更')
       }
       check()
-      const provider = local?.active('song') ? null : renderer()
+      const provider = cfg().provider === 'script' ? null : renderer()
       const r = provider?.render
         ? await provider.render(
             {
@@ -481,7 +481,8 @@ export function createSongStudio({
   return {
     status,
     configured() {
-      if (local?.active('song') || renderer()?.render) return true
+      if (cfg().provider === 'script') return Boolean(local?.active('song'))
+      if (renderer()?.render) return true
       const p = P()
       const env = probeEnv(p)
       return (

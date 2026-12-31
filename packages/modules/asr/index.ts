@@ -105,7 +105,8 @@ export function apply(ctx: PluginContext) {
   }
   return {
     ...asr,
-    checkService: service.active,
+    checkService: () => service.active() && (ctx.root.config.voice.asrApi?.provider !== 'script' ||
+      Boolean(ctx.get<any>('local-scripts')?.active('asr'))),
     async testService() {
       const result = await service.recognize({
         read: async () => readFileSync(probePath(ROOT, 'data/assets/service-probe.wav')),

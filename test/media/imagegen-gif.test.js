@@ -86,7 +86,7 @@ test('未开启、其他接法、非法格式都在请求前拒绝', async () =>
   for (const extra of [{ allowGif: false }, { provider: 'custom' }, { provider: 'codex' }])
     await assert.rejects(generator(extra, fetchImpl).generate('猫', { format: 'gif' }))
   await assert.rejects(
-    generator({}, fetchImpl, { local: { active: () => true } }).generate('猫', { format: 'gif' }),
+    generator({ provider: 'script' }, fetchImpl, { local: { active: () => true } }).generate('猫', { format: 'gif' }),
   )
   await assert.rejects(generator({}, fetchImpl).generate('猫', { format: 'video' }), /只支持/)
   assert.equal(calls, 0)

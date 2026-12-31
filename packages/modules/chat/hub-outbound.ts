@@ -10,6 +10,7 @@ import { createOutbox } from './delivery/outbox.ts'
 import { createNoticeHandler } from './events/notices.ts'
 
 export function createHubOutbound({
+  groupInterjects,
   injectedOutbox, scopeDir, log, services, scope, instance, instanceUuid, botOf, pnow, getConfig,
   store, hooks, saidElsewhere, proactiveLogAt, cleaningFor, userName, isDisposed, faces,
   noticesFor, deliveryLifetime, stickers, tts, outputScope, outputSources, groupChatAllowed,
@@ -81,6 +82,7 @@ export function createHubOutbound({
   const lastSpeaker = new Map()
 
   const outbound = createOutbound({
+    groupInterjects,
     signal: deliveryLifetime.signal,
     getConfig,
     log,

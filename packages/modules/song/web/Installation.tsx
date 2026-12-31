@@ -186,15 +186,23 @@ function PartRow({ name, description, ready, pending = '待安装' }) {
 }
 
 export function SongInstallation({ f, status, load, draft, setDraft, saved, toast, st }) {
+  const script = draft.song.provider === 'script'
+  const changed = (draft.song.provider || 'auto') !== (saved.provider || 'auto')
   return (
     <Card
       title="翻唱"
       right={f.sw('song.enabled')}
-      desc="让ta用自己的声音唱歌：点歌 → 从网易云下载 → 分离人声和伴奏 → 用 RVC 换成ta的声音 → 混音 → 发语音条。支持语音的平台可以直接点歌。开启插件指令后，也可使用 /sing 歌名。"
+      desc={script ? '脚本可接收分离后的人声或完整原曲，无需安装整套内置环境。' : '让ta用自己的声音唱歌：点歌 → 从网易云下载 → 分离人声和伴奏 → 用 RVC 换成ta的声音 → 混音 → 发语音条。支持语音的平台可以直接点歌。开启插件指令后，也可使用 /sing 歌名。'}
     >
-      <div className={cx('ab-note', status.ready ? '' : 'warn')}>
+      <Row label="选择供应商" hint={script ? '请在「自定义服务」中生成并配置 song-convert.mjs。' : ''}>
+        <Select value={draft.song.provider || 'auto'} options={[
+          { value: 'auto', label: '自动（插件或内置服务）' },
+          { value: 'script', label: '自定义本地脚本' },
+        ]} onChange={value => setDraft(setPath(draft, 'song.provider', value))} />
+      </Row>
+      <div className={cx('ab-note', changed || status.ready ? '' : 'warn')}>
         <div className="ab-flex" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <span>{status.message}</span>
+          <span>{changed ? '保存后切换翻唱服务。' : status.message}</span>
           {status.offline ? (
             <Btn small kind="ghost" onClick={load}>
               重新检测
@@ -202,6 +210,7 @@ export function SongInstallation({ f, status, load, draft, setDraft, saved, toas
           ) : null}
         </div>
       </div>
+      {(!script || status.install?.running) && <>
       <ul className="ab-song-parts" aria-label="安装部件">
         {SONG_PARTS.map(([key, name, description]) => (
           <PartRow
@@ -333,6 +342,7 @@ export function SongInstallation({ f, status, load, draft, setDraft, saved, toas
           </div>
         </div>
       ) : null}
+      </>}
     </Card>
   )
 }

@@ -68,7 +68,7 @@ test(
     const input = join(data, 'song.wav')
     put(input, 'input')
     const cfg = normalize({
-        song: { enabled: true, root, separatorModel: 'test.onnx', keepWork: false },
+        song: { enabled: true, provider: 'script', root, separatorModel: 'test.onnx', keepWork: false },
       }),
       sent = [],
       notices = [],

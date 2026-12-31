@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { formatLocalDateTime } from '../../../../../src/core/support/time/local-clock.ts'
 import { targetOfRoom } from '../../../../../src/core/bot/room.ts'
 import { isOwnerRoom, isSandboxRoom } from '../../../../../src/core/config/owners.ts'
 import { boundPersona } from '../../../../../src/persona/bindings.ts'
@@ -46,6 +47,25 @@ export function ticketEvidence(window: ReturnType<typeof observationWindows>[num
     signature: digest(selected.map(row => row.key)),
     target: targetOfRoom(window.room) ?? undefined,
     rows: selected.map(({ at, source, text }) =>
-      ({ at: new Date(at).toISOString(), source, text: String(text).slice(0, 300) })),
+      ({ at: formatLocalDateTime(at), source, text: String(text).slice(0, 300) })),
+  }
+}
+
+// 账本只保存作用域和证据摘要，不重复保存聊天原文。旧账本缺少作用域时不猜测来源。
+export function completionHistory(window: ReturnType<typeof observationWindows>[number], book, now = Date.now()) {
+  const scope = digest([window.room, window.scopeId])
+  const recent = book.list().filter(task => task.status === 'done' && task.planScope === scope &&
+    task.updatedAt >= now - 86400_000)
+  const key = (title: string) => title.slice(0, 80).normalize('NFKC').toLowerCase().replace(/[\s，。！？、：；,.!?:;]+/gu, '')
+  return {
+    scope,
+    titles: recent.slice(-8).map(task => task.title),
+    includes(title: string, ids: string[]) {
+      const selected = new Set(ids)
+      const latest = Math.max(...window.rows.filter(row => selected.has(row.id)).map(row => row.at))
+      const signature = ticketEvidence(window, ids)?.signature
+      return recent.some(task => key(task.title) === key(title) &&
+        (task.evidenceSignature === signature || latest <= task.updatedAt))
+    },
   }
 }

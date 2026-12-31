@@ -2,7 +2,7 @@ import React from '../../../core/ui/react.ts'
 import { useState, useEffect } from '../../../core/ui/react.ts'
 import { get, post } from '../../../core/api/api.ts'
 import { copy } from '../../../core/ui/format.ts'
-import { Btn, Card, Empty, Row, Switch, useField } from '../../../core/ui/ui.ts'
+import { Btn, Card, Empty, Row, useField } from '../../../core/ui/ui.ts'
 import { ScriptTakeover } from '../../../core/ui/script-takeover.ts'
 import styles from './panel.css'
 function LocalApi({ draft, setDraft, toast }) {
@@ -34,7 +34,7 @@ function LocalApi({ draft, setDraft, toast }) {
       <style>{styles}</style>
       <Card
         title="本地接口"
-        desc="把下列文件放入脚本目录即可启用对应服务。可以自行编辑模板，也可以使用社区插件提供的脚本。移除文件后，框架恢复使用其他可用服务。"
+        desc="生成或导入脚本后，在对应服务中选择「自定义本地脚本」并保存。单独测试不会更改供应商，切回其他供应商也会保留文件。"
       >
         <div className="ab-flex">
           <code className="ab-small ab-script-directory">{st ? st.dir : '…'}</code>
@@ -54,20 +54,13 @@ function LocalApi({ draft, setDraft, toast }) {
           <Card
             key={x.slot}
             title={x.title + '（' + x.file + '）'}
-            right={
-              <Switch
-                on={x.active}
-                label={x.title}
-                disabled={!!busy}
-                onChange={(on) => (on ? act('/local/template', x.slot, 't') : setDeleting(x))}
-              />
-            }
+            right={<span className="ab-small">{x.active ? '已启用' : x.enabled ? '缺少脚本' : x.exists ? '未启用' : '未创建'}</span>}
           >
             <div className="ab-flex" style={{ marginBottom: 8 }}>
-              {x.active ? (
+              {x.exists ? (
                 <ScriptTakeover script={x} />
               ) : (
-                <span className="ab-muted">尚未安装脚本</span>
+                <span className="ab-muted">{x.enabled ? '已选择脚本，需补齐文件或切换供应商' : '可生成模板或自行放入脚本文件'}</span>
               )}
               {x.last && (
                 <span className="ab-small">
@@ -76,7 +69,7 @@ function LocalApi({ draft, setDraft, toast }) {
               )}
             </div>
             <div className="ab-flex">
-              {x.active ? (
+              {x.exists ? (
                 <Btn small disabled={!!busy} onClick={() => setDeleting(x)}>
                   删除此自定义脚本
                 </Btn>
@@ -88,12 +81,12 @@ function LocalApi({ draft, setDraft, toast }) {
               <Btn small onClick={() => copy(x.prompt, toast)}>
                 复制给 DSH 的话
               </Btn>
-              {x.active && (x.slot === 'tts' || x.slot === 'image') && (
+              {x.exists && (x.slot === 'tts' || x.slot === 'image') && (
                 <Btn small disabled={!!busy} onClick={() => act('/local/test', x.slot, 'x')}>
                   {busy === x.slot + 'x' ? '正在试…' : x.slot === 'tts' ? '测试合成' : '试一下'}
                 </Btn>
               )}
-              {x.active && x.slot === 'tts' && (
+              {x.exists && x.slot === 'tts' && (
                 <Btn small disabled={!!busy} onClick={() => act('/local/test', x.slot, 'q', { qq: true })}>
                   {busy === x.slot + 'q' ? '测试中…' : '测试 QQ 编码'}
                 </Btn>
@@ -101,7 +94,7 @@ function LocalApi({ draft, setDraft, toast }) {
             </div>
             {deleting?.slot === x.slot && (
               <div role="alert" className="ab-flex">
-                <span>注意：删除可能导致此服务功能丢失。将删除 {x.file}。</span>
+                <span>确定删除 {x.file}？已选择此脚本的服务将不可用，其他供应商不会自动接管。</span>
                 <Btn small onClick={() => setDeleting(null)}>
                   取消
                 </Btn>

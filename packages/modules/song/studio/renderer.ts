@@ -22,6 +22,11 @@ export function createSongRenderer({
   cfg, noVocals, signal, P, run, log, local, work, probeEnv, readPcmInjected,
   readPcm, ffprobeDuration, status, meanVolume, markNoVocals, probeF0,
 }) {
+  const useScript = () => {
+    if (cfg().provider !== 'script') return false
+    if (!local?.active('song')) throw Error('请在「自定义服务」中生成并配置 song-convert.mjs')
+    return true
+  }
   const pyEnv = () => {
     const p = P()
     return {
@@ -111,7 +116,7 @@ export function createSongRenderer({
   async function convert(vocals, dir, voice, pitch, jobOptions = {}) {
     const p = P()
     const out = join(dir, 'vocals_rvc.wav')
-    if (local?.active('song')) {
+    if (useScript()) {
       const r = await local.call('song', {
         input: vocals,
         output: out,
@@ -162,7 +167,7 @@ export function createSongRenderer({
     if (!existsSync(input)) throw new Error('要变声的音频不存在')
     const p = P()
     const voices = listVoices(p.models)
-    if (!voices.length && !local?.active('song'))
+    if (!voices.length && !useScript())
       throw new Error('翻唱里还没有导入音色模型：面板「翻唱」页导入 .pth / zip')
     const v =
       (voice ? voices.find((x) => x.id === voice) : voices.find((x) => x.id === cfg().voice)) ||
@@ -170,7 +175,7 @@ export function createSongRenderer({
     const dir = outDir || join(work(), 'speech-rvc')
     mkdirSync(dir, { recursive: true })
     let source = input
-    if (!local?.active('song')) {
+    if (!useScript()) {
       if (
         !probeEnv(p).python ||
         !existsSync(join(p.applio, 'core.py')) ||
@@ -258,7 +263,7 @@ export function createSongRenderer({
     const voice =
       listVoices(P().models).find((v) => v.id === (job.voice || c.voice)) ||
       listVoices(P().models)[0]
-    if (!voice && !local?.active('song')) throw new Error('还没有可用的音色模型')
+    if (!voice && !useScript()) throw new Error('还没有可用的音色模型')
 
     const manual = Number.isFinite(Number(job.pitch))
     const auto = !manual && c.autoPitch !== false
@@ -272,7 +277,7 @@ export function createSongRenderer({
     const song = job.file || (await download(job, dir))
     job.sourceReady?.()
     current.title = job.title || job.query
-    const parts = local?.active('song') ? status().parts : null
+    const parts = useScript() ? status().parts : null
     if (parts && !(parts.venv && parts.separator && parts.ffmpeg && parts.separatorModel)) {
       current.stage = '使用本地脚本翻唱'
       const file = await convert(song, dir, voice, pitch, {
@@ -290,7 +295,7 @@ export function createSongRenderer({
         [
           'v3',
           job.songKey || song,
-          local?.active('song') ? 'local:' + (voice?.id || '') : voice.id,
+          useScript() ? 'local:' + (voice?.id || '') : voice.id,
           auto ? `auto:${c.selfVoice === 'male' ? 'male' : 'female'}` : pitch,
           ...clipCacheParts(job.clip, c),
           ...(job.acapella ? ['acapella'] : []),

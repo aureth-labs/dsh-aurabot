@@ -41,7 +41,7 @@ test('默认都关着；生成模板（带说明，不覆盖已有的）', () =>
   writeFileSync(r.path, '// 我改过的')
   assert.equal(local.template('tts').created, false, '已有的不覆盖')
   assert.equal(readFileSync(r.path, 'utf8'), '// 我改过的')
-  assert.equal(local.active('tts'), true, '存在脚本即接管')
+  assert.equal(local.active('tts'), false, '生成脚本不修改供应商')
   const st = local.status().find((x) => x.slot === 'tts')
   assert.equal(st.exists, true)
   assert.match(st.prompt, /README-本地接口\.md/)
@@ -50,9 +50,9 @@ test('默认都关着；生成模板（带说明，不覆盖已有的）', () =>
   assert.doesNotMatch(local.status().find(x => x.slot === 'image').prompt, /测试 QQ 编码/)
 })
 
-test('开关打开就接管；脚本改完不用重启；出错有记录', async () => {
+test('选择自定义脚本后接管；脚本改完不用重启；出错有记录', async () => {
   const local = L.createLocal({ getConfig: () => cfg, log })
-  cfg.local.tts = true
+  cfg.voice.engine = 'script'
   writeFileSync(join(local.dir(), 'a-一.wav'), buildWav(new Int16Array(2400), 24000))
   writeFileSync(local.pathOf('tts'),
     'export default ({ text, outDir }) => ({ file: outDir + "/../a-" + text + ".wav" })')
@@ -68,14 +68,14 @@ test('开关打开就接管；脚本改完不用重启；出错有记录', async
   await new Promise((r) => setTimeout(r, 30))
   writeFileSync(local.pathOf('tts'), 'export const nothing = 1')
   await assert.rejects(local.call('tts', { text: '三' }), /export default/)
-  cfg.local.tts = false
+  cfg.voice.engine = 'breeze'
 })
 
 test('根 logger 只有 child、没有 warn 时，真实错误照常抛出，日志走子 logger', async () => {
   const warns = []
   const root = { child: () => ({ info() {}, warn: (...a) => warns.push(a.join(' ')), error() {} }) }
   const local = L.createLocal({ getConfig: () => cfg, log: root })
-  cfg.local.tts = true
+  cfg.voice.engine = 'script'
   writeFileSync(local.pathOf('tts'), 'export default async () => { throw new Error("服务没开") }')
   await assert.rejects(
     local.call('tts', { text: 'x' }),
@@ -83,7 +83,7 @@ test('根 logger 只有 child、没有 warn 时，真实错误照常抛出，日
     '不能把真实错误盖成 logger 的 TypeError',
   )
   assert.match(warns.join('\n'), /语音合成.*服务没开/)
-  cfg.local.tts = false
+  cfg.voice.engine = 'breeze'
 })
 
 test('生图：脚本返回 Buffer / base64 / 文件都认；接管后不需要在线生图服务', async () => {
@@ -105,11 +105,12 @@ test('生图：脚本返回 Buffer / base64 / 文件都认；接管后不需要�
   )
   const { createImageGen } = await import('../../packages/modules/imagegen/engine.ts')
   const gen = createImageGen({ getConfig: () => cfg, log, local })
-  assert.equal(cfg.local.image, false)
+  assert.equal(gen.enabled(), false)
+  cfg.imageGen.provider = 'script'
   assert.equal(gen.enabled(), true, '没填在线服务也能画')
   cfg.imageGen.stylePrompt = '水彩'
   assert.equal(String(await gen.generate('小鱼')), '水彩，小鱼|' + cfg.imageGen.size)
-  cfg.local.image = false
+  cfg.imageGen.provider = 'openai'
 })
 
 test('翻唱报错翻译成人话；本地换声接管时不需要内置音色', async () => {
@@ -142,25 +143,63 @@ test('模型文件能读就放行，不存在的跳过', async () => {
   await studio.ensureReadable([join(d, 'a.ckpt'), join(d, 'missing.ckpt')], 1, 1)
 })
 
-test('五种脚本存在即接管，可替换模板，修改后的文件不会被旧删除请求移除', async () => {
-  const local = L.createLocal({ getConfig: () => normalize({}), log })
+test('五种脚本仅在明确选择后接管，可替换模板，修改后的文件不会被旧删除请求移除', async () => {
+  const legacy = { video: { provider: 'local' }, local: { tts: true, image: true, video: true, asr: true, song: true } }
+  const providers = {
+    tts: { voice: { engine: 'script' } },
+    image: { imageGen: { provider: 'script', enabled: true } },
+    video: { video: { provider: 'script' } },
+    asr: { voice: { asrApi: { provider: 'script' } } },
+    song: { ext: { song: { provider: 'script' } } },
+  }
+  let settings = normalize(legacy)
+  const local = L.createLocal({ getConfig: () => settings, log })
   for (const { slot } of local.status()) {
-    if (local.active(slot)) local.remove(slot, local.digest(slot))
+    settings = normalize(legacy)
+    if (local.exists(slot)) local.remove(slot, local.digest(slot))
     assert.equal(local.active(slot), false)
     local.template(slot)
-    assert.equal(local.active(slot), true)
+    assert.equal(local.exists(slot), true)
+    assert.equal(local.active(slot), false)
     const expected = slot === 'tts' ? join(local.dir(), 'ok.wav') : 'ok'
     if (slot === 'tts') writeFileSync(expected, buildWav(new Int16Array(2400), 24000))
     const source = 'export default () => ' + JSON.stringify(expected)
     const hash = local.install(slot, source)
+    assert.equal(local.active(slot), false)
+    await assert.rejects(local.call(slot, {}), /未启用/)
+    settings = normalize({ ...legacy, ...providers[slot] })
+    assert.equal(local.active(slot), true)
+    if (slot === 'image') assert.equal(settings.modules.imagegen.enabled, true)
+    const restart = L.createLocal({ getConfig: () => normalize(structuredClone(settings)), log })
+    assert.equal(restart.active(slot), true)
     assert.equal(await local.call(slot, {}), expected)
     writeFileSync(local.pathOf(slot), '// 我改过的')
     assert.equal(local.remove(slot, hash).ok, false)
     assert.throws(() => local.install(slot, source), /已有其他/)
     assert.equal(local.remove(slot, local.digest(slot)).ok, true)
     assert.equal(local.active(slot), false)
+    assert.equal(local.status().find(x => x.slot === slot).enabled, true)
   }
   assert.throws(() => local.pathOf('../config'), /未知/)
+})
+
+test('未选中的生图脚本连顶层代码也不会加载，查看状态和查询参考图能力不例外', async () => {
+  const config = normalize({ imageGen: { provider: 'openai', enabled: true, model: 'test', baseUrl: 'https://fixture.invalid' } })
+  const local = L.createLocal({ getConfig: () => config, log })
+  writeFileSync(local.pathOf('image'), 'throw Error("执行脚本顶层")')
+  try {
+    const { createImageGen } = await import('../../packages/modules/imagegen/engine.ts')
+    const gen = createImageGen({ getConfig: () => config, log, local })
+    assert.equal(local.status().find(x => x.slot === 'image').active, false)
+    assert.equal(await local.referenceLimit(), 0)
+    assert.ok(await gen.referenceLimit() > 0)
+    config.imageGen.provider = 'script'
+    await assert.rejects(gen.referenceLimit(), /执行脚本顶层/)
+    config.imageGen.provider = 'openai'
+    assert.ok(await gen.referenceLimit() > 0)
+  } finally {
+    local.remove('image', local.digest('image'))
+  }
 })
 
 test('外部直接放入和删除文件会通知服务层', async () => {
@@ -180,6 +219,7 @@ test('外部直接放入和删除文件会通知服务层', async () => {
         }
       })
     })
+  cfg.voice.asrApi.provider = 'script'
   const added = changed(true)
   writeFileSync(local.pathOf('asr'), 'export default () => "external"')
   await added

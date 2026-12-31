@@ -40,7 +40,9 @@ function fixture(t, askModel) {
     attention.dispose()
     life.abort()
   })
+  const groupInterjects = new Map()
   const start = foregroundChat({
+    groupInterjects,
     askModel,
     turnGuard: worker,
     botOf: () => bot,
@@ -60,7 +62,7 @@ function fixture(t, askModel) {
     start({
       msg,
       authority: 1,
-      groupEntry: { scene: { sceneId: 'talk' } },
+      groupEntry: { scene: { sceneId: 'talk' }, budgetPolicy: { maxPerHour: 1, cooldownSec: 0 } },
       mode,
       text,
       valid: () => valid,
@@ -70,6 +72,7 @@ function fixture(t, askModel) {
     })
   return {
     submit,
+    groupInterjects,
     attention,
     worker,
     sent,
@@ -123,6 +126,19 @@ test('工作中同一话题积压的插话合看最新一轮，点名仍逐条�
   await new Promise(setImmediate)
   assert.equal(prompts.length, 4)
   assert.equal(f.queued.length, 0)
+})
+
+test('#779 工作中的插话出队时检查已送达配额，不影响点名', async (t) => {
+  const prompts = []
+  const f = fixture(t, async q => {
+    prompts.push(JSON.parse(q.text).现在.消息)
+    return '{"action":"silent"}'
+  })
+  f.submit('排队的插话', 'interject')
+  f.groupInterjects.set('group:772#qq/one', [Date.now()])
+  f.submit('点名')
+  await t.waitFor(() => assert.deepEqual(prompts, ['点名']))
+  assert.deepEqual(f.errors, [])
 })
 
 test('前台可选择沉默，操作原样入队，撤回后丢弃未送达的草稿', async (t) => {

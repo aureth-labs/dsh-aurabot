@@ -1,5 +1,5 @@
 import { targetOfRoom } from '../../../src/core/bot/room.ts'
-import { observationScope, observationWindows, ticketEvidence } from './impl/observe/evidence.ts'
+import { completionHistory, observationScope, observationWindows, ticketEvidence } from './impl/observe/evidence.ts'
 import { registerRevisits } from './revisit.ts'
 import { careSuggestion } from './impl/plan/upcoming.ts'
 import { join } from 'node:path'
@@ -161,7 +161,11 @@ export function apply(ctx, config) {
     if (!snapshot || snapshot.signature !== ref.signature ||
         readJsonSafe(own('waiting-observations.json'), []).includes(ref.signature)) return
     ticket.constraintRulesText = rulesTextOf(rules)
+    const history = completionHistory(source, getBook())
+    if (history.includes(ticket.intent, ticket.evidence)) return
     return {
+      scope: history.scope,
+      reference: ref,
       resolveEvidence: () => current() ? snapshot : undefined,
       reviewRound: makeReviewer(snapshot.target, current),
       onBlocked: () => { if (current()) blockObservation(snapshot.signature) },
@@ -234,13 +238,19 @@ export function apply(ctx, config) {
     }；观察总量 ${observe.stats().total}`
 
     const round = Math.floor(Date.now() / 60000)
+    const history = completionHistory(chosen, getBook())
     const res = await c.planner.decideRound({
       round,
       persona: { summary: personaSummary, instinctExtra },
       constraintRulesText,
       observations: chosen.rows,
       current, roomTarget,
-      selfState,
+      alreadyDone: history.includes,
+      selfState: history.titles.length ? [
+        selfState,
+        '【本会话近期已办】以下标题仅供去重。没有相关新进展时不要换个说法重复立项。',
+        JSON.stringify(history.titles),
+      ].join('\n') : selfState,
       skillIndex,
       ticketBudget: { maxSteps: 4, timeoutMs: Number(s.scriptTimeoutMs) || 120000 },
 
@@ -249,6 +259,7 @@ export function apply(ctx, config) {
     if (!current()) return { outcome: 'skipped-stale' }
     seen.add(chosen.signature)
     writeJson(cursor, { seen: windows.map(w => w.signature).filter(key => seen.has(key)) })
+    if (res.outcome === 'skipped-completed') return { outcome: res.outcome, deadReasons: res.deadReasons }
     const dead = res.outcome !== 'tickets'
     const breaker = c.feedback.recordRound({ dead })
     if (dead)
@@ -288,7 +299,13 @@ export function apply(ctx, config) {
         results.push({ ticket: tk.id, status: 'blocked', why: '等待新的同会话观察' })
         continue
       }
+      // 同轮前一张行动单可能已经办完，提交前再查一次。
+      if (completionHistory(chosen, getBook()).includes(tk.intent, tk.evidence)) {
+        results.push({ ticket: tk.id, status: 'skipped', why: '近期已办，未引用新的观察' })
+        continue
+      }
       const outcome = await exec.run(tk, { plan: {
+        scope: history.scope,
         reference: {
           room: chosen.room, scopeId: chosen.scopeId, signature: snapshot.signature,
           ownerScope: scopeOf(ownerRoom(ctx.root.config)),

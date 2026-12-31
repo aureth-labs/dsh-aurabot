@@ -22,7 +22,7 @@ async function fixture(t, url) {
     else process.env.AURABOT_DATA_DIR = previous
   })
   const config = normalize({ voice: {
-    enabled: true, engine: 'breeze',
+    enabled: true, engine: 'script',
     breeze: { mode: 'cloud', key: 'brz_fixture', voiceId: 'voc_fixture', url, autoClaim: false },
   } })
   const log = { info() {}, warn() {}, error() {} }
@@ -43,8 +43,79 @@ async function fixture(t, url) {
   })
   const speak = async () => (await render({}, [{ type: 'text', attrs: { content: '你好' } }], {}))[0]
   const check = () => routes['/local/test']({ slot: 'tts', qq: true })
-  return { local, install, speak, routes, check, setFFmpeg: value => { ffmpeg = value } }
+  return { config, local, install, speak, routes, check, setFFmpeg: value => { ffmpeg = value } }
 }
+
+test('生成模板不改变 Breeze 试听和聊天，保存切换、切回和脚本丢失时按当前供应商处理', async t => {
+  const { config, local, speak, routes, check } = await fixture(t, 'https://breeze.invalid')
+  config.voice.engine = 'breeze'
+  config.local.tts = true // 旧版留下的状态不能接管
+  const audio = buildWav(Int16Array.from({ length: 6000 }, (_, i) => 5000 * Math.sin(i / 10)), 24000)
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async path => {
+    const url = new URL(path)
+    calls.push(url.hostname)
+    if (url.hostname !== 'breeze.invalid') assert.equal(url.origin + url.pathname, 'http://127.0.0.1:9880/tts')
+    return new Response(audio, { headers: { 'content-type': 'audio/wav' } })
+  })
+  const preview = () => routes['/voice/test']({ text: '试听' })
+  const both = async hostname => {
+    calls.length = 0
+    const result = await preview()
+    assert.equal(result.ok, true, result.message)
+    assert.equal((await speak()).type, 'voice')
+    assert.deepEqual(calls, [hostname, hostname])
+  }
+  local.template('tts')
+  assert.equal(local.active('tts'), false)
+  await both('breeze.invalid')
+  const draft = await routes['/voice/test']({ text: '试听', voice: { engine: 'script' } })
+  assert.equal(draft.ok, true, draft.message)
+  assert.equal(calls.at(-1), '127.0.0.1')
+  assert.equal(local.active('tts'), false)
+  await both('breeze.invalid')
+  assert.equal((await check()).ok, true)
+  assert.equal(local.active('tts'), false)
+  config.voice.engine = 'script'
+  await both('127.0.0.1')
+  config.voice.engine = 'breeze'
+  await both('breeze.invalid')
+  assert.equal(local.exists('tts'), true)
+  config.voice.engine = 'script'
+  local.remove('tts', local.digest('tts'))
+  calls.length = 0
+  assert.match((await preview()).message, /未找到 tts.mjs/)
+  assert.equal((await speak()).type, 'text')
+  assert.deepEqual(calls, [])
+})
+
+test('语音副实例独立选择脚本，主实例与副实例不会相互接管', async t => {
+  const { config, local, speak } = await fixture(t, 'https://breeze.invalid')
+  const secondary = { ...config.voice, engine: 'script' }
+  config.ext.voice = { instances: [{ id: 'extra', config: secondary }] }
+  config.voice.engine = 'breeze'
+  local.template('tts')
+  const audio = buildWav(Int16Array.from({ length: 6000 }, (_, i) => 5000 * Math.sin(i / 10)), 24000)
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async path => {
+    calls.push(new URL(path).hostname)
+    return new Response(audio, { headers: { 'content-type': 'audio/wav' } })
+  })
+  const copy = apply({
+    root: { config }, id: 'voice', instanceId: 'voice@extra', config: secondary,
+    get: key => key === 'local-scripts' ? local : undefined,
+    logger: { info() {}, warn() {}, error() {} }, server: { post() {} },
+  })
+  assert.equal(local.active('tts'), false)
+  assert.equal(local.status().find(x => x.slot === 'tts').active, true)
+  await speak()
+  await copy.speak('测试')
+  secondary.engine = 'breeze'
+  config.voice.engine = 'script'
+  await speak()
+  await copy.speak('测试')
+  assert.deepEqual(calls, ['breeze.invalid', '127.0.0.1', '127.0.0.1', 'breeze.invalid'])
+})
 
 test('tts.mjs 接管聊天时独立测试 QQ 编解码，单独试听 Breeze 被拒绝不冒充系统语音成功', async t => {
   let calls = 0
@@ -66,7 +137,9 @@ test('tts.mjs 接管聊天时独立测试 QQ 编解码，单独试听 Breeze 被
   assert.equal(status.ok, true, status.message)
   assert.match(status.message, /QQ 编解码通过.*未发送消息/)
   assert.equal(calls, 0)
-  const preview = await routes['/voice/test']({ text: '试听' })
+  const sample = await routes['/voice/test']({ text: '试听' })
+  assert.equal(sample.data, audio.toString('base64'))
+  const preview = await routes['/voice/test']({ text: '试听', voice: { engine: 'breeze' } })
   assert.equal(preview.ok, false)
   assert.match(preview.message, /Breeze HTTP 401/)
   assert.equal(calls, 1)

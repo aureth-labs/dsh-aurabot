@@ -26,7 +26,7 @@ export function registerOverridesTests({ makeKernelFixture, silent }) {
           name: 'Fake Local',
           apply(ctx) {
             ctx.provide('local-scripts', {
-              active: (name) => name === 'tts',
+              exists: (name) => name === 'tts',
               async call(_name, payload) {
                 localCalls.push(payload)
                 const targetDir = ctx.tempDir('fake-tts')
@@ -45,7 +45,7 @@ export function registerOverridesTests({ makeKernelFixture, silent }) {
         { ...moodMod, id: 'mood' },
       ],
       initialConfig: {
-        voice: { enabled: true, engine: 'edge', voice: 'zh-CN-XiaoyiNeural' },
+        voice: { enabled: true, engine: 'script', voice: 'zh-CN-XiaoyiNeural' },
         mood: { enabled: true },
         persona: {
           active: 'shared-persona',

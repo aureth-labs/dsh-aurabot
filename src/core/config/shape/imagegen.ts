@@ -2,6 +2,8 @@ import { Schema, schemaToSettings } from './schema.ts'
 
 export const isPluginImageProvider = (value: unknown) =>
   typeof value === 'string' && /^plugin:[^\s]{1,240}$/u.test(value)
+export const imageProviderNeedsKey = (value: unknown) =>
+  value !== 'script' && !isPluginImageProvider(value)
 export const imageGenStartupFields = schemaToSettings(
   Schema.object({
     apiKey: Schema.string().role('secret').required().title('API Key'),

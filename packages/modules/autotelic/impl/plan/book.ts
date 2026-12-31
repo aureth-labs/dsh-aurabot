@@ -121,7 +121,7 @@ export function createBook({
       save()
     },
 
-    addTask({ title, reason, score = 0, todos = [], sourceId = '' }) {
+    addTask({ title, reason, score = 0, todos = [], sourceId = '', planScope = '', evidenceSignature = '' }) {
       if (!title || !reason) return { ok: false, why: 'title 和 reason 都必填（防拍脑袋）' }
       const gate = this.canStartTask()
       if (!gate.ok) return { ok: false, why: gate.why }
@@ -132,6 +132,7 @@ export function createBook({
         reason: String(reason).slice(0, 300),
         score: Number(score) || 0,
         sourceId: String(sourceId || ''),
+        ...(planScope && evidenceSignature ? { planScope, evidenceSignature } : {}),
         status: 'active',
         steps: (todos.length ? todos : [{ desc: '只读了解', level: 'L0' }]).map((x) => ({
           desc: String(x.desc || x).slice(0, 200),

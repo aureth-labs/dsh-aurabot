@@ -140,12 +140,8 @@ export function createGroupReply({ groups, policy, turnGuard, log, pnow, isDispo
       joined: now < (groupEngaged.get(msg.chatId) || 0),
       recentCount: recent.length,
       rand: random,
-      interjectTimes: [
-        ...(groupInterjects.get(msg.chatId) || []),
-        ...[pending, ...(pending?.following || [])]
-          .filter((batch) => batch?.mode === 'interject')
-          .map((batch) => batch.firstAt),
-      ],
+      // 排队的消息可能合并、过期或沉默，轮到它们时再核对已发送的次数。
+      interjectTimes: groupInterjects.get(msg.chatId) || [],
       botReplyTimes: groupSaid.get(msg.chatId) || [],
       mustTimes: groupMusts.get(msg.chatId) || [],
     })

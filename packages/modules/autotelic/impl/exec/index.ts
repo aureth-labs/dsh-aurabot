@@ -378,6 +378,8 @@ export function createExecV5({
       reason: String(ticket.intent || ticket.id),
       todos: ticket.steps,
       sourceId: ticket.id,
+      planScope: plan?.scope,
+      evidenceSignature: plan?.reference?.signature,
     })
     if (added && !added.ok) return settle(ticket, { status: 'blocked', why: added.why, plan })
     const taskId = added?.task?.id

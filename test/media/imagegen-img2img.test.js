@@ -197,6 +197,7 @@ test('quote 复用 hub 引用解析缓存，按聊天隔离，支持私聊并保
 })
 
 function drawTool(cfg, overrides = {}) {
+  cfg.imageGen.provider = 'script'
   let build
   const generated = [],
     sent = [],

@@ -131,7 +131,7 @@ export function createImageGen({
     fetchImpl || ((...args: Parameters<typeof globalThis.fetch>) => globalThis.fetch(...args))
   const { viaImages, viaCustom } = createHttpAdapters(fetch, log)
   const selected = (c) => String(c.provider).startsWith('plugin:')
-  const legacy = (c) => !selected(c) && !isArk(c)
+  const legacy = (c) => c.provider !== 'script' && !selected(c) && !isArk(c)
   async function generate(
     prompt,
     { format, shape, image, images, size, count, onRetry }: GenerateOptions = {},
@@ -146,7 +146,6 @@ export function createImageGen({
       gif &&
       (config.provider !== 'openai' ||
         isArk(config) ||
-        local?.active('image') ||
         upstream?.ready?.())
     )
       throw gifError('当前生图接法暂不支持按需 GIF，请使用支持 GIF 的 OpenAI 格式接口')
@@ -173,7 +172,7 @@ export function createImageGen({
       refs.push(await generationReference(source, cfg.local?.ffmpegPath, refs.length + 1))
     image = refs[0] || null
 
-    if (legacy(c) && !local?.active('image') && upstream && !image && !gif) {
+    if (legacy(c) && upstream && !image && !gif) {
       const full = [c.stylePrompt, prompt].filter(Boolean).join('，')
       const handled = await upstream(full, { shape, size: c.size })
       if (handled != null) {
@@ -186,7 +185,8 @@ export function createImageGen({
       }
     }
 
-    if (legacy(c) && local?.active('image')) {
+    if (c.provider === 'script') {
+      if (!local?.active('image')) throw Error('请先在「自定义服务」配置 image.mjs 并保存供应商')
       const { toImageBuffer } = await import('../../../src/local/index.ts')
       const t = Date.now()
       const buf = await toImageBuffer(
@@ -267,8 +267,9 @@ export function createImageGen({
 
   const notReadyReason = () => {
     const c = getConfig().imageGen
+    if (c.provider === 'script')
+      return local?.active('image') ? '' : '请在「自定义服务」中生成并配置 image.mjs'
     if (legacy(c)) {
-      if (local?.active('image')) return ''
       try {
         if (upstream?.ready?.()) return ''
       } catch {}
@@ -287,7 +288,8 @@ export function createImageGen({
   async function referenceLimit() {
     const c = getConfig().imageGen
     if (c.img2img === false) return 0
-    if (legacy(c) && local?.active('image')) {
+    if (c.provider === 'script') {
+      if (!local?.active('image')) return 0
       if (typeof local.referenceLimit === 'function') return local.referenceLimit()
       return typeof local.supportsImage !== 'function' || (await local.supportsImage()) ? 1 : 0
     }

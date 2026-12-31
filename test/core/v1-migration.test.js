@@ -354,7 +354,7 @@ test('服务和脚本可单独迁移，绑定地址、拒绝同名扩展字段�
     getConfig: () => cfg,
     setConfig: (c) => (cfg = normalize(c)),
     bridge: { refresh() {} },
-    local: { active: (id) => !!installed[id], install: (id, text) => (installed[id] = text) },
+    local: { exists: (id) => !!installed[id], install: (id, text) => (installed[id] = text) },
   })
   const preview = await routes['/panel/v1/preview']()
   assert.equal(preview.memories.length, 0)

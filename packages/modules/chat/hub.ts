@@ -202,6 +202,7 @@ export function createHub({
     checkSendableFile, markRecalled, sendSegments, outbox, closeLogs, sendVoiceFile, flushOutbox,
     noteProactive, forgetChatLog, noteSaid, deleteChatLog,
   } = createHubOutbound({
+    groupInterjects: groups.groupInterjects,
     injectedOutbox, scopeDir, log, services, scope, instance, instanceUuid, botOf, pnow, getConfig,
     store, hooks, saidElsewhere, proactiveLogAt, cleaningFor, userName, isDisposed, faces,
     noticesFor, deliveryLifetime, stickers, tts, outputScope, outputSources, groupChatAllowed,

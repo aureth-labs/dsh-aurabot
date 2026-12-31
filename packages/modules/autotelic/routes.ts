@@ -45,7 +45,7 @@ export function registerRoutes(deps: Record<string, any>) {
     if (!settings().enabled) return { ok: false, message: '自主计划未启用' }
     const result = await schedule.fire('手动回味')
     const round = result?.result
-    const ok = result.outcome === 'run' && ['tickets', 'all-dead', 'silent'].includes(round?.outcome) &&
+    const ok = result.outcome === 'run' && ['tickets', 'all-dead', 'silent', 'skipped-completed'].includes(round?.outcome) &&
       !(round?.results || []).some(row => !['done', 'queued'].includes(row.status))
     return { ...result, ok, message: roundMessage(result) }
   }
@@ -436,6 +436,7 @@ function roundMessage(r) {
   if (o === 'all-dead') return '这轮空手而归——没有想做的事（这是健康态）'
   if (o === 'silent') return '熔断静默期，这轮只积累不立项'
   if (o === 'skipped-unchanged') return '近期观察与上轮相同，本轮未调用模型'
+  if (o === 'skipped-completed') return '这些事近期已经办完，暂无新进展，已跳过重复计划'
   if (o === 'skipped-no-observation') return '最近没什么可回味的观察，这轮不立项'
   if (o === 'parse-fail') return '这轮没读出自己的念头（回包没解析出来），按全灭处理'
   if (o === 'skipped-busy') return '上一轮还没想完，先不叠'

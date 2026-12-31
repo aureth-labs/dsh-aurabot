@@ -259,8 +259,11 @@ export function createFlush({
             release(chatId, turnToken)
             return
           }
-          if (!exempt) budget.set(chatId, [...times, now])
-          p.budgetCharged = true
+          // 被叫到按请求限流，插话则由发送端在首次收到消息编号后计数。
+          if (p.mode === 'must') {
+            if (!exempt) budget.set(chatId, [...times, now])
+            p.budgetCharged = true
+          }
         }
         groupEngagedRun.set(
           chatId,

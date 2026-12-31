@@ -1,6 +1,7 @@
 import { Schema } from '../../sdk/index.ts'
 
 export const config = Schema.object({
+  provider: Schema.union(['auto', 'script']).default('auto').title('翻唱服务'),
   registerCommands: Schema.boolean().default(false).title('注册点歌指令'),
   enabled: Schema.boolean().default(false).description('开放点歌'),
   ownerOnly: Schema.boolean().default(true).description('限制为四级及以上或单独授权的私聊用户，翻唱最低二级'),

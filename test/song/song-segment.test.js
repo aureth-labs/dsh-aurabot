@@ -235,6 +235,7 @@ test('制作队列固定账号和权限；面板、指令与工具共用片段�
   assert.equal(sent.at(-1)[1].attrs.url === 'data:audio/wav;base64,' + audio.toString('base64'), true)
   assert.equal(events.at(-1)[0], 'song/sung')
   assert.deepEqual(events.at(-1)[1].target, group)
+  cfg.ext.song.provider = 'script'
   probe = true
   await studio.testService()
   assert.ok(probeCalled)

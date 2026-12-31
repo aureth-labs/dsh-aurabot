@@ -1,5 +1,6 @@
 import { cleanOutboundSegments, capOutboundSegments, stripAcpLeak } from '../../../../src/chat/reply/index.ts'
 import { activeCapture, failStore } from '../context/context.ts'
+import { renderInlineTags } from '../../../../src/chat/reply/format/inline-html.ts'
 import { roomOf } from '../../../../src/core/bot/room.ts'
 import { confirmedActions, messageIds, partialIds, sentIds as receiptIds } from '../../../../src/core/bot/receipts.ts'
 import { captureSentContent, withSendTarget } from '../../../../src/core/bot/send-events.ts'
@@ -51,6 +52,17 @@ export function createTransport({
         : bot.sendMessage(tgt.id, message, options))
     }
     return hooks?.transmit ? hooks.transmit(send) : send()
+  }
+
+  function confirmReply(chatId, scope) {
+    const token = scope?.chatId === chatId && scope.incomingReply && scope.replyToken
+    // 中间回复、分条、部分送达都共享原轮次的 sent 标记。
+    if (!token || token.sent) return
+    token.sent = true
+    if (token.sceneMode !== 'interject' || !deps.groupInterjects) return
+    const now = Date.now()
+    const times = (deps.groupInterjects.get(chatId) || []).filter(at => now - at < 3600_000)
+    deps.groupInterjects.set(chatId, [...times, now])
   }
 
   function recordDeliveryTypes(chatId, message, queued = false) {
@@ -155,6 +167,11 @@ export function createTransport({
       message = stripAcpSegments(message)
       if (!message.length) return settleOutboundFailed(verdict)
     }
+    message = message.map(part => {
+      if (part.type !== 'text') return part
+      const content = renderInlineTags(partText(part))
+      return content === partText(part) ? part : text(content)
+    })
     const capped = capOutboundSegments(message)
     if (capped.trimmed) {
       const kept = capped.message
@@ -207,8 +224,7 @@ export function createTransport({
           return settleOutboundFailed(verdict)
         throw new DeliveryError('未取得有效消息编号，无法确认送达，请先核对聊天记录', 'unknown')
       }
-      if (scope?.chatId === chatId && scope.incomingReply && scope.replyToken)
-        scope.replyToken.sent = true
+      confirmReply(chatId, scope)
       message = elements ?? message
       // 语音渲染发生在发送前审查之后。收到编号只说明消息发出，类型要看实际元素。
       opts.onVoiceReceipt?.(message.some(part => part.type === 'voice'), voiceReason)
@@ -279,7 +295,7 @@ export function createTransport({
         if (scope?.chatId === chatId) {
           scope.sent += partial.length
           scope.partialCount = (scope.partialCount || 0) + partial.length
-          if (scope.incomingReply && scope.replyToken) scope.replyToken.sent = true
+          confirmReply(chatId, scope)
         }
         reportDelivery(chatId, partial, deliveryScope, isCurrent)
       }

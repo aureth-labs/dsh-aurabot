@@ -62,11 +62,8 @@ export function apply(ctx, config) {
 
   const canDraw = () => {
     const c = ctx.root.config.imageGen
-    if (String(c?.provider).startsWith('plugin:')) return gen.enabled()
+    if (c?.provider === 'script' || String(c?.provider).startsWith('plugin:')) return gen.enabled()
     if (c && c.enabled) return true
-    try {
-      if (local?.active?.('image')) return true
-    } catch (error) {}
     try {
       if (external && external.ready && external.ready()) return true
     } catch (error) {}

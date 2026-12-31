@@ -107,8 +107,7 @@ export function customRequestParts({ prompt, seconds, image, cfg, taskId = '' })
 
 export function videoReady(cfg, local) {
   const v = cfg.video || {}
-  if (local?.active?.('video')) return true
-  if ((v.provider || 'local') === 'local') return Boolean(local?.active?.('video'))
+  if (v.provider === 'script') return Boolean(local?.active?.('video'))
   if (v.provider === 'minimax') return Boolean(String(v.minimax?.apiKey || '').trim())
   if (v.provider === 'custom')
     return Boolean(

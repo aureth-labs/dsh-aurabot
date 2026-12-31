@@ -143,7 +143,7 @@ export function registerIdentityTests({ sandbox, response, PNG, setup, cfgOf, lo
         return PNG
       },
     }
-    const gen = createImageGen({ getConfig: () => cfgOf(), log, local })
+    const gen = createImageGen({ getConfig: () => cfgOf({ provider: 'script' }), log, local })
     assert.equal(await gen.referenceLimit(), 3)
     assert.deepEqual(await gen.generate('散步', { images: [PNG, PNG] }), PNG)
   })
@@ -151,7 +151,7 @@ export function registerIdentityTests({ sandbox, response, PNG, setup, cfgOf, lo
   test('本地多图脚本按声明上限接收数组，单图也兼容数组入口', async (t) => {
     const dir = sandbox(t),
       cfg = cfgOf()
-    cfg.local.image = true
+    cfg.imageGen.provider = 'script'
     mkdirSync(join(dir, 'local'), { recursive: true })
     writeFileSync(
       join(dir, 'local', 'image.mjs'),
@@ -251,7 +251,7 @@ export function registerIdentityTests({ sandbox, response, PNG, setup, cfgOf, lo
       assert.equal(seen.length, 0)
     }
     const cfg = cfgOf()
-    cfg.local.image = true
+    cfg.imageGen.provider = 'script'
     mkdirSync(join(dir, 'local'), { recursive: true })
     writeFileSync(
       join(dir, 'local', 'image.mjs'),

@@ -167,7 +167,7 @@ export function registerProvidersTests({ makeZip, fakePth }, fixture) {
     t.after(() => cleanupDir(root))
     const audio = join(root, 'input.wav')
     writeFileSync(audio, 'local song fixture')
-    const cfg = fixture.normalize({ song: { root, enabled: true } })
+    const cfg = fixture.normalize({ song: { root, enabled: true, provider: 'script' } })
     const { promise: delivered, resolve, reject } = Promise.withResolvers()
     const service = fixture.studio.createSongStudio({
       getConfig: () => cfg,

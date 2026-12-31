@@ -22,8 +22,11 @@ test(
       else process.env.AURABOT_DATA_DIR = previous
       await rm(root, { recursive: true, force: true })
     })
+    let engine = 'script'
     const config = () => ({
-      local: { tts: true, asr: true, image: true, video: true, song: true },
+      voice: { engine, asrApi: { provider: 'script' } },
+      imageGen: { provider: 'script' }, video: { provider: 'script' }, song: { provider: 'script' },
+      local: {},
       files: { maxMB: 4 },
     })
     const local = createLocal({ getConfig: config, log: console })
@@ -59,6 +62,9 @@ test(
     await t.test('语音合成', async () => {
       await script('tts', fixed(audio))
       assert.equal(duration((await services.voice.speak('测试')).file), 1)
+      engine = 'breeze'
+      await assert.rejects(services.voice.speak('旧引用'), /未启用/)
+      await assert.rejects(services.tts.speak('旧引用'), /未启用/)
     })
     await t.test('生图', async () => {
       await script('image', fixed(picture))

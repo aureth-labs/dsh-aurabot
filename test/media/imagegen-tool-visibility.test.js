@@ -66,7 +66,7 @@ test('工单环境（OpenAI 格式 + 开关开 + 地址/Key/模型齐全）工�
 })
 
 test('内置开关关着但本地接口接管生图：工具仍要注册（否则配了本地画图也没有工具）', () => {
-  const cfg = normalize({ imageGen: { enabled: false } })
+  const cfg = normalize({ imageGen: { enabled: false, provider: 'script' } })
   const tool = buildTool({ config: cfg, localActive: true })()
   assert.equal(tool?.name, 'aura-tool-draw_image')
 })

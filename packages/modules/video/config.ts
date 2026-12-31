@@ -7,21 +7,22 @@ const path = (label: string, hint: string) => Schema.string().title(label).descr
 export const config = Schema.intersect([
   Schema.object({
     [provider]: Schema.union([
-      option('local', '本地脚本'),
+      option('none', '未选择服务'),
+      option('script', '自定义本地脚本'),
       option('minimax', 'MiniMax H3'),
     ])
       .title('生成接口')
       .description(
-        '可使用已配置的本地脚本或 MiniMax 云端。其他服务请在分组中添加视频插件。',
+        '使用脚本时，请先在「自定义服务」中配置 video.mjs，选择后保存生效。',
       ),
   }).description('接口选择'),
   Schema.union([
     Schema.object({
-      [provider]: Schema.const('local'),
+      [provider]: Schema.const('script'),
       'local.video': Schema.boolean()
         .disabled()
         .title('本地脚本状态')
-        .description('显示旧版 video.mjs 脚本的启用状态。'),
+        .description('保存后显示 video.mjs 是否已启用。'),
     }).description('接口选择'),
     Schema.object({
       [provider]: Schema.const('minimax'),

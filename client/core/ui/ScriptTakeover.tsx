@@ -4,6 +4,7 @@ import { useEffect, useState } from './react.ts'
 
 interface LocalScript {
   slot: string
+  enabled: boolean
   active: boolean
   exists: boolean
   file: string
@@ -38,7 +39,8 @@ export function useLocalScripts(enabled: boolean, config) {
 }
 
 export function ScriptTakeover({ script }: { script?: LocalScript }) {
-  if (!script?.active || !script.exists) return null
+  if (!script) return null
+  if (!script.exists) return script.enabled ? <span className="ab-small">缺少 {script.file}，请在「自定义服务」中配置</span> : null
   const path = script.path
     .replaceAll('\\', '/')
     .split('/')
@@ -47,11 +49,11 @@ export function ScriptTakeover({ script }: { script?: LocalScript }) {
     .replace(/^([A-Za-z])%3A/, '$1:')
   return (
     <span className="ab-small">
-      {'当前由 '}
+      {script.active ? '当前由 ' : '已保存 '}
       <a href={'vscode://file/' + path} title={script.path}>
         {script.file}
       </a>
-      {' 接管'}
+      {script.active ? ' 接管' : '，未启用'}
     </span>
   )
 }

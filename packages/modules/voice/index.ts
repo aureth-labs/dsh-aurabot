@@ -24,6 +24,7 @@ import {
 } from './asr/breeze.ts'
 import { toMono16k } from '../../../src/core/message/media/wav.ts'
 import { fileOf } from '../../../src/local/index.ts'
+import { ScriptVoiceError } from '../../../src/local/tts.ts'
 import { resolveVoxcpmReferencePath } from './tts/voxcpm.ts'
 import { pcmAudio, maxBytes } from '../../../src/core/message/media/audio-input.ts'
 import { readFile, stat } from 'node:fs/promises'
@@ -94,6 +95,8 @@ export function apply(ctx, config) {
   const accountResources = accountState(ctx)
   const edgeInstalled = () => checkEdge(python)
   const local = ctx.get('local-scripts')
+  // 副实例有自己的供应商，不能继承主实例的接管状态。
+  const hasScript = () => Boolean(local?.exists('tts'))
 
   const isSpeakOptionsBag = (value: unknown): value is SpeakOptions =>
     Boolean(
@@ -104,6 +107,7 @@ export function apply(ctx, config) {
     )
 
   const secondary = ctx.instanceId && ctx.instanceId !== ctx.id
+  const instance = secondary ? ctx.instanceId.slice(ctx.id.length + 1) : undefined
   const readVoiceConfig = () => secondary ? normalize({ voice: ctx.config ?? config }).voice : ctx.root.config.voice
 
   async function speak(text: string, voiceOrOpts?: any, opts: SpeakOptions = {}) {
@@ -111,15 +115,19 @@ export function apply(ctx, config) {
       ? { ...voiceOrOpts, ...opts }
       : opts
     const explicitVoice = voiceOrOpts && !isSpeakOptionsBag(voiceOrOpts) ? voiceOrOpts : undefined
-    const useLocal = options.useLocal !== false
     const botRef = options.bot
     const runTask = async (runtime?: {
       outDir?: string
       runCloud?: ReturnType<typeof createKeyRouter>
     }) => {
       const voice = explicitVoice ?? readVoiceConfig()
-      if (useLocal && local?.active?.('tts')) {
-        const file = fileOf(await local.call('tts', { text, bot: botRef }))
+      if (voice.engine === 'script') {
+        if (!hasScript()) throw new ScriptVoiceError('script', '未找到 tts.mjs，请在「自定义服务」中生成并配置语音合成脚本')
+        if (options.useLocal === false) throw Error('本次请求不允许使用本地脚本')
+        const args = { text, bot: botRef }
+        const file = fileOf(options.preview && explicitVoice
+          ? await local.test('tts', args)
+          : await local.call('tts', args, instance))
         if (!file || !existsSync(file)) throw Error('本地语音脚本没有返回音频文件')
         return { file, engine: 'local' }
       }
@@ -156,7 +164,8 @@ export function apply(ctx, config) {
 
   const configured = () => {
     const voice = readVoiceConfig()
-    if (local?.active?.('tts') || systemVoiceEngine()) return true
+    if (voice.engine === 'script') return hasScript()
+    if (systemVoiceEngine()) return true
     if (voice.engine && !['auto', 'windows', 'edge', 'say'].includes(voice.engine)) return true
     return !['windows', 'say'].includes(voice.engine) && edgeInstalled()
   }
@@ -189,8 +198,7 @@ function registerPanel(ctx, readVoiceConfig, speak, secondary, python) {
   async function previewVoice(body, volcano = false) {
     const voice = voiceFromBody(body)
     const { file, engine } = await speak(String(body.text || '你好呀，我是大肥鱼'), voice, {
-      useLocal: false,
-      preview: volcano || voice.engine === 'volcano' || voice.engine === 'breeze',
+      preview: volcano || ['volcano', 'breeze', 'script'].includes(voice.engine),
     })
     return {
       ok: true,

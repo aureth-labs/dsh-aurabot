@@ -155,12 +155,12 @@ export function createAppPlugins(
     },
   })
   const mediaServices = localMediaServices(local, getConfig)
+  const slots = new Set(mediaServices.map(({ slot }) => slot))
   function refreshLocalServices() {
-    for (const { slot, name, service } of mediaServices) {
-      const active = local.active(slot)
-      app.cfg.local[slot] = active
-      app.mods.services.setOverride(name, active ? service : null)
-    }
+    // 一个脚本可能提供多个服务，每次刷新只检查一次对应文件。
+    for (const slot of slots) app.cfg.local[slot] = local.active(slot)
+    for (const { slot, name, service } of mediaServices)
+      app.mods.services.setOverride(name, app.cfg.local[slot] ? service : null)
   }
   onRunning(() => {
     refreshLocalServices()

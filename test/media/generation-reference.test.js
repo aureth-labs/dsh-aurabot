@@ -46,7 +46,7 @@ test(
         model: 'test',
         baseUrl: 'https://example.invalid',
       },
-      video: { provider: 'local' },
+      video: { provider: 'script' },
     }
     let calls = 0
     const image = createImageGen({

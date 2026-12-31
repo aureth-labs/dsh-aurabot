@@ -156,7 +156,7 @@ export const DEFAULTS = {
   },
 
   video: {
-    provider: 'local',
+    provider: 'none',
     confirm: true,
     enhance: true,
     selfView: true,
@@ -387,6 +387,7 @@ export const DEFAULTS = {
     uiCollapsed: { people: true, tiers: true, vector: true, rerank: true },
   },
   song: {
+    provider: 'auto',
     enabled: false,
     root: '',
     voice: '',

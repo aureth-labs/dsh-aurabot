@@ -120,7 +120,7 @@ export function normalizeVoice(c: AurabotConfig) {
 
   if (!isObj(c.voice.asrApi)) c.voice.asrApi = structuredClone(DEFAULTS.voice.asrApi)
   const asrApi = c.voice.asrApi
-  asrApi.provider = ['', 'modelscope', 'huggingface', 'siliconflow', 'openai', 'custom'].includes(
+  asrApi.provider = ['', 'script', 'modelscope', 'huggingface', 'siliconflow', 'openai', 'custom'].includes(
     asrApi.provider,
   )
     ? asrApi.provider
@@ -187,6 +187,7 @@ export function normalizeSpeech(c: AurabotConfig) {
       'gptsovits',
       'http',
       'volcano',
+      'script',
       'breeze',
       'minimax',
       'fish-free',

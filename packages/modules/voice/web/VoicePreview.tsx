@@ -21,7 +21,7 @@ export function ScriptVoiceCheck() {
     }
   }
   return <>
-    <Row label="聊天由 tts.mjs 接管" hint="脚本优先于下方供应商。测试会用示例短句调用脚本，不会发送消息。">
+    <Row label="tts.mjs" hint="在「自定义服务」中配置脚本。测试会合成示例短句并检查 QQ 编码，不发送消息。">
       <div className="ab-flex">
         <Btn small disabled={busy} onClick={check}>{busy ? '正在测试…' : '测试 QQ 编码'}</Btn>
       </div>

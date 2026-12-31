@@ -1,5 +1,5 @@
 import { canvasTree } from '../../../../src/core/config/state/files.ts'
-import { imageGenStartupFields, isPluginImageProvider } from '../../../../src/core/config/shape/imagegen.ts'
+import { imageGenStartupFields, imageProviderNeedsKey } from '../../../../src/core/config/shape/imagegen.ts'
 import { missingRequiredFields } from '../../../../src/core/module/kernel/settings.ts'
 import { registeredThemes } from '../../../../src/core/config/plugin-themes.ts'
 import { pluginPackage } from '../../../../src/core/store/plugin-package.ts'
@@ -322,7 +322,7 @@ export function registerConfigRoutes({
       const missing = missingRequiredFields(
         {
           id: 'imagegen',
-          settings: isPluginImageProvider(next.imageGen.provider) ? [] : imageGenStartupFields,
+          settings: imageProviderNeedsKey(next.imageGen.provider) ? imageGenStartupFields : [],
         },
         next.imageGen,
       )

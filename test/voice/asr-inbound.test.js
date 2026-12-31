@@ -13,6 +13,26 @@ import { buildWav } from '../../src/core/message/media/wav.ts'
 import { h, toText } from '../../src/core/message/element/element.ts'
 import { hostCtx } from '../helpers/chat-facade.js'
 
+test('语音识别独立选择脚本，未选择时不调用，脚本丢失时不回退到其他服务', async () => {
+  const { createRecognizer } = await import('../../packages/modules/asr/recognize.ts')
+  const voice = { engine: 'script', asr: true, asrApi: { provider: '' } }
+  let installed = true
+  const calls = []
+  const recognizer = createRecognizer({
+    root: { config: { voice } }, config: {}, scope: { isActive: true }, logger: { warn() {}, debug() {} },
+    get: () => ({ active: () => installed, call: () => { calls.push('script'); return '本地' } }),
+    harness: { get: () => assert.fail('不该调用宿主') },
+  }, '')
+  const run = () => recognizer.recognize({ platformText: () => { calls.push('platform'); return '平台' } },
+    false, () => true, buildWav(new Int16Array(400), 16000))
+  assert.equal((await run()).text, '平台')
+  voice.asrApi.provider = 'script'
+  assert.equal((await run()).text, '本地')
+  installed = false
+  assert.equal((await run()).text, '')
+  assert.deepEqual(calls, ['platform', 'script'])
+})
+
 test('语音归档并转写，拒绝越界文件和过期识别结果', async (t) => {
   const root = tempV2Dir(join(tmpdir(), 'aurabot-asr-'))
   const previous = process.env.AURABOT_DATA_DIR

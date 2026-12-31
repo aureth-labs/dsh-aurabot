@@ -112,7 +112,7 @@ test('自定义 POST JSON / 表单的尺寸占位符生效，固定参数保持�
 
 test('本地接口同样收到所选尺寸，默认行为和提示词保持兼容', async () => {
   const seen = [],
-    c = config({ stylePrompt: '水彩' })
+    c = config({ stylePrompt: '水彩', provider: 'script' })
   const local = {
     active: () => true,
     call: async (_kind, args) => {
@@ -148,7 +148,7 @@ test('draw_image 的构图可选，传到生成器；原主人权限在取图前
   let build,
     owner = true
   const seen = [],
-    c = config()
+    c = config({ provider: 'script' })
   apply({
     root: { config: c, read: () => c },
     logger: log,
@@ -221,7 +221,7 @@ test('显式 size 支持 2K/4K，并优先于 shape / 面板默认', async (t) =
 test('draw_image 的 size 参数暴露 2K/4K，传给生成器', async () => {
   let build
   const seen = [],
-    c = config()
+    c = config({ provider: 'script' })
   apply({
     root: { config: c, read: () => c },
     logger: log,

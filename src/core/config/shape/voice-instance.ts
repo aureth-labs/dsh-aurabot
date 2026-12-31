@@ -7,6 +7,7 @@ export const voiceEngines: { value: string; label: string; fields: Control[] }[]
     value, label: value === 'auto' ? '微软在线语音（自动）' : '微软 TTS',
     fields: [['voice', '音色'], ['rate', '语速'], ['pitch', '音高']] as Control[],
   })),
+  { value: 'script', label: '自定义本地脚本', fields: [] },
   { value: 'windows', label: 'Windows 自带', fields: [] },
   { value: 'cosyvoice', label: 'CosyVoice', fields: [
     ['cosyvoice.url', '服务地址'], ['cosyvoice.mode', '模式'], ['cosyvoice.spkId', '音色'],

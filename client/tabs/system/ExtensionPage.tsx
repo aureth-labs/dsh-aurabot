@@ -279,8 +279,7 @@ export function ExtPage({
         {usage}
         <Card title="实例配置" className="ab-schema-form">
           {m.id === 'voice' && m.builtin && <VoiceInstance key={instance} instance={instance} config={item.config}
-            onChange={config => patch({ config })} running={!!runtime?.running} runtimeHint={runtimeHint} toast={toast}
-            scriptActive={st.voice?.scriptActive} />}
+            onChange={config => patch({ config })} running={!!runtime?.running} runtimeHint={runtimeHint} toast={toast} />}
           <SchemaRows
             requiredLabel="启动时必填"
             sections={m.configSections}

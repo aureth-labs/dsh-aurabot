@@ -147,7 +147,9 @@ test('#844 OneBot V11 私聊和群聊的文字、语音均校验消息编号，�
   await new Promise(setImmediate)
   assert.ok(conn.verified)
   const outputScope = new AsyncLocalStorage()
+  const groupInterjects = new Map()
   const out = createOutbound({
+    groupInterjects,
     getConfig: () => ({ enabled: true, chat: {}, voice: {} }), bot: () => conn.bot,
     tts: { speak: async () => ({ engine: 'stub', file }) }, outputScope, cleaningFor: () => ({}),
     wantsOutbound: () => false, groupChatAllowed: () => true, isDisposed: () => false,
@@ -179,6 +181,25 @@ test('#844 OneBot V11 私聊和群聊的文字、语音均校验消息编号，�
       assert.equal(queued.length, 0)
     }
   }
+
+  // #779 同一轮的中间回复和最终回复共享发送标记。空回执不启动冷却。
+  const room = 'group:2222#qq/adapter-onebot'
+  const token = { sceneMode: 'interject' }
+  const { replySnapshot } = await import('../../packages/modules/chat/turn/reply-snapshot.ts')
+  const send = (turn) => outputScope.run({
+    chatId: room, sent: 0, incomingReply: true, replyToken: replySnapshot(turn, {}),
+  }, () => out.sendText(room, '测试'))
+  reply = { data: {} }
+  await send(token)
+  assert.equal(groupInterjects.has(room), false)
+  reply = { data: { message_id: 4321 } }
+  await send({ sceneMode: 'must' })
+  assert.equal(groupInterjects.has(room), false)
+  await send(token)
+  assert.equal(groupInterjects.get(room).length, 1)
+  reply = { data: { message_id: 4322 } }
+  await send(token)
+  assert.equal(groupInterjects.get(room).length, 1)
 })
 
 test('#844 官方 QQ 私聊分段遇到空回执会停止，保留前面的确认，不把上传票据当消息', async () => {
