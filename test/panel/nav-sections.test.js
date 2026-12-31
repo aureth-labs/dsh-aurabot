@@ -144,21 +144,64 @@ test('顶级分组与自定义分组使用和插件入口相同的滚动标签',
   }
 })
 
+const pluginFilters = result => findAll(
+  find(result.tree, node => node.props.className === 'v2-plugin-filter'),
+  node => node.props.role === 'radio',
+)
+
+test('#841 常用在左、全部在右，刷新或重开后恢复所选视图和原有常用标记', () => {
+  const reload = previous => {
+    const next = sidebar()
+    for (const [key, value] of previous.store) next.store.set(key, value)
+    return next
+  }
+  const first = sidebar()
+  first.store.set('aurabot.pref.nav.favorites', JSON.stringify(['voice']))
+  const filters = pluginFilters(first.draw())
+  assert.match(text(filters[0]), /^常用/)
+  assert.match(text(filters[1]), /^全部/)
+  assert.equal(filters[1].props['aria-checked'], true)
+  filters[0].props.onClick()
+  assert.ok(!first.draw().tabs[2].includes('browser'))
+
+  const other = reload(first)
+  const active = other.draw('browser')
+  assert.equal(pluginFilters(active)[0].props['aria-checked'], true)
+  assert.ok(active.tabs[2].includes('browser'))
+  assert.ok(!other.draw('overview').tabs[2].includes('browser'))
+
+  const second = reload(first)
+  const restored = second.draw('voice')
+  assert.equal(pluginFilters(restored)[0].props['aria-checked'], true)
+  assert.ok(restored.tabs[2].includes('voice'))
+  assert.ok(!restored.tabs[2].includes('browser'))
+  second.catalog.revision++
+  const refreshed = second.draw('voice')
+  assert.equal(pluginFilters(refreshed)[0].props['aria-checked'], true)
+  second.draw('folder:child')
+  const folder = second.draw('folder:child')
+  assert.equal(pluginFilters(folder)[0].props['aria-checked'], true)
+  pluginFilters(folder)[1].props.onClick()
+  second.draw('folder:child')
+
+  const third = reload(second)
+  const all = third.draw()
+  assert.equal(pluginFilters(all)[1].props['aria-checked'], true)
+  assert.ok(all.tabs[2].includes('browser'))
+  assert.deepEqual(JSON.parse(third.store.get('aurabot.pref.nav.favorites')), ['voice'])
+})
+
 test('#841 常用只筛选插件入口，保留分组和全局设置，查找其他插件后恢复全部', () => {
   const { draw, store, catalog } = sidebar()
   const before = JSON.stringify(catalog)
   store.set('aurabot.pref.nav.favorites', JSON.stringify(['voice', 'missing-plugin']))
-  const filters = result => findAll(
-    find(result.tree, node => node.props.className === 'v2-plugin-filter'),
-    node => node.props.role === 'radio',
-  )
   const all = draw()
-  assert.equal(filters(all)[0].props['aria-checked'], true)
+  assert.equal(pluginFilters(all)[1].props['aria-checked'], true)
   assert.ok(all.tabs[2].includes('browser'))
   all.buttons[2].props.onClick()
-  filters(draw())[1].props.onClick()
+  pluginFilters(draw())[0].props.onClick()
   const pinned = draw()
-  assert.equal(filters(pinned)[1].props['aria-checked'], true)
+  assert.equal(pluginFilters(pinned)[0].props['aria-checked'], true)
   assert.ok(pinned.tabs[2].includes('global'))
   assert.ok(pinned.tabs[2].includes('voice'))
   assert.ok(pinned.tabs[2].includes('folder:parent'))
@@ -169,7 +212,7 @@ test('#841 常用只筛选插件入口，保留分组和全局设置，查找其
   find(palette, node => node.type === 'button' && text(node) === '浏览器').props.onClick()
   draw('browser')
   const restored = draw('browser')
-  assert.equal(filters(restored)[0].props['aria-checked'], true)
+  assert.equal(pluginFilters(restored)[1].props['aria-checked'], true)
   assert.ok(restored.tabs[2].includes('browser'))
   assert.equal(JSON.stringify(catalog), before)
 })
@@ -179,8 +222,7 @@ test('#841 常用列表为空或仅有卸载过的插件时，仍能看到完整
     const { draw, store } = sidebar()
     store.set('aurabot.pref.nav.favorites', JSON.stringify(saved))
     const all = draw()
-    const filter = find(all.tree, node => node.props.className === 'v2-plugin-filter')
-    findAll(filter, node => node.props.role === 'radio')[1].props.onClick()
+    pluginFilters(all)[0].props.onClick()
     const empty = draw()
     assert.deepEqual(empty.tabs, all.tabs)
     assert.match(text(empty.tree), /设为常用/)

@@ -145,9 +145,9 @@ export function NavBar({
   }
   const sorting = useNavOrdering(root, defaults, canvas, openGroup)
   const { index } = sorting
-  // Save only explicit favorites. A fresh console always starts with the full tree.
+  // Keep the view separate from the existing list of favorite plugin instances.
   const [saved, setSaved] = usePersisted('nav.favorites', [])
-  const [favoritesOnly, filterFavorites] = useState(false)
+  const [favoritesOnly, filterFavorites] = usePersisted('nav.favoritesOnly', false)
   const favorites = new Set<string>(Array.isArray(saved) ? saved.filter(id => typeof id === 'string') : [])
   const plugins = new Set([...rootTabs, ...mapped.keys()].filter(id => {
     const tab = byId.get(id)
@@ -191,7 +191,8 @@ export function NavBar({
   }
   React.useLayoutEffect(() => {
     if (route === lastRoute) return
-    if (activeSection === 'canvas-root' && cur.id !== 'global' && !favorites.has(currentPlugin))
+    const visibleFolder = cur.id.startsWith('folder:') && visibleGroups.has(cur.id.slice(7))
+    if (filtered && activeSection === 'canvas-root' && cur.id !== 'global' && !visibleFolder && !favorites.has(currentPlugin))
       filterFavorites(false)
     revealSection()
     if (activeSection !== 'canvas-root' || index || cur.id === 'global') setLastRoute(route)
@@ -388,8 +389,8 @@ export function NavBar({
       <SegmentedControl aria-label="插件配置显示范围" fullWidth size="sm"
         value={favoritesOnly ? 'favorites' : 'all'}
         options={[
-          { value: 'all', label: '全部', count: plugins.size },
           { value: 'favorites', label: '常用', count: pinned.length },
+          { value: 'all', label: '全部', count: plugins.size },
         ]}
         onChange={value => filterFavorites(value === 'favorites')} />
       {favoritesOnly && !pinned.length &&
