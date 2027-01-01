@@ -1,3 +1,4 @@
+import { Session } from '../../src/core/pipeline/session.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
@@ -141,8 +142,8 @@ test('官方机器人：群 @ 消息走 group_openid，回复带 msg_id 与递�
   assert.equal(harness.messages[0].userId, 'member-1')
   assert.equal(harness.messages[0].content, '点歌 稻香')
 
-  await bot.sendMessage('group-openid-1', '收到', { replyTo: 'in-1' })
-  await bot.sendMessage('group-openid-1', '马上', { replyTo: 'in-1' })
+  await bot.sendMessage('group-openid-1', '收到', { messageId: 'in-1' })
+  await bot.sendMessage('group-openid-1', '马上', { messageId: 'in-1' })
 
   const sends = harness.requests.filter((request) =>
     request.url.endsWith('/v2/groups/group-openid-1/messages'),
@@ -177,6 +178,24 @@ test('官方机器人：单聊事件用 user_openid 当会话 id', async (t) => 
   assert.equal(send.body.content, '你好呀')
 })
 
+test('事件编号和发送回执都不会变成下一条回复的来源', async t => {
+  const harness = createHarness()
+  const bot = await harness.spec.connect({}, harness.runtime)
+  t.after(() => harness.spec.disconnect(bot, {}))
+  for (const messageId of [undefined, '', ' ', '0']) {
+    const session = new Session({ bot, channelId: 'group', type: 'group', userId: 'user', content: '', messageId })
+    assert.ok(session.event.id)
+    assert.equal(session.messageId, undefined)
+    assert.equal(session.isProactive, true)
+    assert.equal((await session.send('主动消息')).length, 1)
+    await session.withContent('后续事件').send('继续')
+    assert.equal(session.messageId, undefined)
+  }
+  for (const { body } of harness.requests.filter(r => r.url.endsWith('/messages'))) {
+    assert.ok(!('msg_id' in body) && !('msg_seq' in body))
+  }
+})
+
 test('异步回复携带触发消息的 ID，交错的私聊与群聊各自计数', async (t) => {
   const harness = createHarness()
   const bot = await harness.spec.connect({}, harness.runtime)
@@ -185,9 +204,13 @@ test('异步回复携带触发消息的 ID，交错的私聊与群聊各自计�
   harness.runtime.emitMessage = (message) => {
     replies.push(
       Promise.resolve().then(async () => {
-        if (message.type === 'group') await bot.sendMessage(message.channelId, '群回复')
-        else await bot.sendPrivateMessage(message.userId, '私聊回复')
-        await bot.sendPrivateMessage('another-user', '另一个会话')
+        const session = new Session({ bot, ...message })
+        assert.equal(session.isProactive, false)
+        await session.send('正常回复')
+        if (message.type === 'group') await bot.sendMessage(message.channelId, '主动推送', { replyTo: 'quote-only' })
+        else await bot.sendPrivateMessage(message.userId, '主动私聊')
+        await session.withContent('派生命令').send('再回复一次')
+        await session.send('主动事件', { proactive: true })
       }),
     )
   }
@@ -208,6 +231,10 @@ test('异步回复携带触发消息的 ID，交错的私聊与群聊各自计�
     [
       ['group-in', 1],
       ['user-in', 1],
+      [undefined, undefined],
+      [undefined, undefined],
+      ['group-in', 2],
+      ['user-in', 2],
       [undefined, undefined],
       [undefined, undefined],
     ],
@@ -298,7 +325,7 @@ test('生图内容在单聊和群聊先上传再发送，保留图文顺序和�
           ],
         },
       ],
-      { replyTo: dest },
+      { messageId: dest },
     )
     assert.deepEqual(
       requests.map((r) => new URL(r.url).pathname),
@@ -346,8 +373,8 @@ test('QQ 官方机器人在单聊和群聊中直接支持原生 Markdown，忽�
     assert.equal(bot.supports('quote'), false)
     assert.equal(bot.supports('voice'), false)
     const body = '<message>开头<qq:markdown>**正文**</qq:markdown>结尾</message>'
-    if (direct) await bot.sendPrivateMessage('target', body, { replyTo: 'incoming' })
-    else await bot.sendMessage('target', body, { replyTo: 'incoming' })
+    if (direct) await bot.sendPrivateMessage('target', body, { messageId: 'incoming' })
+    else await bot.sendMessage('target', body, { messageId: 'incoming' })
     const sends = requests.filter(r => r.url.endsWith('/' + (direct ? 'users' : 'groups') + '/target/messages')).map(r => r.body)
     assert.deepEqual(sends.map(r => r.msg_type), [0, 2, 0])
     assert.deepEqual(sends[1], {

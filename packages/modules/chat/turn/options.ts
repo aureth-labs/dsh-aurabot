@@ -69,7 +69,9 @@ export interface ReceiveOwnerMessageOptions {
   image?: Buffer
   wav?: Buffer
   via?: string
+  /** 日志来源标识，不作为平台回复目标。 */
   originId?: string
+  messageId?: string
   assertAuthorized?: () => void
 }
 

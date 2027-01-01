@@ -1,3 +1,4 @@
+import { sourceMessageId } from '../source-id.ts'
 import { randomUUID } from 'node:crypto'
 import type { AdapterRuntime, InboundMessage } from '../../../types/adapter/adapter.ts'
 import type { BotLike } from '../../../types/adapter/bot.ts'
@@ -20,7 +21,7 @@ export function adapterMessage(input: InboundMessage) {
     user: input.author ? { ...input.author, id: input.userId } : { id: input.userId, name: input.userName },
     member: input.memberName ? { nick: input.memberName } : undefined,
     message: {
-      id: input.messageId,
+      id: sourceMessageId(input.messageId),
       created_at: input.timestamp,
       get content() { return encoded ??= toSatoriBody(elements) },
     },
@@ -72,7 +73,7 @@ export function messageEvent(
     guild: input.guild,
     member: input.member,
     message: {
-      id: input.message.id,
+      id: sourceMessageId(input.message.id),
       created_at: input.message.created_at ?? timestamp,
       get content() { return input.message.content ?? '' },
       elements,

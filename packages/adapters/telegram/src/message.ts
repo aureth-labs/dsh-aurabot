@@ -1,3 +1,4 @@
+import { sourceMessageId } from '../../../../src/core/message/source-id.ts'
 import { MessageEncoder } from '../../../../src/core/message/element/encoder.ts'
 import { h } from '../../../../src/core/message/element/element.ts'
 import type { Element } from '../../../../src/types/core/element.ts'
@@ -151,7 +152,7 @@ export function inbound(
     ...(!direct && message.chat.title && { channelName: message.chat.title }),
     userId: String(sender.id),
     userName: message.sender_chat?.title || displayName(sender),
-    messageId: String(message.message_id),
+    messageId: sourceMessageId(message.message_id),
     sn,
     timestamp: message.date * 1000,
     elements,

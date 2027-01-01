@@ -10,7 +10,7 @@ import { recordSessionUsage } from '../../../../src/core/llm/usage/usage.ts'
 import { withChatSettings } from '../context/settings.ts'
 import { sessionKey, assistantReplyText, SOURCE_KIND } from '../context/context.ts'
 import { personaScope } from '../../../../src/persona/personas.ts'
-import { everyStepMode as everyStepOn, adoptInterim, mergeStepText, similarText, takeInterim } from './steps.ts'
+import { everyStepMode as everyStepOn, mergeStepText } from './steps.ts'
 import { markerApplies } from '../../../../src/chat/reply/context/reply-marker.ts'
 
 const hostNotices = new Set([
@@ -104,11 +104,29 @@ export function createTurnEvents({
         return receipt
       }
     }
+
+    function sendInterim(text: string, receipt: string, messageId: string | undefined) {
+      const options = {
+        sourceUserId: replyAuthor(st),
+        sourceUserIds: replySenders(st),
+        own: true,
+        modelReply: true,
+        interim: true,
+        onDelivered: st.onDelivered,
+        incomingReply: Boolean(st.turnToken),
+        replyToken: replySnapshot(st.turnToken, st, messageId),
+        quoteIds: st.quoteIds,
+      }
+      return chainSend(chatId, () => deliver(chatId, text, options), '分条发送出错：')
+        .then(recordReceipt(receipt))
+    }
+
     if (event.type === 'user/message') {
       const message = event.data?.message ?? event.data
       const source = event.data?.source ?? message?.source
 
       if (source?.kind === SOURCE_KIND) {
+        const previousSource = st.messageId
         if (!acceptInput(st, message.id)) {
           if (!st.accepted) st.accepted = new Set()
           return
@@ -116,10 +134,16 @@ export function createTurnEvents({
         const token = st.turnToken
         if (token?.steerId && message.id === token.steerId) {
           token.steerId = undefined
-          acceptSupplement(token, token.steerVersion)
-          st.text = st.mergedText = st.interimText = st.rawReplyText = st.toolText = ''
-          st.toolPreface = null
-          log.debug?.(chatId + '：模型已接收补充，丢弃上一版草稿')
+
+          // 普通补充不撤销上一条已经生成的正文。撤回和更正才使旧稿失效。
+          if (token.blocked) {
+            acceptSupplement(token, token.steerVersion)
+            st.toolPreface = null
+          } else if (st.text && !st.system && !st.suppressDelivery && !chatId.startsWith('system:')) {
+            const delivery = sendInterim(st.text, 'supplement:' + message.id, previousSource)
+            st.toolPreface = { turn: st.lastTurn, delivery }
+          }
+          st.text = st.rawReplyText = st.toolText = ''
         }
         refreshQueuedTools?.(key)
         return
@@ -133,6 +157,7 @@ export function createTurnEvents({
       if (!st.accepted?.size) st.taskSourceId = undefined
       const operator = kind === 'user' && !source.principal
       if (operator) {
+        st.messageId = undefined
         st.directOwner = true
         st.toolRound = Symbol()
         refreshQueuedTools?.(key)
@@ -146,7 +171,7 @@ export function createTurnEvents({
         st.senders = new Set()
         st.authoritySenders = undefined
         st.directRequester = null
-        st.messageId = ''
+        st.messageId = undefined
         st.toolRound = undefined
         refreshQueuedTools?.(key)
       }
@@ -197,86 +222,34 @@ export function createTurnEvents({
         }
       }
 
-      const framedToolReply = hasToolCall && raw.startsWith('<message>')
-      if (framedToolReply && !internal) {
-        const calls = d.message.content.filter(
-          (block) => block.type === 'tool-call' || block.type === 'tool_use',
-        )
-        const stepKey = JSON.stringify([d.turn, d.step, calls.map((call) => call.id), raw])
-        if (st.toolPreface?.key === stepKey) return
-        const text = mergeStepText(st.lastTurn === d.turn ? st.text : '', raw)
-        const options = {
-          sourceUserId: replyAuthor(st),
-          sourceUserIds: replySenders(st),
-          own: true,
-          modelReply: true,
-          interim: true,
-          onDelivered: st.onDelivered,
-          incomingReply: Boolean(st.turnToken),
-          replyToken: replySnapshot(st.turnToken, st),
-          quoteIds: st.quoteIds,
-        }
-        const delivery = chainSend(
-          chatId,
-          () => deliver(chatId, text, options),
-          '工具前回复发送出错：',
-        ).then(recordReceipt('preface:' + d.turn + ':' + d.step))
-        st.toolPreface = {
-          key: stepKey,
-          turn: d.turn,
-          delivery,
-          text: mergeStepText(st.toolPreface?.turn === d.turn ? st.toolPreface.text : '', text),
-        }
+
+      if (internal) {
         st.lastTurn = d.turn
-        st.text = st.mergedText = st.interimText = st.toolText = ''
+        if (raw) st.text = everyStepOn(getConfig().chat?.everyStep, st) ? raw : mergeStepText(st.text, raw)
         return
       }
-
+      if (!raw) return
+      // 仅对宿主重复上报的同一步事件去重，不根据气泡文字或相似度删消息。
+      const previous = st.lastTurn === d.turn ? st.text || '' : ''
+      if (st.lastTurn !== d.turn) st.replyEvents = undefined
       st.lastTurn = d.turn
-
-      if (everyStepOn(getConfig().chat?.everyStep, st)) {
-        st.text = raw || st.text
-        st.mergedText = ''
-      } else {
-        const adopted = adoptInterim(st, { turn: d.turn, step: d.step })
-        if (adopted) st.mergedText = mergeStepText(st.mergedText, adopted)
-        if (raw) st.mergedText = mergeStepText(st.mergedText, raw)
-        st.text = st.mergedText || st.text
+      const id = d.message?.id || (hasToolCall && d.message.content.find(b =>
+        (b?.type === 'tool-call' || b?.type === 'tool_use') && b.id)?.id)
+      if (id || d.step != null) {
+        const eventKey = JSON.stringify([id, d.step, raw])
+        const seen = (st.replyEvents ??= new Set())
+        if (seen.has(eventKey)) return
+        seen.add(eventKey)
       }
-
-      if (raw && !internal && everyStepOn(getConfig().chat?.everyStep, st)) {
-        const dupThreshold = Number(getConfig().chat?.dupSimilarity ?? 0.45)
-        const prevSameTurn = st.interimTurn === d.turn ? String(st.interimText || '') : ''
-        const repeated = Boolean(prevSameTurn) && similarText(prevSameTurn, raw) >= dupThreshold
-        const prev = takeInterim(st, { turn: d.turn, step: d.step, text: raw })
-        if (repeated && prev) {
-          log.debug(`${chatId}：这一段和上一段重复（相似度 ≥ ${dupThreshold}），不再单发`)
-        }
-        if (prev && !repeated) {
-          log.debug(`${chatId}：分条发出上一段（${prev.length} 字）`)
-          const onDelivered = st.onDelivered
-          const sourceUserId = replyAuthor(st)
-          const sourceUserIds = replySenders(st)
-          const replyToken = replySnapshot(st.turnToken, st)
-          const incomingReply = Boolean(replyToken)
-          const { quoteIds } = st
-          chainSend(
-            chatId,
-            () =>
-              deliver(chatId, prev, {
-                own: true,
-                modelReply: true,
-                interim: true,
-                onDelivered,
-                replyToken,
-                incomingReply,
-                sourceUserId,
-                sourceUserIds,
-                quoteIds,
-              }),
-            '分条发送出错：',
-          ).then(recordReceipt('step:' + d.turn + ':' + d.step))
-        }
+      if (hasToolCall) {
+        const delivery = sendInterim(previous + raw, 'preface:' + d.turn + ':' + d.step, st.messageId)
+        st.toolPreface = { turn: d.turn, delivery }
+        st.text = st.toolText = ''
+      } else if (previous && everyStepOn(getConfig().chat?.everyStep, st)) {
+        sendInterim(previous, 'step:' + d.turn + ':' + d.step, st.messageId)
+        st.text = raw
+      } else {
+        st.text = previous + raw
       }
       return
     }

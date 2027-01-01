@@ -144,7 +144,7 @@ export function createSessionMount({
                 const fixedNotice = typeof slow === 'function' ? slow(args) : typeof slow === 'string' ? slow : ''
                 if (typeof slow === 'function' && !fixedNotice) return tool.execute(args, exec)
                 let fired = false
-                const replyToken = turnState.get(sid)?.turnToken
+                const { turnToken: replyToken, messageId } = turnState.get(sid) || {}
                 const isCurrent = () =>
                   !isDisposed() &&
                   running.has(chat.chatId) &&
@@ -165,9 +165,9 @@ export function createSessionMount({
                     state.text = ''
                   }
                   const notify = () => sendSlowNotice(chat.chatId, said, isCurrent)
-                  const delivery = replyToken?.replyTo
+                  const delivery = replyToken && (replyToken.replyTo || messageId)
                     ? outputScope.run(
-                        { chatId: chat.chatId, incomingReply: true, replyToken, sent: 0 },
+                        { chatId: chat.chatId, incomingReply: true, replyToken: { ...replyToken, messageId }, sent: 0 },
                         notify,
                       )
                     : notify()

@@ -1,6 +1,5 @@
 import { collectSends, sentIds } from '../../../../../src/core/bot/receipts.ts'
-import { AsyncLocalStorage } from 'node:async_hooks'
-import type { InboundMessage } from '../../../../../src/types/adapter/adapter.ts'
+import { sourceMessageId } from '../../../../../src/core/message/source-id.ts'
 import type {
   BotStatus,
   Capability,
@@ -63,9 +62,6 @@ export class QQOfficialBot extends Bot {
   private readonly voiceData?: QQOfficialBotInit['voiceData']
   private readonly key: string
   private readonly log?: { warn: (...args: any[]) => void }
-  private readonly incoming = new AsyncLocalStorage<
-    Pick<InboundMessage, 'type' | 'channelId' | 'messageId'>
-  >()
   private readonly sequences = new Map<string, number>()
   private profile: { name?: string; avatar?: string } = {}
   private self = ''
@@ -149,10 +145,6 @@ export class QQOfficialBot extends Bot {
     return Boolean(this.voiceData)
   }
 
-  dispatch(message: InboundMessage, deliver: () => void): void {
-    this.incoming.run(message, deliver)
-  }
-
   protected createMessageEncoder(id: string, options?: SendOptions, direct = false) {
     this.assertOnline('sendMessage')
     const type = direct ? 'private' : 'group'
@@ -198,15 +190,13 @@ export class QQOfficialBot extends Bot {
 
   private replyFields(type: 'group' | 'private', id: string, options?: SendOptions) {
     const body: Pick<QQOfficialMessageParams, 'msg_id' | 'msg_seq'> = {}
-    const incoming = this.incoming.getStore()
-    const replyTo =
-      options?.replyTo ||
-      (incoming?.type === type && incoming.channelId === id ? incoming.messageId : undefined)
-    if (replyTo) {
-      body.msg_id = replyTo
-      body.msg_seq = (this.sequences.get(replyTo) ?? 0) + 1
-      this.sequences.delete(replyTo)
-      this.sequences.set(replyTo, body.msg_seq)
+    const source = options?.proactive ? undefined : sourceMessageId(options?.messageId)
+    if (source) {
+      const key = JSON.stringify([type, id, source])
+      body.msg_id = source
+      body.msg_seq = (this.sequences.get(key) ?? 0) + 1
+      this.sequences.delete(key)
+      this.sequences.set(key, body.msg_seq)
       if (this.sequences.size > 8192) this.sequences.delete(this.sequences.keys().next().value)
     }
     return body

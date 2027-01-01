@@ -25,8 +25,8 @@ export function purposeDeliveryOutcome(result: any) {
 }
 
 const failures = new Map([
-  ['account-403', '模型账号不可用（403），请检查账号或账号池'],
-  ['account', '模型账号不可用，请检查账号或账号池'],
+  ['account-403', '模型账号不可用（403），请检查模型服务的会话绑定和账号池'],
+  ['account', '模型账号不可用，请检查模型服务的会话绑定和账号池'],
   ['forbidden', '模型服务拒绝访问（403），请检查账号权限'],
   ['unauthorized', '模型服务认证失败（401），请检查凭据'],
   ['busy', '模型服务请求过于频繁（429），请稍后再试'],

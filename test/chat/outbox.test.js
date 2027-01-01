@@ -162,6 +162,20 @@ test('模式改变后旧 AI 群回复不补发；模块消息仍补发', async (
   assert.equal(calls.length, 1)
 })
 
+test('补发保留原平台来源，主动发言不借用队列编号或旧回复的来源', async () => {
+  const q = make()
+  const chatId = 'private:1#qq/adapter-onebot'
+  q.add({ chatId, message: text('被动回复'), incomingReply: true, messageId: 'origin-A' })
+  q.add({ chatId, message: text('主动发言'), proactive: 'purpose' })
+  q.add({ chatId, message: text('事件触发'), incomingReply: true })
+  const sources = []
+  await q.flush(async item => {
+    sources.push(item.messageId)
+    return { message_id: sources.length }
+  }, () => true)
+  assert.deepEqual(sources, ['origin-A', undefined, undefined])
+})
+
 test('主动发言带来路，补发回调能看到原消息', async () => {
   const q = make()
   const message = text('刚看到一只猫')
@@ -183,7 +197,7 @@ test('主动发言带来路，补发回调能看到原消息', async () => {
   assert.equal('proactive' in flushed[1], false)
 })
 
-test('收到补充后仅丢弃本会话该发言人的待补发回复', async () => {
+test('明确撤销时仅丢弃本会话该发言人的待补发回复', async () => {
   const q = make()
   const add = (chatId, note, sender) =>
     q.add({

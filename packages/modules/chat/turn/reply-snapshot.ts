@@ -10,11 +10,12 @@ export function replyAuthor(state): string | undefined {
   )
 }
 
-export function replySnapshot(token, state) {
+export function replySnapshot(token, state, messageId?: string) {
   if (!token) return token
   const version = token.version
   const snapshot = {
     ...token,
+    messageId,
     answeredIds: (state.answeredIds ??= new Set<string>()),
     get superseded() {
       const invalid = token.superseded || token.blocked ||

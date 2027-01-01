@@ -60,7 +60,6 @@ export function createGroupEvents(deps: GroupEventDeps) {
       channelId: chat.groupId,
       userId: chat.userId,
       userName: nickname,
-      messageId: '0',
       elements: [{ type: 'file', attrs: { ...ev.file } }],
     })
   }
@@ -140,7 +139,6 @@ export function createGroupEvents(deps: GroupEventDeps) {
       channelId: ev.channelId,
       userId: poker,
       userName: nickname,
-      messageId: '',
       elements: [
         { type: 'at', attrs: { id: self } },
         {

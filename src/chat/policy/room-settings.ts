@@ -24,7 +24,7 @@ function object(value: unknown): value is Settings {
 export const defaultInputWait = {
   mode: 'adaptive' as 'fixed' | 'adaptive' | 'off',
   quietSec: 5,
-  incompleteSec: 15,
+  incompleteSec: 10,
   threshold: 0.8,
 }
 

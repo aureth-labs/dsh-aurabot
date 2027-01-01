@@ -7,7 +7,7 @@ export function participantRank(directory, target, userId: string) {
   return rank ?? -1
 }
 
-export function stageInput(state, id: string, sender, opts, messageId: string) {
+export function stageInput(state, id: string, sender, opts, messageId?: string) {
   const pending = state.stagedInputs ??= new Map()
   pending.set(id, {
     senders: [sender, ...(opts.extraSenders || [])].filter(Boolean).map(String),

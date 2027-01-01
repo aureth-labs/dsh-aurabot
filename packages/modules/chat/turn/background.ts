@@ -278,7 +278,7 @@ export function createBackgroundTurns({
             signal: controller.signal, system, noTools: true,
             maxTokens: Math.max(1, Math.floor(Number(maxOutputTokens) || 4096)),
             usageContext: roomTarget ? { target: roomTarget, persona: body } : undefined,
-            module: chat.chatId, usageTask: title, sessionId: chat.chatId,
+            module: chat.chatId, usageTask: title, usageChat: chat.chatId,
             preamble: timed ? '【本轮附注】\n\n' + currentTimeStamp() : '', text: String(prompt),
           })
           assertCurrent()

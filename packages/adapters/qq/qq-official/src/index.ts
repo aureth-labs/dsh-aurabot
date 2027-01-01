@@ -103,7 +103,7 @@ export function createQQOfficialBotSpec(defaults: QQOfficialBotSpecOptions = {})
           if (bot.status !== 'online') return
           const message = inboundOf(type, data)
           if (message) {
-            bot.dispatch(message, () => emitAdapterMessage(runtime, { ...message, sn }))
+            emitAdapterMessage(runtime, { ...message, sn })
             return
           }
           const memberEvents = {
@@ -178,7 +178,7 @@ export function inboundOf(type: string, data: Record<string, any>): InboundMessa
     userId,
     userName: userId,
     content: String(data.content ?? '').trim(),
-    messageId: data.id === undefined ? undefined : String(data.id),
+    messageId: data.id == null ? undefined : String(data.id),
     timestamp: Date.parse(String(data.timestamp ?? '')) || Date.now(),
     raw: data,
   }

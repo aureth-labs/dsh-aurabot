@@ -1,3 +1,4 @@
+import { sourceMessageId } from '../../../../src/core/message/source-id.ts'
 import { emitAdapterMessage } from '../../../../src/core/message/satori/event.ts'
 import { pollDelay, retryNotice, waitForPoll } from '../../heartbeat.ts'
 import { Schema } from '../../../../src/core/config/shape/schema.ts'
@@ -58,7 +59,7 @@ function directMessage(row, partner: string): Message | undefined {
     typeof text === 'string' ? text : type === 2 ? '' : '[哔哩哔哩消息类型 ' + type + ']'
   return {
     channelId: partner,
-    id: String(row.msg_key),
+    id: sourceMessageId(row.msg_key) ?? '',
     userId: String(row.sender_uid),
     content,
     elements: type === 2 ? [h.image(body.url)] : [h.text(content)],
@@ -194,7 +195,7 @@ export async function apply(ctx: PluginContext, cfg) {
             if (!((sender === id && receiver === uid) || (sender === uid && receiver === id)))
               continue
             const msg = directMessage(row, id)
-            if (msg) rows.push(msg)
+            if (msg?.id) rows.push(msg)
           }
           return rows.sort((a, b) =>
             query.order === 'asc' ? a.createdAt - b.createdAt : b.createdAt - a.createdAt,
@@ -286,16 +287,16 @@ export async function apply(ctx: PluginContext, cfg) {
                 signal.throwIfAborted()
                 if (pending.length) recovered()
                 for (const m of pending) {
-                  const key = String(m.msg_key),
+                  const key = sourceMessageId(m.msg_key),
                     time = m.timestamp * 1000
                   if (
-                    seen.has(key) ||
+                    (key && seen.has(key)) ||
                     String(m.sender_uid) !== String(s.talker_id) ||
                     String(m.receiver_id) !== uid ||
                     (m.msg_status === 1 && Number(m.msg_type) !== 5)
                   )
                     continue
-                  seen.add(key)
+                  if (key) seen.add(key)
                   if (seen.size > cfg.maxCacheSize) seen.delete(seen.values().next().value!)
                   if (Number(m.msg_type) === 5) {
                     const removed = String(m.content).replace(/^"|"$/g, '')
@@ -312,7 +313,7 @@ export async function apply(ctx: PluginContext, cfg) {
                   const message = directMessage(m, partner)
                   if (!message) continue
                   const { elements } = message
-                  bot.dm.set(partner + '/' + key, message)
+                  if (key) bot.dm.set(partner + '/' + key, message)
                   if (bot.dm.size > cfg.maxCacheSize) bot.dm.delete(bot.dm.keys().next().value!)
                   emitAdapterMessage(runtime, {
                     type: 'private',

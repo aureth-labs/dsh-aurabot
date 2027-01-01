@@ -194,7 +194,7 @@ export interface LlmParams {
   system: string
   messages: unknown[]
   maxTokens: number
-  sessionId: string
+  sessionId?: string
   temperature?: number
   reasoningEffort?: string
 }
@@ -223,7 +223,10 @@ export interface AskModelOptions {
   model?: { provider: string; model: string }
   module?: string
   usageTask?: string
+  /** AuraBot 内部任务所属房间，仅用于用量归属。 */
+  usageChat?: string
   usageContext?: { target: Target; task?: string; persona?: string }
+  /** 仅传宿主分配的会话 ID，独立生成时省略。 */
   sessionId?: string
 }
 
@@ -293,6 +296,8 @@ async function generateModel(dsh, llm, o: AskModelOptions, t): Promise<string> {
     ...priorMessages,
     { role: 'user', id: randomUUID(), content, source: { kind: 'plugin', plugin: 'aurabot' } },
   ]
+  // 部分提供方按会话绑定账号。排除旧版内部占位符，真实 ID 即便未在内存中也交由宿主解析。
+  const sessionId = o.sessionId
   const base: LlmParams = {
     ...(o.signal && { signal: o.signal }),
     provider: t.provider,
@@ -300,8 +305,8 @@ async function generateModel(dsh, llm, o: AskModelOptions, t): Promise<string> {
     system: cleanText(o.system || ''),
     messages,
     maxTokens: o.maxTokens || 600,
-
-    sessionId: o.sessionId || 'aurabot-background',
+    ...(sessionId?.trim() && sessionId !== 'aurabot-background' &&
+      !sessionId.startsWith('system:') && { sessionId }),
   }
   let temperature = o.temperature ?? 0.3
   let effort = await pickReasoningEffort(
@@ -319,7 +324,7 @@ async function generateModel(dsh, llm, o: AskModelOptions, t): Promise<string> {
   const proxy = modelProxy(
     llm,
     {
-      chat: context?.target ? roomKey(context.target) : o.noTools ? o.sessionId : undefined,
+      chat: context?.target ? roomKey(context.target) : o.usageChat ?? (o.noTools ? o.sessionId : undefined),
       module: source,
       task: context?.task || o.usageTask,
       provider: t.provider,

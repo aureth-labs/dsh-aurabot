@@ -136,6 +136,7 @@ export function createTurnQueue({
       batch.count = rows.length
       if (rows.length) {
         batch.texts = rows
+        batch.messageId = rows.at(-1).row.mid
         batch.images = rows.flatMap(row => row.images)
         batch.queryTexts = rows.map(row => row.userText).filter(Boolean)
         batch.turnNotes = [...new Set(rows.flatMap(row => row.turnNotes))]

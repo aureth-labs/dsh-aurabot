@@ -251,7 +251,7 @@ export function createOutbound(deps: OutboundDeps) {
       (item) => {
         const tgt = targetOf(item.chatId)
         if (!tgt) throw Object.assign(new Error('补发目标无效'), { uncertain: true })
-        return transmit(tgt, item.message, undefined, undefined, undefined, item.selfId)
+        return transmit(tgt, item.message, item.selfId, item.messageId ? { messageId: item.messageId } : {})
       },
       (item) => {
         if (!item.selfId) return false

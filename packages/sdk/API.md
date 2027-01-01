@@ -727,6 +727,8 @@ Bot 承载平台 API，方法面对齐 Satori：
 
 订阅 `login-added`、`login-updated` 和 `login-removed` 可取得当前实例和 Login 资源。订阅 `message-created` 可处理入站消息。从 `session.event` 读取事件、来源和消息资源，从 `session.messageId` 读取消息 ID。`session.sendQueued(content, delay)` 与下一条排队发送间隔指定毫秒数（默认 0），`cancelQueued()` 取消同一机器人、同一会话仍在等待的消息。
 
+AuraBot 通过来源消息区分触发方式。有 `session.messageId` 表示响应平台消息，缺少该字段表示主动触发（`session.isProactive`），例如定时任务、主动私聊或戳一戳。`session.send()` 自动携带原始来源。直接调用 `bot.sendMessage()` 或 `bot.sendPrivateMessage()` 时默认主动发送，需要响应原消息时才传 `{ messageId: session.messageId }`。QQ 官方适配器用它生成 `msg_id` 和 `msg_seq`。`replyTo` 仅指定回复目标，不能替代来源。事件编号、宿主会话编号和发送成功后的回执也不能填入 `messageId`。触发方式不决定用户权限。
+
 OneBot v11 机器人额外提供 `bot._request(action, params, options?)`，用当前实例的连接向协议端发送原始动作。
 
 `bot.protocol` 表示实际接入协议。普通 OneBot v11 和托管 NotRainMeow 均声明 `onebot`，QQ 开放平台声明 `qq-official`。适配器可在清单的 `aurabot.protocol` 和 Bot 对象上声明同一标识，让面板在账号离线时也能展示协议。

@@ -30,7 +30,7 @@ export async function queueIncomingMessage({
   session, now, imagesOf, poke, self, animatedNote, limits, quoteImages, activity, admin,
   onActivity, mode, enqueue,
 }) {
-  if (msg.kind === 'private') void maybeReact(msg)
+  if (!session.parent && msg.kind === 'private') void maybeReact(msg)
   let text = msg.text
   const voiceText =
     cfg.voice.asr && msg.records.length
@@ -158,6 +158,7 @@ export async function queueIncomingMessage({
       mode,
       {
         messageId: msg.messageId,
+        derived: Boolean(session.parent),
         userText: text,
         source: {
           userId: msg.userId,

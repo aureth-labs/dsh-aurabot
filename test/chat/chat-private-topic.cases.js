@@ -100,7 +100,7 @@ export function registerPrivateTopicTests({ deferred, setup, event, sessionOf, u
       await p.send(make())
       await p.tick()
       assert.equal(p.agent.steered.length, 1)
-      assert.deepEqual(await p.finish(), ['另一件事'])
+      assert.deepEqual(await p.finish(), ['推荐阅读《三体》', '另一件事'])
     })
   }
 
@@ -117,7 +117,7 @@ export function registerPrivateTopicTests({ deferred, setup, event, sessionOf, u
     await p.send(emoji())
     await p.tick()
     assert.equal(p.agent.steered.length, 1)
-    assert.deepEqual(await p.finish(), ['另一件事'])
+    assert.deepEqual(await p.finish(), ['推荐阅读《三体》', '另一件事'])
   })
 
   test('#828 关闭输入等待时，原回答与贴纸各自的多个气泡按序完整投递', async t => {
@@ -140,7 +140,7 @@ export function registerPrivateTopicTests({ deferred, setup, event, sessionOf, u
     await p.recall(reaction)
     await p.tick()
     assert.equal(p.agent.steered.length, 1)
-    assert.deepEqual(await p.finish(), ['另一件事'])
+    assert.deepEqual(await p.finish(), ['推荐阅读《三体》', '另一件事'])
     assert.match(p.inputs[1].inputText, /只要中文作品/)
     assert.doesNotMatch(p.inputs[1].inputText, /动画表情|message-deleted/)
   })
@@ -176,19 +176,19 @@ export function registerPrivateTopicTests({ deferred, setup, event, sessionOf, u
       await p.send(make(p.question))
       await p.tick()
       assert.equal(p.agent.steered.length, 1)
-      assert.deepEqual(await p.finish(), ['另一件事'])
+      assert.deepEqual(await p.finish(), ['推荐阅读《三体》', '另一件事'])
     })
   }
 
   for (const action of ['撤回原问题', '更正', '取消', '引用原问题']) {
-    test('#828 有历史话题排队时优先处理' + action + '，不能发送失效的原答复', async t => {
+    test('#828 有历史话题排队时优先处理' + action + '，只在撤回或明确更正时拦截原回复', async t => {
       const p = await start(t, { answer: '/' })
       await p.send(history())
       if (action === '撤回原问题') await p.recall(p.question)
       else if (action === '引用原问题') await p.send(say('要短篇', [reply(p.question.message_id)]))
       else await p.send(say(action + '，算了'))
       await p.tick()
-      assert.deepEqual(await p.finish(), [])
+      assert.deepEqual(await p.finish(), action === '引用原问题' ? ['推荐阅读《三体》'] : [])
       assert.equal(p.cancelled(), Number(action === '更正' || action === '取消'))
       assert.match(p.inputs[1].inputText, /message-deleted|更正|取消|要短篇/)
       assert.doesNotMatch(p.inputs[1].inputText, /那年旅行/)

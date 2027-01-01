@@ -15,11 +15,14 @@ const owner = '10000001',
   bot = '20000002',
   group = '30000003'
 
-for (const stage of ['生成中', '发送前', '网关回执前']) {
+for (const [stage, correction] of [
+  ['生成中', false], ['发送前', false], ['网关回执前', false],
+  ['生成中', true], ['发送前', true],
+]) {
   test(
     stage === '网关回执前'
       ? '已提交给网关的多气泡回复发完后再处理补充'
-      : '同一发言人在' + stage + '补充，只有新回复投递',
+      : '同一发言人在' + stage + (correction ? '明确更正，只有新回复投递' : '另提问题，无法追加时按序投递两份答复'),
     async (t) => {
       process.env.AURABOT_DATA_DIR = mkdtempSync(join(root, 'case-'))
       t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
@@ -99,7 +102,7 @@ for (const stage of ['生成中', '发送前', '网关回执前']) {
       await say(1, '请看看这个问题？')
       t.mock.timers.tick(15000)
       await entered.promise
-      await say(2, '还想问个补充问题？')
+      await say(2, correction ? '更正，请改答补充问题' : '还想问个补充问题？')
       t.mock.timers.tick(15000)
       resume.resolve()
       if (stage === '网关回执前') {
@@ -113,10 +116,15 @@ for (const stage of ['生成中', '发送前', '网关回执前']) {
         assert.match(sent[2], /新的答复/)
         return
       }
-      for (let i = 0; i < 300 && !sent.length; i++) await new Promise(setImmediate)
+      const expected = correction ? 1 : 2
+      for (let i = 0; i < 300 && sent.length < expected; i++) {
+        await new Promise(setImmediate)
+        t.mock.timers.tick(2000)
+      }
       assert.equal(fake.turns.length, 2)
-      assert.equal(sent.length, 1)
-      assert.match(sent[0], /新的答复/)
+      assert.equal(sent.length, expected)
+      if (!correction) assert.match(sent[0], /旧的答复/)
+      assert.match(sent.at(-1), /新的答复/)
     },
   )
 }

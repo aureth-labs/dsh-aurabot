@@ -86,6 +86,7 @@ export interface LlmFacade {
     usageContext?: { target: Target; task?: string; persona?: string }
     text: string
     system?: string
+    /** DSH 宿主实际分配的会话 ID。独立生成时留空，勿填写平台消息 ID 或内部任务名。 */
     sessionId?: string
     maxTokens?: number
     temperature?: number

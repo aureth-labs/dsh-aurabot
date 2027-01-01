@@ -1,3 +1,4 @@
+import { sourceMessageId } from '../../../../src/core/message/source-id.ts'
 import { createHistorySeed } from './history-seed.ts'
 import { chatPolicy } from '../../../../src/core/module/context/chat-policy.ts'
 import { captureTarget } from '../../../../src/core/bot/target-scope.ts'
@@ -62,6 +63,8 @@ export function createTurnSubmission({
   async function pushToSession(chat, content, senderId, opts: PushToSessionOptions = {}) {
     assertActive()
     opts.assertAuthorized?.()
+    // message.id 只匹配宿主输入回显，不能当作平台的来源消息。
+    const incomingId = sourceMessageId(opts.messageId)
     const turnToken = opts.turnToken
     const onTurnEnd = typeof opts.onTurnEnd === 'function' ? opts.onTurnEnd : null
     checkTurn(chat.chatId, turnToken)
@@ -153,6 +156,7 @@ export function createTurnSubmission({
           senderId,
           prevText,
           ...opts,
+          messageId: incomingId,
           recentMessages,
         })
         if (next === null) {
@@ -288,7 +292,7 @@ export function createTurnSubmission({
     assertMemoryCurrent()
     if (!opts.steer || chat.kind === 'group') checkTurn(chat.chatId, turnToken)
     const inputBatch = {
-      ids: opts.inputIds || opts.quoteIds || (opts.messageId ? [opts.messageId] : []),
+      ids: opts.inputIds || opts.quoteIds || (incomingId ? [incomingId] : []),
       evidence: [] as string[],
     }
     startTyping(key, chat)
@@ -347,7 +351,6 @@ export function createTurnSubmission({
       st.archivePersona = archivePersona
       st.archiveContextAt = archiveContextAt
     }
-    const incomingId = senderId ? String(opts.messageId || message.id) : ''
     if (!steer && !queuedNextTurn) st.stagedInputs?.clear()
     stageInput(st, message.id, senderId, opts, incomingId)
     if (queuedNextTurn) {

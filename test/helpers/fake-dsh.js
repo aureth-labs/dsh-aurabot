@@ -285,7 +285,7 @@ export function createFakeDsh({ brain }) {
           return
         }
         const { system, sessionId } = request
-        if (sessionId?.startsWith('system:')) {
+        if (system?.includes('本轮仅根据提供的资料生成结果。没有工具，不能执行操作。')) {
           const blocks = request.messages.at(-1).content
           const text = blocks.map(b => b.text).join('\n\n')
           const offeredTools = () => (request.tools || []).map(tool => tool.name)

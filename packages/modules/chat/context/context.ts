@@ -1,4 +1,4 @@
-import { splitReplyMessages } from '../../../../src/chat/reply/format/messages.ts'
+import { replyMessageFrames } from '../../../../src/chat/reply/format/messages.ts'
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { extractMarkedReply } from '../../../../src/chat/reply/context/reply-marker.ts'
@@ -114,28 +114,7 @@ export function assistantReplyText(message, requireMarker = false) {
     .map((b) => b.text)
     .join('\n')
   const body = requireMarker ? extractMarkedReply(text).text : text
-  const parts = splitReplyMessages(body)
-  const narration = (p) =>
-    !p.framed && !/^(?:<(?:affinity|mood|sticker-note|glimpse)\b[^>]*\/>\s*)+$/i.test(p.body)
-  const last = parts.findLastIndex((p) => p.framed)
-  if (last < 0) return ''
-  if (
-    parts.some(narration) &&
-    message.content.some((b) => b?.type === 'tool-call' || b?.type === 'tool_use')
-  )
-    return ''
-  const start = parts.slice(0, last).findLastIndex(narration) + 1
-  const final = parts.slice(start).filter((p) => p.framed)
-  const plain = final.map(({ body }) => body.replace(/^<text>([^<>]*)<\/text>$/i, '$1').trim())
-  return final
-    .filter((p, i) => {
-      if (start && p.body === final[i - 1]?.body) return false
-      const text = plain[i]
-      return !text || /[<>`]/.test(text) || text !== plain[i - 1] ||
-        text === plain[i - 2] || text === plain[i + 1]
-    })
-    .map((p) => '<message>' + p.body + '</message>')
-    .join('')
+  return replyMessageFrames(body)
 }
 
 export { reallySent } from '../../../../src/core/message/receipt.ts'

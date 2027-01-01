@@ -182,7 +182,9 @@ export function createTurnDelivery({
     ) {
       const all = joinSpoken(texts.map((t) => t.value))
       if (all.length <= voiceCfg.autoMaxChars && Math.random() < voiceCfg.autoChance * mood().voice)
-        items = [{ kind: 'voice', value: all }]
+        items = opts.modelReply
+          ? texts.map(item => ({ ...item, kind: 'voice' }))
+          : [{ kind: 'voice', value: all }]
     }
     items = limitReplyStickers(items)
     const inGroup = isSharedRoom(chatId)

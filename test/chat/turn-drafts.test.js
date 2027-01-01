@@ -61,7 +61,7 @@ test('只有思考后下一轮正常发送新正文', () => {
   s.end(2)
   assert.deepEqual(s.sent, ['<message>正式回复</message>'])
 })
-test('合法工具前言和最终的三条重复均保留，混入旁白的工具步不发', () => {
+test('工具前言和最终的三条重复均保留，忽略非正文内容', () => {
   const s = setup()
   const visible = '<message>我去查一下</message>'
   const triple = '<message>今天如果是疯狂星期四就好了</message>'.repeat(3)
@@ -69,23 +69,23 @@ test('合法工具前言和最终的三条重复均保留，混入旁白的工�
   s.step(1, [text('考虑回复' + visible.repeat(2)), call], 2)
   s.step(1, [text(triple)], 3)
   s.end(1)
-  assert.deepEqual(s.sent, [visible, triple])
+  assert.deepEqual(s.sent, [visible, visible.repeat(2), triple])
 })
-test('混杂候选草稿仅使用最后定稿段，明确沉默和工具后无正文不重试', () => {
+test('块外文字不截断消息，明确沉默和工具后无正文不重试', () => {
   const s = setup()
   const final = '<message>没缓过来呢</message>'
-  s.step(1, [text('候选<message>草稿</message>一条即可。' + final.repeat(2))])
+  s.step(1, [text('开头<message>第一条</message>中间备注。' + final.repeat(2))])
   s.end(1)
   s.step(2, [reasoning, text('/')])
   s.end(2)
   s.step(3, [reasoning, call])
   s.step(3, [reasoning], 2)
   s.end(3)
-  assert.deepEqual(s.sent, [final])
+  assert.deepEqual(s.sent, ['<message>第一条</message>' + final.repeat(2)])
   assert.equal(s.rewrites.length, 0)
 })
 
-test('同一轮只去掉相邻的重复文本，保留不同数值、引用和下一轮相同回复', () => {
+test('保留同一轮相邻的重复正文、不同数值、引用和下一轮相同回复', () => {
   const s = setup()
   const one = '<message>还有 10 分钟</message>'
   const two = '<message>还有 11 分钟</message>'
@@ -94,8 +94,22 @@ test('同一轮只去掉相邻的重复文本，保留不同数值、引用和�
   s.end(1)
   s.step(2, [text(one + one)])
   s.end(2)
-  assert.deepEqual(s.sent, [one + two + quote + quote, one])
+  assert.deepEqual(s.sent, [one + '<message><text>还有 10 分钟</text></message>' + two + quote + quote, one + one])
 })
+
+for (const everyStep of [true, false, 'auto']) {
+  test('相同或近似正文按步骤保留，同一事件回放只发一次 ' + everyStep, () => {
+    const s = setup({ everyStep, dupSimilarity: 0.1 })
+    const one = '<message>还有 10 分钟</message>'
+    const two = '<message>还有 11 分钟</message>'
+    s.step(1, [text(one)], 1)
+    s.step(1, [text(one)], 1)
+    s.step(1, [text(one)], 2)
+    s.step(1, [text(two)], 3)
+    s.end(1)
+    assert.deepEqual(s.sent, everyStep ? [one, one, two] : [one + one + two])
+  })
+}
 
 test('无令牌的延迟结束回执使用原会话键和旧轮身份，不借用排队轮次的时间', async () => {
   const releases = []

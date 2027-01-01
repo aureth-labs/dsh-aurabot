@@ -423,7 +423,7 @@ test('Bilibili DM polling, filtering and sending work while comment feeds are ra
             talker_id: 123,
             unread_count: 0,
             ack_seqno: 2694436475633680,
-            max_seqno: 2694436475633680,
+            max_seqno: 2694436475633681,
             session_ts: Date.now() * 1000,
           },
         ],
@@ -431,7 +431,7 @@ test('Bilibili DM polling, filtering and sending work while comment feeds are ra
     if (url.pathname.endsWith('/fetch_session_msgs')) {
       assert.equal(url.searchParams.get('talker_id'), '123')
       return new Response(
-        `{"code":0,"data":{"messages":[{"msg_key":1234567890123456789,"msg_seqno":2694436475633680,"msg_type":1,"timestamp":${Math.floor(Date.now() / 1000)},"sender_uid":123,"receiver_id":42,"content":"{\\"content\\":\\"hello\\"}"}]}}`,
+        `{"code":0,"data":{"messages":[{"msg_key":1234567890123456789,"msg_seqno":2694436475633680,"msg_type":1,"timestamp":${Math.floor(Date.now() / 1000)},"sender_uid":123,"receiver_id":42,"content":"{\\"content\\":\\"hello\\"}"},{"msg_seqno":2694436475633681,"msg_type":1,"timestamp":${Math.floor(Date.now() / 1000)},"sender_uid":123,"receiver_id":42,"content":"{\\"content\\":\\"no id\\"}"}]}}`,
       )
     }
     if (url.pathname === '/x/web-interface/view') {
@@ -488,7 +488,8 @@ test('Bilibili DM polling, filtering and sending work while comment feeds are ra
       throw Error('no message')
     }),
   ])
-  assert.equal(incoming.length, 1)
+  assert.equal(incoming.length, 2)
+  assert.equal(incoming[1].messageId, undefined)
   assert.equal(incoming[0].channelId, '123')
   assert.equal(incoming[0].messageId, '1234567890123456789')
   assert.equal((await bot.getMessageList('private:123'))[0].id, incoming[0].messageId)

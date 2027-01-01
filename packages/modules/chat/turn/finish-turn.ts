@@ -53,7 +53,7 @@ export function finishTurn({
       text = '<message>' + stopped + '</message>'
       st.rawReplyText = ''
     }
-    st.mergedText = ''
+    st.replyEvents = undefined
     const preface = st.toolPreface?.turn === d.turn ? st.toolPreface : null
     st.toolPreface = null
     st.toolText = ''
@@ -76,8 +76,9 @@ export function finishTurn({
     st.pendingImageReview = undefined
     st.quoteIds = st.pendingQuoteIds || []
     st.pendingQuoteIds = []
-    st.messageId = st.pendingMessageId || ''
-    st.pendingMessageId = ''
+    const messageId = st.directOwner || st.system ? undefined : st.messageId
+    st.messageId = st.pendingMessageId
+    st.pendingMessageId = undefined
     st.taskSourceId = st.pendingTaskSourceId
     st.pendingTaskSourceId = undefined
     const sourceUserId = replyAuthor(st)
@@ -199,7 +200,7 @@ export function finishTurn({
 
     const rawReply = st.rawReplyText || text
     st.rawReplyText = ''
-    const replyToken = replySnapshot(turnToken, st)
+    const replyToken = replySnapshot(turnToken, st, messageId)
     const sendLast = () =>
       deliver(chatId, text, {
         rawReply,

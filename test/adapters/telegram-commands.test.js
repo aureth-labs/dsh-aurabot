@@ -96,3 +96,10 @@ test('generated Telegram shortcuts never shadow an existing command or alias', (
   assert.deepEqual(map, commandShortcuts([...commands].reverse()))
   assert.match([...map.keys()][1], /^tell_owner_[a-f0-9]{8}$/)
 })
+
+test('Telegram 缺少消息编号时不把更新序号或 undefined 字符串当成来源', () => {
+  const input = { date: 1, text: '你好', from: { id: 2 }, chat: { id: -1, type: 'group' } }
+  const event = inbound(input, 88, { id: 1 })
+  assert.equal(event.sn, 88)
+  assert.equal(event.messageId, undefined)
+})

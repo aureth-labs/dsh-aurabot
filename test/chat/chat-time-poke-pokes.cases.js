@@ -69,7 +69,7 @@ export function registerPokesTests({ setup, poke, until, settle, event, OWNER, d
     assert.match(JSON.stringify(s.sent()), /已调整/)
   })
 
-  test('群友互戳和撤回留到下轮，直接戳机器人打断尚未发送的回复', async (t) => {
+  test('群友互戳和撤回留到下轮，直接戳机器人不吞掉原回复', async (t) => {
     t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
     const hold = deferred()
     const frames = []
@@ -92,8 +92,8 @@ export function registerPokesTests({ setup, poke, until, settle, event, OWNER, d
     hold.resolve()
     await settle()
     t.mock.timers.tick(20001)
-    await until(() => frames.length === 2 && s.sent().length > 0)
-    assert.doesNotMatch(JSON.stringify(s.sent()), /原回答/)
+    await until(() => frames.length === 2 && s.sent().length === 2)
+    assert.match(JSON.stringify(s.sent()[0]), /原回答/)
     assert.match(JSON.stringify(s.sent()), /戳到啦/)
     const input = frames[1].text + frames[1].ctxText
     assert.match(input, /戳/)

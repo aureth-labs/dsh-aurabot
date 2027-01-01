@@ -58,8 +58,11 @@ export interface ToolContext {
   readonly sourceMessage?: (id: string) => ToolSourceMessage | undefined
   readonly session?: {
     readonly authority: number
+    /** 仅平台消息触发时存在。事件、定时任务和主动推送没有来源消息。 */
     readonly messageId?: string
+    readonly isProactive?: boolean
     readonly userId?: string
+    /** 平台参与者的工具权限范围。判断主动或被动请使用 messageId。 */
     readonly platformTurn?: boolean
     readonly bot?: { readonly platform: string; readonly id: string; readonly selfId: string }
 

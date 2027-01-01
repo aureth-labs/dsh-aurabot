@@ -262,6 +262,7 @@ export function createDirectTurns({
       wav,
       via = 'external',
       originId,
+      messageId,
       assertAuthorized = () => {},
     }: ReceiveOwnerMessageOptions = {},
   ) {
@@ -296,7 +297,7 @@ export function createDirectTurns({
     const source = String(via || 'external')
       .replace(/[\r\n【】]/g, '')
       .slice(0, 40)
-    if (wav) text = await transcribe({ records: [{ data: {} }], messageId: '' }, wav)
+    if (wav) text = await transcribe({ records: [{ data: {} }] }, wav)
     const content: any[] = [
       {
         type: 'text',
@@ -328,7 +329,7 @@ export function createDirectTurns({
       owner: true,
     })
     await pushToSession(chat, content, owner, {
-      messageId: originId,
+      messageId,
       queryText: text || '[图片]',
       steer: running.has(chatId),
       assertAuthorized: validate,

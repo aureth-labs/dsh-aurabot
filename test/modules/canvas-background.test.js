@@ -21,7 +21,12 @@ test('后台思考与主动私聊按调用分组选择账号、聊天、人格�
   const room = roomKey(target)
   const mock = await startMockOneBot({ selfId })
   const started = Promise.withResolvers(), resume = Promise.withResolvers()
+  const workStarted = Promise.withResolvers(), finishWork = Promise.withResolvers()
   const fake = createFakeDsh({ brain: async ({ text }) => {
+    if (text?.includes('分组任务')) {
+      workStarted.resolve()
+      await finishWork.promise
+    }
     if (text?.includes('迟到')) {
       started.resolve()
       await resume.promise
@@ -29,6 +34,7 @@ test('后台思考与主动私聊按调用分组选择账号、聊天、人格�
     return '<message>已准备好</message>'
   } })
   t.after(async () => {
+    finishWork.resolve()
     resume.resolve()
     await fake.dispose()
     await mock.close()
@@ -118,11 +124,15 @@ test('后台思考与主动私聊按调用分组选择账号、聊天、人格�
   }
   const probe = text => app.modules.runAs(name, () => app.hub.runSystemTurn('same', '同名任务', text,
     { key: 'daily', roomTarget: target, noTools: true }))
-  await probe('分组任务')
-  const work = fake.turns.at(-1)
+  const pendingWork = probe('分组任务')
+  await Promise.race([workStarted.promise, pendingWork.then(() => assert.fail('未启动分组任务'))])
   await app.hub.runSystemTurn('same', '同名任务', '根任务', { roomTarget: target, noTools: true, key: 'daily' })
   const home = fake.turns.at(-1)
-  assert.notEqual(home.sessionId, work.sessionId)
+  finishWork.resolve()
+  await pendingWork
+  const work = fake.turns.at(-1)
+  for (const turn of [home, work]) assert.equal(Object.hasOwn(turn.request, 'sessionId'), false)
+  assert.notEqual(home.request.model, work.request.model)
   assert.match(home.ctxText, /本次测试人格home/)
   assert.match(work.ctxText, /本次测试人格work/)
   const purpose = app.modules.use('purpose', name)

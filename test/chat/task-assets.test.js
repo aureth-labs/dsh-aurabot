@@ -152,7 +152,7 @@ test('#555 无发言人的后台消息不沿用上轮权限', () => {
     assert.equal(st.directOwner, false)
     assert.equal(st.senders.size, 0)
     assert.equal(st.toolRound, undefined)
-    assert.equal(st.messageId, '')
+    assert.equal(st.messageId, undefined)
   }
 })
 

@@ -18,7 +18,9 @@ export interface Session {
   readonly userId: string
   readonly userName: string
   readonly content: string
+  /** 仅平台消息触发时存在。事件、定时任务和主动推送没有来源消息。 */
   readonly messageId?: string
+  readonly isProactive?: boolean
   readonly replyTo?: string
   readonly sn?: number
   readonly id?: string

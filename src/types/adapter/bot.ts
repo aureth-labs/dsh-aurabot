@@ -34,6 +34,8 @@ export type Capability =
   | 'reaction'
 
 export interface SendOptions {
+  /** 被动回复对应的原始平台消息。与引用目标 replyTo、发送回执相互独立。 */
+  messageId?: string
   sourceUserId?: string
 
   signal?: AbortSignal

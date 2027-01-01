@@ -1,3 +1,4 @@
+import { OneBotBot } from '../../packages/adapters/qq/onebot-v11/src/bot.ts'
 import { registerClockTests } from './chat-time-poke-clock.cases.js'
 import { registerPokesTests } from './chat-time-poke-pokes.cases.js'
 import { registerQueueTests } from './chat-time-poke-queue.cases.js'
@@ -67,7 +68,7 @@ const poke = (kind) => ({
 const at = { type: 'at', data: { qq: BOT } }
 function setup(
   t,
-  { brain = async () => '<message>收到啦</message>', hooks, patch = {}, call, seedLog } = {},
+  { brain = async () => '<message>收到啦</message>', hooks, patch = {}, call, seedLog, outbox } = {},
 ) {
   const previous = process.env.AURABOT_DATA_DIR
   const dataDir = mkdtempSync(join(root, 'data-'))
@@ -98,6 +99,7 @@ function setup(
   const calls = []
   const hub = createHub({
     dsh: fake.ctx,
+    outbox,
     getConfig: () => cfg,
     services: (name) => name === 'session-authority'
       ? { read: (_, event) => String(event.userId) === OWNER ? 5 : 1 }
@@ -269,7 +271,7 @@ for (const kind of ['private', 'group'])
     sending.resolve()
     await settle()
     t.mock.timers.tick(15001)
-    await until(() => s.fake.turns.length === 2 && s.sent().length === 1)
+    await until(() => s.fake.turns.length === 2 && s.sent().length === 2)
     assert.match(s.fake.turns[1].userText, /接着第一句/)
     assert.match(s.fake.turns[1].userText, /再补第二句/)
   })
@@ -297,42 +299,72 @@ function recallEvent(ev) {
   }
 }
 
+test('同一私聊被动回复后主动私聊与戳一戳不借用消息编号', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  const send = t.mock.method(OneBotBot.prototype, 'sendPrivateMessage')
+  const sources = []
+  const s = setup(t, { hooks: { prompt(_, { session }) {
+    sources.push([session.messageId, session.isProactive])
+  } } })
+  const input = event('private', '你在吗？')
+  await s.hub.onMessage(input)
+  t.mock.timers.tick(20001)
+  await until(() => s.sent().length === 1)
+  await settle()
+  assert.equal((await s.hub.runTurnInChat(CHAT, '主动问候')).ok, true)
+  await settle()
+  await s.hub.onPoke(poke('private'))
+  t.mock.timers.tick(20001)
+  await until(() => s.sent().length === 3)
+  const id = String(input.message_id)
+  assert.deepEqual(sources, [[id, false], [undefined, true], [undefined, true]])
+  assert.deepEqual(send.mock.calls.map(c => c.arguments[2]?.messageId), [id, undefined, undefined])
+})
+
 for (const kind of ['private', 'group']) {
   const say = (text) => event(kind, text, kind === 'group' ? [at] : [])
 
-  test(kind + ' 连发时只追加一次，模型收到补充后只发最终答案', async (t) => {
+  test(kind + ' 连发时只追加一次，模型在补充前后返回的所有气泡都按序送达', async (t) => {
     t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
     const first = deferred()
     t.after(first.resolve)
     const inputs = []
+    const send = t.mock.method(OneBotBot.prototype, kind === 'private' ? 'sendPrivateMessage' : 'sendMessage')
+    const sources = []
     const s = setup(t, {
+      hooks: { prompt: (_, { session }) => { sources.push(session.messageId) } },
       brain: async ({ inputText }) => {
         inputs.push(inputText)
         if (inputs.length === 1) {
           await first.promise
-          return '<message>初稿</message>'
+          return '<message>先回答第一问</message><message>再答第二问</message>'
         }
-        return '<message>最终答复</message>'
+        return '<message>还有补充</message><message>还有补充</message>'
       },
     })
     for (const text of ['今天去哪里', '一起吃饭']) await s.hub.onMessage(say(text))
+    const before = String(seq)
     t.mock.timers.tick(20001)
     await until(() => inputs.length === 1)
     const { agent, cancelled } = watchTurn(s)
     for (const text of ['带两个人', '有一位吃素', '预算两百']) await s.hub.onMessage(say(text))
+    const after = String(seq)
     t.mock.timers.tick(2001)
     await settle()
     assert.equal(agent.steered.length, 1)
     first.resolve()
-    await settle()
-    t.mock.timers.tick(30001)
-    await settle()
+    for (let i = 0; i < 4; i++) {
+      await settle()
+      t.mock.timers.tick(3000)
+    }
     assert.equal(cancelled(), 0)
     assert.equal(inputs.length, 2)
     assert.match(inputs[0], /今天去哪里[\s\S]*一起吃饭/)
     assert.match(inputs[1], /带两个人[\s\S]*有一位吃素[\s\S]*预算两百/)
-    assert.equal(s.sent().length, 1)
-    assert.match(JSON.stringify(s.sent()), /最终答复/)
+    assert.deepEqual(s.sent().map(row => row.params.message.map(seg => seg.data.text).join('')),
+      ['先回答第一问', '再答第二问', '还有补充', '还有补充'])
+    assert.deepEqual(sources, [before, after])
+    assert.deepEqual(send.mock.calls.map(c => c.arguments[2]?.messageId), [before, before, after, after])
   })
 
   test(kind + ' 撤回通知不取消，重发与再次纠正至多取消一次，不回旧稿', async (t) => {
@@ -457,9 +489,8 @@ for (const kind of ['private', 'group']) {
     }
     assert.equal(cancelled(), 0)
     assert.equal(inputs.length, 3)
-    assert.equal(s.sent().length, 2)
-    assert.match(JSON.stringify(s.sent()[0]), /压力测试第2批/)
-    assert.match(JSON.stringify(s.sent()[1]), /压力测试第3批/)
+    assert.equal(s.sent().length, 3)
+    for (let i = 0; i < 3; i++) assert.match(JSON.stringify(s.sent()[i]), new RegExp('压力测试第' + (i + 1) + '批'))
     for (let i = 0; i < 12; i++) assert.equal(inputs[2].split('补充编号' + i + '结束').length, 2)
   })
 }

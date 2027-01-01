@@ -239,6 +239,12 @@ test('明确不要语音时即使自动概率为 100% 也保留文字', async (t
   assert.deepEqual(segmentsOf(s.calls).map((x) => x.type), ['text'])
 })
 
+test('自动语音按模型的消息块分别发送，重复内容也不合并', async t => {
+  const s = setup(t, { stickers: { enabled: false } })
+  await s.hub.deliver('private:1#qq/adapter-onebot', '<message>晚安</message>'.repeat(2), { modelReply: true })
+  assert.deepEqual(segmentsOf(s.calls).map(x => x.type), ['record', 'record'])
+})
+
 test('普通回复照旧加戏：同样配置下会转语音', async (t) => {
   const s = setup(t)
   await s.hub.deliver('private:1#qq/adapter-onebot', '一句短话', {})

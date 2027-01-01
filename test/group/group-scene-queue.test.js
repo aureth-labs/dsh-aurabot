@@ -170,7 +170,7 @@ test('原请求已进入 harness 后只提交新增请求，上一轮图片仅�
   assert.equal(calls.length, 1)
   say('2', '甲', '左边的字呢？', { mode: 'engaged' })
   assert.equal(calls[0].turn.superseded, false)
-  assert.equal(calls[0].turn.blocked, true)
+  assert.ok(!calls[0].turn.blocked, '同一用户追问图片时，原回复仍然允许发送')
   releaseFirst.resolve()
   await tick(5)
   await tick(0)

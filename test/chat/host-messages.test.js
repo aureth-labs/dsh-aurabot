@@ -74,7 +74,7 @@ test('后台任务即使穿插在回显前后，也不能借用平台或桌面�
       assert.equal(state.taskSourceId, undefined)
       assert.equal(state.senders.size, 0)
       assert.equal(state.authoritySenders, undefined)
-      assert.equal(state.messageId, '')
+      assert.equal(state.messageId, undefined)
       assert.equal(refreshed.at(-1), undefined)
     }
   }

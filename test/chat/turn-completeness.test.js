@@ -125,11 +125,12 @@ test('会话等待配置保留部分继承，非法值回退，延长等待不�
   })
   assert.deepEqual(roomSettings(cfg, key).chat.inputWait,
     { mode: 'adaptive', quietSec: 4, incompleteSec: 4, threshold: 0.65 })
-  assert.equal(cfg.chat.inputWait.incompleteSec, 15)
+  assert.equal(cfg.chat.inputWait.incompleteSec, 10)
+  assert.equal(normalize({ chat: { inputWait: { incompleteSec: 15 } } }).chat.inputWait.incompleteSec, 15)
   assert.deepEqual(normalize({ chat: { inputWait: { quietSec: 100, threshold: -1, incompleteSec: 99 } } }).chat.inputWait,
     { mode: 'adaptive', quietSec: 15, incompleteSec: 30, threshold: 0 })
   assert.deepEqual(normalize({}).chat.inputWait,
-    { mode: 'adaptive', quietSec: 5, incompleteSec: 15, threshold: 0.8 })
+    { mode: 'adaptive', quietSec: 5, incompleteSec: 10, threshold: 0.8 })
   assert.deepEqual(normalize({ chat: { inputWait: { quietSec: 0, incompleteSec: -1 } } }).chat.inputWait,
     { mode: 'adaptive', quietSec: 1, incompleteSec: 1, threshold: 0.8 })
 })
@@ -205,7 +206,7 @@ test('迟到的分类结果不能抢在新分句前提交，停发后只提交�
   say('就是')
   resolve(1)
   await tick(0)
-  await tick(14900)
+  await tick(9900)
   assert.equal(sent.length, 0)
   await tick(100)
   await tick(30000)
@@ -279,7 +280,7 @@ test('整句高分但最新短片段不完整时等，单独的完整短答案�
   say('收到', 'sandbox:b')
   await tick(5000)
   assert.deepEqual(sent, [['sandbox:b', '收到']])
-  await tick(9999)
+  await tick(4999)
   assert.equal(sent.length, 1)
   await tick(1)
   assert.deepEqual(sent[1], ['sandbox:a', '刚才我看了那个视频\n好像'])
@@ -380,7 +381,7 @@ test('只有未展开的转发也能在停顿后提交一次', async (t) => {
     return 1
   })
   enqueueForward(queue, [h('forward', { id: 'record' })])
-  await tick(14999)
+  await tick(9999)
   assert.deepEqual(sent, [])
   await tick(1)
   await tick(30000)
@@ -398,10 +399,10 @@ for (const [setting, limit] of [
 ]) {
   test('连续转发使用整轮最长等待 ' + setting, async (t) => {
     const { tick, sent, queue } = setup(t, async () => 1, {}, { maxInputWaitSec: setting })
-    const count = Math.ceil(limit / 10)
+    const count = Math.ceil(limit / 8)
     for (let i = 0; i < count; i++) {
       enqueueForward(queue, [h('forward', { id: String(i) })])
-      await tick(i === count - 1 ? (limit - i * 10) * 1000 - 1 : 10000)
+      await tick(i === count - 1 ? (limit - i * 8) * 1000 - 1 : 8000)
       assert.equal(sent.length, 0)
     }
     await tick(1)

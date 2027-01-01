@@ -213,8 +213,11 @@ test('流水通知与落盘同源：来源端标记不落盘，监听失败不�
 })
 
 test('外部主人输入复用已有会话、原话档案、即时记忆和来源，群会话使用群主人预设', async (t) => {
-  const s = await setup(t)
-  await s.hub.pushToSession(ownerChat, [{ type: 'text', text: '准备' }], OWNER)
+  const sources = []
+  const s = await setup(t, { hooks: { prompt(_, { session }) {
+    sources.push([session.messageId, session.isProactive])
+  } } })
+  await s.hub.pushToSession(ownerChat, [{ type: 'text', text: '准备' }], OWNER, { messageId: 'platform:hello' })
   const sid = s.hub.sessions()[CHAT].sessionId
   let checks = 0
   assert.deepEqual(
@@ -236,6 +239,7 @@ test('外部主人输入复用已有会话、原话档案、即时记忆和来�
   const row = s.rows.find((r) => r.text === '记住：喜欢蓝色')
   assert.equal(row.via, 'companion')
   assert.equal(row.originId, 'source-1')
+  assert.deepEqual(sources, [['platform:hello', false], [undefined, true]])
   assert.equal(row.uid, OWNER)
   assert.ok(s.activity.some((a) => a.kind === 'in' && a.owner && a.text.includes('喜欢蓝色')))
   await s.hub.pushToSession(groupChat, [{ type: 'text', text: '群准备' }], OWNER)

@@ -1,3 +1,4 @@
+import { sourceMessageId } from '../../../../src/core/message/source-id.ts'
 import { captureTarget } from '../../../../src/core/bot/target-scope.ts'
 import { targetForAccount } from '../../../../src/core/bot/room.ts'
 import { chatPolicy } from '../../../../src/core/module/context/chat-policy.ts'
@@ -160,12 +161,13 @@ export function foregroundChat({
           result.text.length > 600
         )
           return enqueue()
+        const messageId = sourceMessageId(msg.messageId)
         const token = replySnapshot(
           {
             login,
             personaId: persona,
             replySenders: new Set([msg.userId]),
-            sourceIds: [msg.messageId],
+            sourceIds: messageId ? [messageId] : [],
             guildId,
             sceneId: groupEntry?.scene?.sceneId,
             sceneScope: groupEntry?.sceneScope,
@@ -174,6 +176,7 @@ export function foregroundChat({
             backgroundValid: canSend,
           },
           {},
+          messageId,
         )
         const reply = '<message>' + result.text.trim() + '</message>'
         if (groupEntry) groupEntry.fed = true

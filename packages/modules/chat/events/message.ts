@@ -1,6 +1,7 @@
 import { linkReceipt, recordStep } from '../../../../src/core/message/receipt.ts'
 export { directDrawingRequest } from './queue-message.ts'
 import { queueIncomingMessage } from './queue-message.ts'
+import { isCorrection } from '../turn/enqueue.ts'
 import { recallNotice } from './notices.ts'
 import { createGroupReply } from './group-reply.ts'
 import { captureTarget } from '../../../../src/core/bot/target-scope.ts'
@@ -101,12 +102,13 @@ export function createIncomingMessages({
       else await conversation.recordNotice(session.notice)
       return
     }
-    stats.bump('received')
+    // 已有会话派生的命令沿用原始来源，不重复计收或登记为平台新消息。
+    if (!session.parent) stats.bump('received')
 
     const allowed = checkAllowed(cfg, msg)
     if (allowed.allowed && cfg.enabled) {
       if (
-        !quoteDeleted &&
+        !session.parent && !quoteDeleted &&
         hooks?.attention?.observe(pnow(), msg.chatId, self, msg.userId, msg.messageId, now) === false
       )
         return recordStep(session, '此消息已经处理')
@@ -234,7 +236,7 @@ export function createIncomingMessages({
     if (isDisposed() || wasCleared()) return
     const interaction = msg.kind === 'private' || msg.mentioned || quotedBot ? [msg.userId] : []
     const originId = chatMessageOrigin(msg.chatId, msg.messageId, 'in', activity.selfId)?.originId
-    const logIncoming = (text = msg.text) =>
+    const logIncoming = (text = msg.text) => session.parent ? undefined :
       logChat(msg.chatId, msg.nickname, text, msg.userId, {
         interaction,
         at: now,
@@ -376,6 +378,7 @@ export function createIncomingMessages({
 
     if (
       !session.replyTo &&
+      isCorrection(msg.text || '') &&
       (msg.kind === 'private' ||
         (groupEntry?.wake &&
           turnGuard.busyTurns.get(msg.chatId)?.sceneScope === groupEntry.sceneScope)) &&

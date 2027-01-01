@@ -15,6 +15,7 @@ type AddOptions = Partial<
     | 'ttlMs'
     | 'replySenders'
     | 'incomingReply'
+    | 'messageId'
     | 'deliveryScope'
     | 'proactive',
     any
@@ -33,6 +34,7 @@ export interface OutboxItem {
   note: string
   kind: string
   incomingReply?: boolean
+  messageId?: string
   replySenders?: string[]
   deliveryScope?: unknown
   proactive?: string
@@ -108,6 +110,7 @@ export function createOutbox({
     kind = 'reply',
     ttlMs,
     incomingReply = false,
+    messageId,
     replySenders,
     deliveryScope,
     proactive = '',
@@ -135,6 +138,7 @@ export function createOutbox({
       note: String(note || '').slice(0, 120),
       kind,
       ...(incomingReply ? { incomingReply: true, replySenders } : {}),
+      ...(incomingReply && messageId && !proactive ? { messageId } : {}),
       ...(deliveryScope ? { deliveryScope } : {}),
       ...(proactive ? { proactive: String(proactive).slice(0, 40) } : {}),
       createdAt: at,

@@ -24,7 +24,7 @@ export function createSessionTools({
   cleaningFor, assertActive, isDisposed, buildTools, taskContext, toolsGeneration, promptBlocks,
   contextProviders, sourcesFor, outputSources, outputScope,
 }, links) {
-  const turnContext = (where) => {
+  const turnContext = (where, pending = false) => {
     const chat = where?.chat
     const policy = chatPolicy.getStore() ?? turnState.get(sessionKey(where.sessionId))?.chatPolicy
     const account = botOf()
@@ -65,7 +65,12 @@ export function createSessionTools({
           return senders.length === 1 ? senders[0] : undefined
         },
         get messageId() {
-          return turnState.get(sessionKey(where.sessionId))?.messageId || ''
+          if (pending) return where.messageId
+          const state = turnState.get(sessionKey(where.sessionId))
+          return state?.system || state?.directOwner ? undefined : state?.messageId
+        },
+        get isProactive() {
+          return !this.messageId
         },
         sourceMessage,
         taskSource() {
@@ -90,6 +95,7 @@ export function createSessionTools({
             permits(cfg, 5, 'chat') && permits(cfg, 5, 'tools') && isOwnerRoom(cfg, chat.chatId) &&
             hasFullAccess(participantRank(services?.('session-authority'), target, target.id))
         },
+        // 权限与工具生命周期仍由实际参与者和轮次决定，不能以缺少消息编号授予特权。
         get platformTurn() {
           const state = turnState.get(sessionKey(where.sessionId))
           return Boolean(state?.turnToken && !state.directOwner && !state.system)
@@ -126,7 +132,7 @@ export function createSessionTools({
     }
   }
   const turnHooks = hooks?.prompt
-    ? { ...hooks, prompt: (content, info) => hooks.prompt(content, turnContext(info)) }
+    ? { ...hooks, prompt: (content, info) => hooks.prompt(content, turnContext(info, true)) }
     : hooks
   function checkChatTool(sessionId, name: string) {
     const key = sessionKey(sessionId)

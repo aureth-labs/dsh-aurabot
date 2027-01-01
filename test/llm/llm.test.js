@@ -7,6 +7,43 @@ const { askModel, modelReasoning, pickReasoningEffort, clearReasoningCache } = a
 
 const CFG = { model: { provider: 'p', model: 'm' } }
 
+test('#852 后台生成不向按会话选账号的提供方传占位编号，保留消息编号', async () => {
+  const model = { provider: 'workbuddy', model: 'hy4.1-flash' }
+  const { dsh, calls } = fakeDsh({
+    async *stream(params) {
+      if ('sessionId' in params) throw Error('403 account_unavailable')
+      yield { type: 'text-delta', text: 'ok' }
+    },
+  })
+  for (const opts of [
+    { module: 'purpose', usageTask: '生成私聊' },
+    { module: 'stickers' },
+    { module: 'chat', usageTask: '工作控制', noTools: true },
+    { noTools: true, sessionId: 'system:purpose:abc#qq/adapter-onebot' },
+    { sessionId: 'aurabot-background' },
+  ]) {
+    assert.equal(await askModel(dsh, { model, text: '测试', ...opts }), 'ok')
+    const req = calls.at(-1)
+    assert.equal(req.provider, model.provider)
+    assert.equal(req.model, model.model)
+    assert.ok(req.messages.at(-1).id)
+  }
+  assert.equal(calls.length, 5)
+})
+
+test('#852 显式宿主会话保留账号绑定，403 时不移除编号换账号重试', async () => {
+  const { dsh, calls } = fakeDsh({
+    async *stream(params) {
+      if (params.sessionId === 'bound') throw Error('403 account_unavailable')
+      yield { type: 'text-delta', text: 'ok' }
+    },
+  })
+  const ask = sessionId => askModel(dsh, { cfg: CFG, sessionId, text: '测试', noTools: true })
+  assert.equal(await ask('live'), 'ok')
+  await assert.rejects(ask('bound'), /account_unavailable/)
+  assert.deepEqual(calls.map(req => req.sessionId), ['live', 'bound'])
+})
+
 function fakeDsh({ reasoning, stream }) {
   const calls = []
   let lookups = 0

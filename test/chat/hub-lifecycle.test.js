@@ -279,7 +279,7 @@ test('工具调 markSlowNotice 后，慢工具兜底不再发她当轮正文', a
 for (const mixed of [false, true])
   test(
     mixed
-      ? '工具步混入候选旁白时只发送图片和正式结语'
+      ? '工具步保留显式消息块，过滤块外旁白，同一事件重复回传只发一次'
       : 'Satori 正文先分两条发送，再执行图片工具，最后发送结语',
     async (t) => {
       t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -333,9 +333,7 @@ for (const mixed of [false, true])
       }
       assert.deepEqual(
         order,
-        mixed
-          ? ['图片', '看 这张']
-          : ['就是问你还想不想看图喵', '顺便给你看一张', '图片', '看 这张'],
+        ['就是问你还想不想看图喵', '顺便给你看一张', '图片', '看 这张'],
       )
     },
   )

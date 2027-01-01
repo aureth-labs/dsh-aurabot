@@ -1,3 +1,4 @@
+import type { SendOptions } from '../../../../src/types/adapter/bot.ts'
 import { cleanOutboundSegments, capOutboundSegments, stripAcpLeak } from '../../../../src/chat/reply/index.ts'
 import { activeCapture, failStore } from '../context/context.ts'
 import { renderInlineTags } from '../../../../src/chat/reply/format/inline-html.ts'
@@ -27,7 +28,7 @@ export function createTransport({
       .map(partText)
       .join('')
 
-  function transmit(tgt, message, timeoutMs, sourceUserId?: string, replyTo?: string, selfId?: string) {
+  function transmit(tgt, message, selfId: string | undefined, options: SendOptions) {
     const bot = botOf()
     if (!bot)
       throw Object.assign(new Error('机器人不在线'), {
@@ -40,7 +41,7 @@ export function createTransport({
         ? AbortSignal.any([turnSignal, deps.signal])
         : turnSignal || deps.signal
     signal?.throwIfAborted()
-    const options = { timeoutMs, sourceUserId, ...(replyTo && { replyTo }), signal }
+    options = { ...options, signal }
     const target = { platform: bot.platform, botId: bot.id, type: tgt.kind, id: tgt.id }
     const send = () => {
       if (selfId && (botOf() !== bot || bot.selfId !== selfId || bot.status !== 'online'))
@@ -196,18 +197,18 @@ export function createTransport({
     }
     const deliveryScope =
       !sensitive ? hooks?.deliveryScope?.(chatId, pnow(), selfId) : null
+    const reply = scope?.chatId === chatId && scope.incomingReply ? scope.replyToken : undefined
+    const messageId = !opts.proactive && reply?.messageId && !reply.revoked?.has(reply.messageId)
+      ? reply.messageId : undefined
     try {
-      const reply = scope?.chatId === chatId && scope.incomingReply ? scope.replyToken : undefined
       if (reply) reply.sending = true
       const { result: r, elements, review, voiceReason } = await captureSentContent<any>(botOf(), tgt.id, () =>
-        transmit(
-          tgt,
-          message,
+        transmit(tgt, message, selfId, {
           timeoutMs,
-          opts.sourceUserId,
-          scope?.chatId === chatId ? scope.replyToken?.replyTo : undefined,
-          selfId,
-        ),
+          sourceUserId: opts.sourceUserId,
+          ...(messageId && { messageId }),
+          ...(scope?.chatId === chatId && scope.replyToken?.replyTo && { replyTo: scope.replyToken.replyTo }),
+        }),
       ).finally(() => {
         if (reply) reply.sending = false
       })
@@ -317,7 +318,9 @@ export function createTransport({
           ttlMs: queueTtlMs,
           deliveryScope,
           proactive: opts.proactive ? String(opts.proactiveCause || 'proactive') : '',
+          // 补发仍需复核群聊模式，包括没有来源消息的戳一戳等事件。
           incomingReply: scope?.chatId === chatId && Boolean(scope.incomingReply),
+          messageId,
           replySenders:
             scope?.chatId === chatId && scope.replyToken?.replySenders
               ? [...scope.replyToken.replySenders]

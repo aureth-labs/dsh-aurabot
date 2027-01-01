@@ -1,3 +1,4 @@
+import { sourceMessageId } from '../../../../src/core/message/source-id.ts'
 import { linkReceipt, recordStep } from '../../../../src/core/message/receipt.ts'
 import { chatPolicy } from '../../../../src/core/module/context/chat-policy.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -12,7 +13,7 @@ export type PrivateMessage = { row: PromptMessageRow; body: Element[]; quote?: s
 const SUPPLEMENT_MS = 1500
 const RETYPE_MS = 2000
 const MAX_SUPPLEMENT_MS = 10_000
-function isCorrection(text: string) {
+export function isCorrection(text: string) {
   const body = text.replace(/^(?:\s|@\S+\s*)+/u, '')
   return /^(?:不对|说错了|打错了|改成|更正|算了|取消|别(?:发|做|改|执行|继续)|停止|等一下|停一下)/u.test(
     body,
@@ -34,6 +35,7 @@ export function createEnqueue({
     extra: {
       source?: import('../../../sdk/aurabot.js').ToolSourceMessage
       messageId?: string
+      derived?: boolean
       userText?: string
       forwardCaption?: string
       privateMessage?: PrivateMessage
@@ -50,7 +52,7 @@ export function createEnqueue({
     const head = pending.get(id)
     const batches = batchesFor(id)
     const active = !chat.replyTo && isBusy(id) ? busyTurns.get(id) : null
-    if (chat.kind === 'private' && extra.messageId && extra.messageId !== '0') {
+    if (!extra.derived && chat.kind === 'private' && extra.messageId && extra.messageId !== '0') {
       const key = JSON.stringify([id, uid, extra.messageId])
       const seen = privateIds.get(key)
       if (seen != null && received - seen < 120_000) return recordStep(chat, '重复私聊已忽略')
@@ -97,9 +99,7 @@ export function createEnqueue({
         : own && (sameScene(active) || correction || extra.groupEntry?.wake))
     const chain = active?.chain
     const preparing = related && !busySessions.has(id)
-    // A steer invalidates the current draft even before its inbox echo. Keep
-    // unrelated reactions and historical threads in the ordinary pending queue
-    // without touching the active version or consuming its one supplement.
+    // Park unrelated reactions and historical threads without consuming the one supplement.
     const held = extra.privateTopic && batches.find(
       batch => batch.deferredPrivate && sameScene(batch) && batch.senders.has(uid),
     )
@@ -126,10 +126,16 @@ export function createEnqueue({
       !active.usedTool &&
       !dispatching &&
       running.has(id)
+    const wait = chat.kind === 'private' ? getConfig().chat.inputWait ?? defaultInputWait : defaultInputWait
+    // 普通追问只在刚开始生成时尝试追加。准备阶段仍可合批，撤回和更正仍能立即拦截旧稿。
+    const ordinary = !preparing && !correction && !extra.recall
     const withinWindow =
-      related && !chain.appended && !dispatching && received - chain.started <= MAX_SUPPLEMENT_MS
+      related && !chain.appended && !dispatching && received - chain.started <= MAX_SUPPLEMENT_MS &&
+      (!ordinary || (wait.mode !== 'off' && running.has(id) &&
+        (received - chain.started <= SUPPLEMENT_MS || existing?.parent === active)))
     const append = !defer && related && (extra.recall || stop || withinWindow)
-    if (append) {
+    const pendingSupplement = append && ordinary && !active.blocked
+    if (append && !pendingSupplement) {
       active.blocked = true
       active.version++
       if (extra.recall || correction) {
@@ -173,12 +179,19 @@ export function createEnqueue({
     }
     recordStep(chat, '进入回复队列')
     linkReceipt(chat, p, true)
+    // 已交给会话的图片仍可供同一人追问，保留背景无需作废上一份回复。
+    if (ordinary && related && sceneScope && !dispatching && !active.revoked?.size &&
+        received - chain.started <= MAX_SUPPLEMENT_MS && origin?.preparedImages?.length)
+      p.previousImages = origin.preparedImages
     if (append) {
       p.chain = chain
       p.parent = active
-      p.version = active.version
-      p.budgetCharged ||= origin?.budgetCharged
-      for (const mid of active.revoked || []) p.revoked.add(mid)
+      p.pendingSupplement = pendingSupplement
+      if (!pendingSupplement) {
+        p.version = active.version
+        p.budgetCharged ||= origin?.budgetCharged
+        for (const mid of active.revoked || []) p.revoked.add(mid)
+      }
     }
     if (extra.recall) {
       p.recallBy = uid
@@ -232,10 +245,12 @@ export function createEnqueue({
         p.count += interruptedGroup.count
       }
     }
-    if (extra.messageId && extra.messageId !== '0') {
-      p.messageIds.add(extra.messageId)
+    // 消息集合用于撤回和引用。当前事件可能没有来源，不能借用同批上一条消息的编号。
+    p.messageId = sourceMessageId(extra.messageId)
+    if (p.messageId) {
+      p.messageIds.add(p.messageId)
       if (senderId && extra.source?.userId === uid && extra.forwardCaption !== '')
-        p.sourceMessages.set(extra.messageId, extra.source)
+        p.sourceMessages.set(p.messageId, extra.source)
     }
     if (extra.userText) p.queryTexts.push(extra.userText)
     for (const note of extra.turnNotes || []) {
@@ -308,7 +323,6 @@ export function createEnqueue({
       scheduleGroup(chat.chatId, pending.get(chat.chatId))
       return
     }
-    const wait = chat.kind === 'private' ? getConfig().chat.inputWait ?? defaultInputWait : defaultInputWait
     if (wait.mode === 'off') {
       p.utterances.clear()
       p.readyAt = received

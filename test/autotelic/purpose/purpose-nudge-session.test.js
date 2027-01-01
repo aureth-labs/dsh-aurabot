@@ -237,6 +237,8 @@ test('前台 → 主动草稿 → 前台保留同一会话和工具列表', asyn
     await settle()
   }
   const [before, draft, after] = fake.turns
+  assert.ok(before.sessionId)
+  assert.equal(Object.hasOwn(draft.request, 'sessionId'), false)
   assert.notEqual(draft.sessionId, before.sessionId)
   assert.equal(after.sessionId, before.sessionId)
   assert.ok(offered[0].includes('aura-tool-local_probe'))

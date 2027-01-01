@@ -60,6 +60,7 @@ export function createFlush({
         p.revoked.add(mid)
         p.sourceMessages.delete(mid)
       }
+      p.messageId = next.messageId
       p.readyAt = next.readyAt
       p.groupEntries = [...p.groupEntries, ...next.groupEntries].slice(-20)
       for (const [id, state] of next.utterances) p.utterances.set(id, state)
@@ -111,7 +112,7 @@ export function createFlush({
           wantVoice: p.wantVoice,
           extraSenders: rest,
           queryText: query,
-          messageId: [...p.messageIds].at(-1),
+          messageId: p.revoked.has(p.messageId) ? undefined : p.messageId,
           quoteIds: [...p.messageIds],
           turnNotes: p.turnNotes,
           steer: true,
@@ -137,6 +138,7 @@ export function createFlush({
       busyTurns.get(chatId) === parent &&
       !p.chain.appended &&
       !parent.steering &&
+      (!p.pendingSupplement || (!parent.sent && !parent.sending && !parent.blocked)) &&
       running.has(chatId) &&
       canSteer(chatId),
     )
@@ -144,7 +146,17 @@ export function createFlush({
       p.waiting = true
       return
     }
-    if (parent && !parent.superseded) p.chain.appended = true
+    // 普通补充保留原轮次的投递资格。期间已答完或无法插入时，按独立新轮次处理。
+    if (p.pendingSupplement) {
+      if (append) {
+        p.version = parent.version
+        const origin = activeBatches.get(parent)
+        p.budgetCharged ||= origin?.budgetCharged
+        for (const mid of parent.revoked || []) p.revoked.add(mid)
+      } else delete p.chain
+      delete p.pendingSupplement
+    }
+    if (p.chain && parent && !parent.superseded) p.chain.appended = true
     delete p.parent
     delete p.deferredPrivate
     takeBatch(chatId, p)
@@ -349,12 +361,14 @@ export function createFlush({
         p.archiveMessages ??= []
       }
       recordStep(p, append ? '补充到当前对话' : '提交聊天会话')
+      const combined = (append || p.count > 1) && !p.revoked.size && p.mode === 'must'
+      const combinedNote = '请兼顾本轮尚未回答的各个问题，补充或更正以最新内容为准，不重复已发出的回答和已执行的操作。'
       await pushToSession(p.chat, content, first, {
         wantVoice: p.wantVoice,
         extraSenders: rest,
         queryText: query,
         speakers: p.speakers,
-        messageId: [...p.messageIds].at(-1),
+        messageId: p.revoked.has(p.messageId) ? undefined : p.messageId,
         taskSourceId: p.senders.size === 1 && !p.revoked.size
           ? [...p.messageIds].findLast(mid => p.sourceMessages.get(mid)?.userId === first) : undefined,
         inputIds: [...inputIds],
@@ -364,7 +378,7 @@ export function createFlush({
                 (row) => row.mid,
               )
             : [...p.messageIds],
-        turnNotes: p.turnNotes,
+        turnNotes: combined ? [...p.turnNotes, combinedNote] : p.turnNotes,
         turnToken,
         ...(append && { steer: true, steerVersion: p.version }),
         archiveMessages: p.archiveMessages,

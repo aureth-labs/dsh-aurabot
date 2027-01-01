@@ -86,6 +86,7 @@ test('noTools 永远压过 presetId：纯文本回合不许借机拿到工具', 
   await work
   assert.deepEqual(s.creates, [], '任何预设都不应启动')
   assert.equal(s.fake.turns[0].request.tools, undefined)
+  assert.equal(Object.hasOwn(s.fake.turns[0].request, 'sessionId'), false)
 })
 
 test('开关开了：system:autotelic 会话拿到 aurabot-autotelic preset；连续两轮不重建会话', async (t) => {

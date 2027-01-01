@@ -73,6 +73,7 @@ export async function runCommandTool(
     userId,
     messageId,
     platform: target.platform,
+    isProactive: false,
     platformTurn: true,
     get authority() {
       return bot.selfId === selfId && bot.status === 'online' ? rank() : 0

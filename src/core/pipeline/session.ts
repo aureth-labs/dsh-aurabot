@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { sourceMessageId } from '../message/source-id.ts'
 import { adapterMessage, messageEvent } from '../message/satori/event.ts'
 import { enqueueSend, cancelSends } from './send-queue.ts'
 import type { MessageEvent } from '../../types/core/session.ts'
@@ -91,7 +91,7 @@ export class Session implements SessionLike {
     this.userId = init.userId
     this.userName = init.userName ?? ''
     this.content = init.content
-    this.messageId = init.messageId
+    this.messageId = sourceMessageId(init.event?.message?.id ?? init.messageId)
     this.replyTo = init.replyTo
     this.sn = init.sn
     this.guildId = init.guildId
@@ -124,6 +124,10 @@ export class Session implements SessionLike {
     return this.bot.platform
   }
 
+  get isProactive(): boolean {
+    return !this.messageId
+  }
+
   get isDirect(): boolean {
     return this.type === 'private'
   }
@@ -136,6 +140,7 @@ export class Session implements SessionLike {
     assertCommandActive()
     this.sendAttempted = true
     const replyOptions = {
+      ...(!options?.proactive && this.messageId && { messageId: this.messageId }),
       ...(this.replyTo && { replyTo: this.replyTo }),
       ...options,
       sourceUserId: this.userId,
@@ -248,7 +253,7 @@ export class Session implements SessionLike {
         userId: this.userId,
         userName: this.userName,
         replyTo: this.replyTo,
-        messageId: canResume(this) ? 'execute-' + randomUUID() : undefined,
+        messageId: this.messageId,
         content,
         guildId: this.guildId,
         pipeline: this.pipeline,

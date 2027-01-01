@@ -347,7 +347,7 @@ export function createTaskRunner({
           const where = {
             sessionId: t.child, target, selfId: t.login, level: t.scope === 'host' ? 'full' : 'social', task: true,
             chat: { chatId: room, kind: target.type, groupId: target.id, channelId: target.id, userId: user },
-            session: { userId: user, authority: rank, participantRanks: [rank], platformTurn: true },
+            session: { userId: user, authority: rank, participantRanks: [rank], platformTurn: true, isProactive: true },
             actors: () => [user],
           }
           const turn = Symbol()

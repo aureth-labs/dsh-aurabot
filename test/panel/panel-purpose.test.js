@@ -205,7 +205,7 @@ test('运行概览与主动私聊使用相同的失败状态，只展示可公�
       assert.equal(result.ok, false)
       assert.equal(result.outcome, 'failed')
       assert.equal(result.investigate, true)
-      assert.match(result.message, /生成失败.*账号不可用.*403/)
+      assert.match(result.message, /生成失败.*账号不可用.*403.*会话绑定/)
       assert.doesNotMatch(JSON.stringify(result), /diagnostic-must-not-leak/)
     }
     assert.equal(sentToOwner().length, before)

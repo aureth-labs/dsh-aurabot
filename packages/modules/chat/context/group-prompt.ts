@@ -61,12 +61,28 @@ export function createGroupPromptBuilder(deps: GroupPromptDeps) {
     const contextIds = new Set(history.map((line) => line.mid).filter(validId))
     const all: any[] = groupBuf.get(chat.chatId) || []
 
+    // 单独 @ 往往在问题之后。仅调整阅读重点，工具权限和消息来源仍由实际触发消息决定。
+    const leadIn: any[] = []
+    if (scope && scene?.kind === 'direct' && focusEntry.at && focusEntry.uid &&
+        !focusEntry.text?.trim() && !focusEntry.replyId && !focusEntry.atTargets?.length &&
+        !focusEntry.media?.length && !focusEntry.voicePromise) {
+      for (let i = all.indexOf(focusEntry) - 1; i >= 0 && leadIn.length < 3; i--) {
+        const row = all[i]
+        if (row.sceneScope !== scope || focusEntry.t - row.t > 30_000) break
+        if (row.uid !== focusEntry.uid) continue
+        if (row.fed || row.submitted || row.isBot || row.at || row.direct || row.replyId ||
+            row.atTargets?.length || row.media?.length || row.scene?.kind !== 'candidate' ||
+            !row.text?.trim() || !validId(row.mid) || batch.revoked?.has(row.mid)) break
+        leadIn.unshift(row)
+      }
+    }
     const nearby =
-      scene?.kind === 'direct'
+      scene?.kind === 'direct' && leadIn.length < 3
         ? all
             .filter(
               (row) =>
                 row.sceneScope === scope &&
+                !leadIn.includes(row) &&
                 row.scene?.kind === 'candidate' &&
                 !row.replyId &&
                 !row.atTargets?.length &&
@@ -74,7 +90,7 @@ export function createGroupPromptBuilder(deps: GroupPromptDeps) {
                 row.t <= focusEntry.t &&
                 focusEntry.t - row.t <= 120_000,
             )
-            .slice(-3)
+            .slice(leadIn.length - 3)
         : []
     const firstCall = triggers[0]
     if (
@@ -105,6 +121,7 @@ export function createGroupPromptBuilder(deps: GroupPromptDeps) {
         !scope ||
         (row.sceneScope === scope &&
           (triggers.includes(row) ||
+            leadIn.includes(row) ||
             nearby.includes(row) ||
             row.scene?.sceneId === scene.sceneId ||
             contextIds.has(row.mid) ||
@@ -188,7 +205,9 @@ export function createGroupPromptBuilder(deps: GroupPromptDeps) {
           .reverse(),
       ),
     ].reverse()
-    const targetIds = called.map((row) => row.mid).filter(validId)
+    const focused = called.includes(focusEntry) ? leadIn.filter(row => fresh.includes(row)) : []
+    const targetIds = [...focused, ...called].map((row) => row.mid).filter(validId)
+    const leadHint = focused.length ? '对方单独 @ 了你，请结合他刚才连发的内容，尽量一起回答其中尚未解答的问题。' : ''
     const hint = scene
       ? `（${mode === 'interject' ? '没人叫你，可以旁听。' : '看完这一段再回。'}本轮关注 ${targetIds.join('、') || '最新来话'}：${scene.reason}。按当前人格和人格补全看谁在接谁。指向不清时可以只接确定的那句，或输出 /。需要等某人回答或发图时，在答复标记内、最后一个 </message> 后附 <await-reply user="对方的userId" kind="message"/> 或 kind="image"；仅在实际开口索要时使用。本段已谈完可在最后一个 </message> 后附 <end-dialogue/>。）`
       : mode === 'engaged'
@@ -213,7 +232,7 @@ export function createGroupPromptBuilder(deps: GroupPromptDeps) {
     const text =
       identityNote(deps.platform(), deps.getSelfId()) +
       '\n' +
-      timeline +
+      timeline + (leadHint ? leadHint + '\n' : '') +
       (nearby.length
         ? '可能相关的旁观发言：' + nearby.map((row) => row.mid).join('、') + '。\n'
         : '') +
