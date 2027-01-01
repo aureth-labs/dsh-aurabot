@@ -230,7 +230,7 @@ export function registerPlanningTools({
               observe.flush()
               return {
                 ok: true,
-                message: '已记为观察。安静结束后会结合新近聊天重新判断是否值得联系。',
+                message: '已记为观察。静默时段过后会结合新近聊天重新判断是否值得联系。',
               }
             }
             const r = await ctx.proactive.submit({

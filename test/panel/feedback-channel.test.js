@@ -108,6 +108,7 @@ test('#840 两个入口展示一致的发送、沉默和失败结果，仅错误
   for (const [outcome, kind] of [
     ['sent', 'ok'], ['silent', 'info'], ['disabled', 'warn'], ['skipped-busy', 'warn'],
     ['failed', 'err'], ['delivery-failed', 'err'], ['delivery-partial', 'err'], ['unknown', 'err'],
+    ['delivery-skipped', 'warn'], ['delivery-unknown', 'err'],
   ]) {
     response = purposeRunResult({ outcome, failureCode: failure })
     const channel = createFeedback()

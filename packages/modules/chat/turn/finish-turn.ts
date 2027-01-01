@@ -118,7 +118,7 @@ export function finishTurn({
     st.wantVoice = st.pendingWantVoice
     st.pendingWantVoice = undefined
 
-    if (st.senders.size || desktopInput) refreshQueuedTools?.(key)
+    if (st.senders.size || desktopInput || turnToken?.sessionDraft) refreshQueuedTools?.(key)
     if (!st.senders.size && !sys) closeGroupGate?.(key)
     if (sys) {
       if (completed) sys.resolve(text)
@@ -131,8 +131,8 @@ export function finishTurn({
     }
     if (completed && batch) store.accepted?.(chatId, key)
     if (!completed) recordStep(turnToken, turnToken?.interrupted ? '新消息打断本轮' : '模型未正常完成')
-    if (!completed && !turnToken?.interrupted) void notifyFailure?.(chatId, d.reason)
-    if (!completed && batch && recoverInput && inputRejected(d.reason)) {
+    if (!completed && !suppressDelivery && !turnToken?.interrupted) void notifyFailure?.(chatId, d.reason)
+    if (!completed && !suppressDelivery && batch && recoverInput && inputRejected(d.reason)) {
       try {
         recoverInput(chatId, key, batch)
         onTurnEnd?.({ ok: false, error: '本轮输入被模型服务拒绝' })

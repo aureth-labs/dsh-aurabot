@@ -261,6 +261,8 @@ test('小鲸鱼四张内置卡使用独立封面和正文，共用外貌、人�
   assert.equal(new Set(cards.map(card => card.referenceImages[0])).size, 4)
   assert.ok(original.appearance.includes('鲸尾'))
   for (const card of cards) {
+    assert.doesNotMatch(card.body, /安静结束|安静看|没人理就安静|必回|别装死/)
+    assert.ok(card.body.includes('只输出一个半角斜杠 /，不加任何标签'))
     assert.deepEqual(card.wakeWords, original.wakeWords)
     assert.deepEqual(card.interests, original.interests)
     assert.equal(readLook(card.id).appearance, original.appearance)

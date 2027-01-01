@@ -103,7 +103,7 @@ export function createNudge(deps: Record<string, any>) {
       return true
     } catch (error) {
       if (error?.outcome !== 'unknown') writeJson(nudgeFile(), flag)
-      if (isSessionBackoff(error)) return false
+      if (error?.code === 'PURPOSE_CHAT_BUSY' || isSessionBackoff(error)) return false
       log.warn?.('目的：追问出错：', error?.message)
       return false
     }
@@ -118,21 +118,7 @@ export function createNudge(deps: Record<string, any>) {
       return (await channel.send(text, 'purpose-nudge', draftTurn)) ? 'sent' : 'unknown'
     }
     const chatId = chatIdOf(cfg)
-    if (typeof hub.runTurnInChat !== 'function') {
-      const raw = await hub.runSystemTurn('purpose-nudge', 'QQ · 主动搭话（追问）', prompt, {
-        timeoutMs: 120000,
-        noTools: true,
-      })
-      const text = cleanPurposeMessages(
-        raw,
-        { warn: (message) => log.warn?.(`目的：${message}`) },
-        getConfig(),
-      )
-      if (!stillWaiting()) return 'silent'
-      if (!text) return 'silent'
-      return purposeDeliveryOutcome(await hub.deliver(chatId, text, { userText: MOOD_PREFIX, modelReply: true }))
-    }
-
+    if (typeof hub.runTurnInChat !== 'function') return 'busy'
     const r = await hub.runTurnInChat(chatId, prompt, {
       noTools: true,
       timeoutMs: 120000,

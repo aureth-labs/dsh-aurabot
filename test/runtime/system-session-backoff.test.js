@@ -359,7 +359,7 @@ test('QQ 并发创建也只调一次宿主', async (t) => {
   assert.equal(s.logs.warn.length, 1)
 })
 
-test('目的引擎首次推理失败撤销预占次数，冷却跳过且不记自己的失败或日志', async (t) => {
+test('目的引擎首次私聊会话创建失败撤销预占次数，冷却期间不重试、不绕到直接推理', async (t) => {
   const s = setup(t)
   let requests = 0
   s.fake.ctx.llm.stream = async function* () { requests++; throw Error('模型不可用') }
@@ -373,8 +373,8 @@ test('目的引擎首次推理失败撤销预占次数，冷却跳过且不记�
     }),
   })
   assert.equal((await purpose.fire()).outcome, 'skipped-cooldown')
-  assert.equal(requests, 1)
-  assert.equal(s.calls.length, 0)
+  assert.equal(requests, 0)
+  assert.equal(s.calls.length, 1)
   assert.equal(purpose.state().countToday, 0)
   assert.notEqual(purpose.state().lastOutcome, 'failed')
   const stateFile = join(s.root, 'dive', 'purpose', 'purpose-state.json')
@@ -386,8 +386,8 @@ test('目的引擎首次推理失败撤销预占次数，冷却跳过且不记�
     await purpose.tick()
     assert.equal((await purpose.fire()).outcome, 'skipped-cooldown')
   }
-  assert.equal(requests, 1)
-  assert.equal(s.calls.length, 0)
+  assert.equal(requests, 0)
+  assert.equal(s.calls.length, 1)
   assert.equal(purpose.state().countToday, 0)
   assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')), beforeState)
   assert.deepEqual(s.logs, before)

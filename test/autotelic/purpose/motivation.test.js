@@ -12,6 +12,35 @@ import { cleanPurposeMessages } from '../../../packages/modules/purpose/impl/mod
 
 const h = 3600_000
 const at = new Date(2026, 11, 29, 8, 0).getTime()
+
+test('#853 待续时间只能来自记录，跨日读取不会续期', () => {
+  const raw = { pending: [
+    { text: '缺少创建时间', at },
+    { text: '零值', at, createdAt: 0 },
+    { text: '有效时间', at, createdAt: at + h },
+    { text: '均未知', createdAt: -1 },
+    { text: '到期日已知', at, expiresAt: at + 90 * h },
+  ] }
+  const first = engine.normalizePurposeState(raw, at + 48 * h)
+  const later = engine.normalizePurposeState(raw, at + 72 * h)
+  assert.deepEqual(first.pending, later.pending)
+  assert.deepEqual(first.pending.map(p => p.createdAt), [at, at, at + h, 0, at])
+  engine.prunePurposeState(later, { now: at + 72 * h, config: { pendingTtlDays: 3 } })
+  assert.deepEqual(later.pending.map(p => p.expiresAt), [at + 73 * h, at + 90 * h])
+})
+
+test('#854 投递状态经过持久化后保留，不按生成错误重试', () => {
+  for (const outcome of ['delivery-failed', 'delivery-unknown', 'delivery-skipped', 'delivery-partial']) {
+    const state = engine.normalizePurposeState({}, at)
+    state.attempts = 2
+    engine.applyPurposeOutcome(state, { now: at, outcome })
+    const saved = engine.normalizePurposeState(JSON.parse(JSON.stringify(state)), at)
+    assert.equal(saved.lastOutcome, outcome)
+    assert.equal(saved.history.at(-1).outcome, outcome)
+    assert.equal(saved.attempts, 0)
+    assert.equal(saved.countToday, 0)
+  }
+})
 const config = engine.DEFAULT_PURPOSE_CONFIG
 const source = { id: 'source', kind: 'owner', at, text: '明天下午我要去面试' }
 const pick = (state, now, material = source, opts = {}) => {
@@ -86,10 +115,11 @@ test('旧偏好与真实动机共存，兴趣和熟悉度影响权重，旧记�
   assert.equal(contactSeed({}, at), null)
   assert.ok(contactSeed({ lastInboundAt: at - 3 * 24 * h }, at))
 })
-test('主动私聊只移除独立的沉默说明，不吞掉其他消息或正常引用', () => {
-  for (const text of ['安静结束。', '安静结束', '（安静结束）', '安静结束这次处理。']) {
-    const valid = '<message>“安静结束”是什么意思？</message>'
-    assert.equal(cleanPurposeMessages('<message>' + text + '</message>' + valid, {}), valid)
+test('主动私聊按消息块识别正文，不把人格中的措辞当成控制指令', () => {
+  for (const text of ['安静结束。', '安静结束', '（安静结束）', '安静结束这次处理。', '消息结束。']) {
+    const valid = '<message>' + text + '</message><message>“安静结束”是什么意思？</message>'
+    assert.equal(cleanPurposeMessages(text, {}), '')
+    assert.equal(cleanPurposeMessages(text + valid, {}), valid)
   }
 })
 

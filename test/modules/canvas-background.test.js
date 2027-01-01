@@ -22,7 +22,9 @@ test('后台思考与主动私聊按调用分组选择账号、聊天、人格�
   const mock = await startMockOneBot({ selfId })
   const started = Promise.withResolvers(), resume = Promise.withResolvers()
   const workStarted = Promise.withResolvers(), finishWork = Promise.withResolvers()
-  const fake = createFakeDsh({ brain: async ({ text }) => {
+  let sessionPersona
+  const fake = createFakeDsh({ brain: async ({ text, persona }) => {
+    sessionPersona = persona
     if (text?.includes('分组任务')) {
       workStarted.resolve()
       await finishWork.promise
@@ -107,9 +109,14 @@ test('后台思考与主动私聊按调用分组选择账号、聊天、人格�
     assert.equal(answer.model?.model, 'm-owner')
     assert.ok(kind === 'think' ? answer.result.includes('已准备好') : answer.result.ok, JSON.stringify(answer))
     const turn = fake.turns.at(-1)
-    assert.match(turn.ctxText, /本次测试人格work/)
-    assert.doesNotMatch(turn.ctxText, /本次测试人格home/)
-    assert.equal(turn.request.model, 'm-owner')
+    const identity = kind === 'think' ? turn.ctxText : sessionPersona
+    assert.match(identity, /本次测试人格work/)
+    assert.doesNotMatch(identity, /本次测试人格home/)
+    if (kind === 'think') assert.equal(turn.request.model, 'm-owner')
+    else {
+      const agent = fake.agents.get(turn.sessionId)
+      assert.equal(agent.events.findLast(e => e.type === 'model/selection').data.model, 'm-owner')
+    }
   }
   const chatUuid = instance => tree.instances.find(row => row.moduleId === 'chat' && (row.instance || '') === instance).id
   await personaScope.run('work', () => app.hub.logChat(room, '用户', '另一份聊天的后台记录', userId))
@@ -137,6 +144,12 @@ test('后台思考与主动私聊按调用分组选择账号、聊天、人格�
   assert.match(work.ctxText, /本次测试人格work/)
   const purpose = app.modules.use('purpose', name)
   const select = () => purpose.select(target)
+  const result = await purpose.fire('手动', target)
+  assert.equal(result.outcome, 'sent', JSON.stringify(result) + debug())
+  const generated = fake.turns.findLast(turn => turn.userText?.includes('【自动触发'))
+  assert.ok(generated?.sessionId)
+  assert.equal(generated.reply, '<message>已准备好</message>')
+  assert.equal(mock.calls.filter(row => row.action === 'send_private_msg').length, 1)
   const future = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10) + ' 12:00'
   const reminder = select().addReminder(future, '根私聊提醒')
   assert.equal(reminder.ok, true, JSON.stringify(reminder))
@@ -162,5 +175,5 @@ test('后台思考与主动私聊按调用分组选择账号、聊天、人格�
   assert.equal(fake.turns.length, before)
   app.modules.stop('chat')
   assert.equal(select(), undefined)
-  assert.equal(mock.calls.some(row => row.action === 'send_private_msg'), false)
+  assert.equal(mock.calls.filter(row => row.action === 'send_private_msg').length, 1)
 })

@@ -20,6 +20,7 @@ export interface TurnToken {
   blocked?: boolean
   interrupted?: boolean
   toolsBlocked?: boolean
+  sessionDraft?: boolean
   delivery?: AbortController
   steerId?: string
   steerVersion?: number
@@ -56,6 +57,7 @@ export interface PushToSessionOptions {
 }
 
 export interface RunTurnInChatOptions {
+  beforeDelivery?: (text: string) => Promise<boolean>
   revisit?: { since: number; watchUserId: string; current: () => boolean }
   noTools?: boolean
   timeoutMs?: number

@@ -471,6 +471,18 @@ export function createTurnSubmission({
       } catch (error) {
         if (turnState.get(key) !== st) return
         st.stagedInputs.delete(message.id)
+        if (opts.suppressDelivery) {
+          // 提交被拒时不会有 turn/end，不能把草稿的工具限制和回调留给下一轮。
+          if (turnToken?.sessionDraft && st.turnToken === turnToken && !queuedNextTurn) {
+            st.suppressDelivery = false
+            st.onTurnEnd = null
+            st.turnToken = null
+            st.toolRound = undefined
+            st.inputBatch = undefined
+            refreshTools?.(key)
+          }
+          throw error
+        }
         if (!turnToken?.interrupted) void notifyFailure?.(chat.chatId, error)
         if (recoverInput && inputRejected(error) && st[batchKey]) {
           recoverInput(chat.chatId, key, st[batchKey])

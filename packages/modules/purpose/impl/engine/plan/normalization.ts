@@ -191,6 +191,11 @@ function normalizePendingEntry(raw) {
   if (!isPlainObject(raw)) return null
   const text = clip(raw.text, 120)
   if (!text) return null
+  const timestamp = (value: unknown) => {
+    const n = Number(value)
+    return Number.isFinite(n) && n > 0 ? n : 0
+  }
+  const at = timestamp(raw.at)
   return {
     id: String(raw.id ?? '').slice(0, 24) || `p-${hashId(text)}`,
     kind: String(raw.kind ?? 'share').slice(0, 20),
@@ -199,10 +204,10 @@ function normalizePendingEntry(raw) {
     emotion: String(raw.emotion ?? '').slice(0, 20),
     text,
     source: String(raw.source ?? '').slice(0, 20),
-    at: Number(raw.at) || 0,
+    at,
     evidence: clip(raw.evidence, 120),
-    createdAt: Number(raw.createdAt) || Date.now(),
-    expiresAt: Number(raw.expiresAt) || 0,
+    createdAt: timestamp(raw.createdAt) || at,
+    expiresAt: timestamp(raw.expiresAt),
     hits: clampInt(raw.hits, 0, 0, 99),
   }
 }

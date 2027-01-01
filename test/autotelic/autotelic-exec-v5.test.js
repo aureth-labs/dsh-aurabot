@@ -123,7 +123,7 @@ test('#696 投递未确认不记送达、不重复发送、不占用冷却，写
     },
     hooks: {
       selfCheck: () => ({ loss: '提醒' }),
-      sendOwner: async () => (++sent === 1 ? {} : { sent: '早点休息' }),
+      contactOwner: async () => (++sent === 1 ? {} : { ok: true, sent: '早点休息' }),
       saveNote: () => ++noted > 1,
     },
   })
@@ -137,28 +137,26 @@ test('#696 投递未确认不记送达、不重复发送、不占用冷却，写
   assert.equal((await exec.run(step('write-data'))).status, 'done')
 })
 
-test('#696 等待信号优先于完成声明，沉默标记不能充当实际发言', async () => {
-  for (const [content, waiting, status] of [
-    ['明早打卡', true, 'blocked'],
-    ['[沉默]', false, 'failed'],
-    ['/', false, 'failed'],
-  ]) {
-    let sends = 0
-    const exec = createExecV5({
-      settings: () => ({ autoConfirmOwner: true }),
-      hub: {
-        runSystemTurn: async () =>
-          JSON.stringify({ done: true, content, waiting, observation: '已安排' }),
+test('#696 等待中的内部步骤不写入，旧 JSON 不能用来向主人发送消息', async () => {
+  let writes = 0
+  let calls = 0
+  const exec = createExecV5({
+    settings: () => ({ autoConfirmOwner: true }),
+    hub: {
+      runSystemTurn: async () => {
+        calls++
+        return JSON.stringify({ done: true, content: '不应发出', waiting: true, observation: '已安排' })
       },
-      hooks: {
-        sendOwner: async () => {
-          sends++
-          return { sent: content }
-        },
-      },
-    })
-    const out = await exec.run(ticket({ steps: [{ desc: '打卡', level: 'touch-owner' }] }))
-    assert.equal(out.status, status)
-    assert.equal(sends, 0)
+    },
+    hooks: {
+      saveNote: () => writes++,
+      sendOwner: assert.fail,
+    },
+  })
+  for (const level of ['write-data', 'touch-owner']) {
+    const out = await exec.run(ticket({ steps: [{ desc: '打卡', level }] }))
+    assert.equal(out.status, 'blocked')
   }
+  assert.equal(writes, 0)
+  assert.equal(calls, 1, '只有笔记步骤走内部推理')
 })

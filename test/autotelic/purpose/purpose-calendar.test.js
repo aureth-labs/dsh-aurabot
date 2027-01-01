@@ -171,7 +171,12 @@ test('以沙盒为测试传输，模拟真实账号连续七天核对主动私�
       get: (id, platform) => id === account.id && platform === account.platform ? account : bots.get(id, platform),
     },
     on() {},
-    chat: { muted: () => false, connections: () => [handle.bot, account] },
+    chat: {
+      muted: () => false, connections: () => [handle.bot, account],
+      async runTurnInChat(_room, text) {
+        return { ok: true, raw: await ctx.llm.generate({ text }) }
+      },
+    },
     get: (k) => services.get(k),
     require: (k) => services.get(k),
     llm: {

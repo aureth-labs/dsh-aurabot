@@ -54,6 +54,10 @@ function makeHub({
     chatLogOf: () => [],
     delivered: [],
     turns: log,
+    async runTurnInChat(room, prompt, options) {
+      this.turns.push({ name: options.kind, room, prompt, options })
+      return { ok: true, raw: typeof reply === 'function' ? await reply(prompt, options) : reply }
+    },
     async runSystemTurn(name, title, prompt, options = {}) {
       this.turns.push({ name, title, prompt, options })
       return typeof reply === 'function' ? reply(prompt, options) : reply

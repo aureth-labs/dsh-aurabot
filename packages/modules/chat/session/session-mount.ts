@@ -33,10 +33,11 @@ export function createSessionMount({
   function mount(agent, chat, level) {
     assertActive()
     const sid = sessionKey(agent.session?.id ?? agent.id)
+    const noTools = Boolean(chat.noTools || turnState.get(sid)?.turnToken?.sessionDraft)
     const scope = <T>(run: () => T): T =>
       (turnState.get(sid)?.runTarget ?? captureTarget(chat.roomTarget ?? chat.chatId).run)(run)
     const tools =
-      level !== 'chat' && typeof buildTools === 'function'
+      !noTools && level !== 'chat' && typeof buildTools === 'function'
         ? buildTools({ chat, level, sessionId: sid })
         : []
     const names = new Set(tools.map((tool) => tool.name))
@@ -55,7 +56,7 @@ export function createSessionMount({
     const platformChat = chat.kind !== 'system'
     const session = sessionFor(sid, chat)
     const review = Boolean(turnState.get(sid)?.turnToken?.review)
-    const direct = platformChat && level !== 'chat' && !chat.noTools && directHost(getConfig(), chat.chatId, session)
+    const direct = platformChat && level !== 'chat' && !noTools && directHost(getConfig(), chat.chatId, session)
     for (const tool of [...tools, ...legacy, ...deferred]) {
       if (platformChat && !mainTool(tool.name || '', session, direct, review)) continue
       if (!tool?.name || seenToolNames.has(tool.name)) continue
@@ -99,7 +100,7 @@ export function createSessionMount({
     const toolsKey = JSON.stringify({
       tools: mergedTools.map(({ name, description, parameters, deferLoading }) => [name, description, parameters, deferLoading]),
       denied,
-      platformChat, direct, review, desktopShell: session?.desktopShell, separateTasks: session?.separateTasks,
+      platformChat, direct, review, noTools, desktopShell: session?.desktopShell, separateTasks: session?.separateTasks,
       gen,
       account: botSelfId(),
       senders: [...(turnState.get(sid)?.senders || [])],
@@ -114,10 +115,9 @@ export function createSessionMount({
     const offs = []
     const available = new Set<string>()
 
-    if (chat.noTools) {
+    if (noTools) {
       offs.push(agent.ctx.tools.restrict({ allow: [] }))
-    }
-    if (platformChat) {
+    } else if (platformChat) {
       try {
         const allowed = (knownGlobalNames(agent) || []).filter(name => mainTool(name, session, direct, review))
         offs.push(agent.ctx.tools.restrict({ allow: allowed }))
@@ -252,6 +252,8 @@ export function createSessionMount({
     try {
       register('aurabot:chat', 900, () => {
         const parts = []
+        const foreground = turnState.get(sid)?.system?.foregroundPrompt
+        if (foreground) parts.push(foreground)
         if (chat.kind === 'group') parts.push(groupReadingGuide)
         if (!platformChat && level !== 'chat') {
           const { root, tools } = workspaceLayout(getConfig())

@@ -125,6 +125,14 @@ export const personaDir = () => {
   return dir()
 }
 
+// 仅替换原版提示词文件，独立保存的外貌和人设图保持不变。
+const previousWhalePrompts: Record<string, string> = {
+  'dafeiyu.md': '92646b7b174ddc93f5fd29cf221ed04064de215a3b582c9b8ffa17431afe04c9',
+  'dafeiyu-blue.md': '14fbd5712429888e92d9f09971340b18ed3cfe5f882da7023509dd13c81015ce',
+  'dafeiyu-qq.md': 'ac84a2219b6faead402eab4f72f428800f3decedc8981ad9cbce5e09270abe75',
+  'dafeiyu-proplus.md': 'd011b1188ea0f8a2ee653b4783fef1d0dd34778f94e3933cb24adb32b42b6f52',
+}
+
 const previousBundledDigests: Record<string, string[]> = {
   'dafeiyu.md': [
     '9f3ee5752ee3e73afe06ff735c0c931a595326da8d0e9481d2d22df9290b7200',
@@ -187,12 +195,12 @@ export function seedPersonas(refreshDefault = false) {
       const isNew = !existsSync(destCard)
       if (isNew) {
         copyFileSync(srcCard, destCard)
-      } else if (refreshDefault && previousBundledDigests[cardName]) {
+      } else if (refreshDefault && (previousWhalePrompts[cardName] || previousBundledDigests[cardName])) {
         const saved = readFileSync(destCard, 'utf8').replace(/\r\n/g, '\n')
+        const digest = createHash('sha256').update(saved).digest('hex')
         if (
-          previousBundledDigests[cardName].includes(
-            createHash('sha256').update(saved).digest('hex'),
-          ) && !readJson(lookMeta, {})?.appearance
+          previousWhalePrompts[cardName] === digest ||
+          (previousBundledDigests[cardName]?.includes(digest) && !readJson(lookMeta, {})?.appearance)
         ) {
           copyFileSync(srcCard, destCard)
         }

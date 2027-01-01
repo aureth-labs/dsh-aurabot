@@ -133,6 +133,46 @@ function setup(
   return { hub, fake, cfg, calls, sent }
 }
 
+test('工作中并行接话使用独立的无工具 Harness 会话，静默不追加普通轮次', { timeout: 30000 }, async t => {
+  const started = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  const requests = []
+  const s = setup(t, {
+    patch: { merge: { enabled: false } },
+    async brain(q) {
+      requests.push(q)
+      if (requests.length === 1) {
+        started.resolve(q.sessionId)
+        await finish.promise
+        return '<message>工作完成</message>'
+      }
+      return requests.length === 2 ? '/' : '<message>在呢</message>'
+    },
+  })
+  t.after(() => finish.resolve())
+  await s.hub.onMessage(event('private', '帮我整理今天的记录'))
+  const sid = await started.promise
+  const agent = s.fake.agents.get(sid)
+  s.fake.emit('session/event', agent.session, {
+    type: 'assistant/message',
+    data: { turn: 1, message: { content: [{ type: 'tool-call', name: 'aura-tool-local_probe', id: 'test' }] } },
+  })
+  await s.hub.onMessage(event('private', '我去倒杯水'))
+  await t.waitFor(() => assert.equal(requests.length, 2, JSON.stringify(s.fake.logs.slice(-4))))
+  await s.hub.onMessage(event('private', '还在吗'))
+  await t.waitFor(() => assert.equal(s.sent().length, 1, JSON.stringify(s.fake.logs.slice(-4))))
+  assert.equal(requests.length, 3)
+  assert.notEqual(requests[1].sessionId, sid)
+  assert.equal(requests[1].sessionId, requests[2].sessionId)
+  assert.match(requests[1].ctxText, /不接话时只输出/)
+  assert.deepEqual(await requests[1].offeredTools(), [])
+  assert.match(JSON.stringify(s.sent()), /在呢/)
+  assert.equal(agent.submitted, 1)
+  finish.resolve()
+  await t.waitFor(() => assert.equal(s.sent().length, 2))
+  assert.match(JSON.stringify(s.sent()), /工作完成/)
+})
+
 test('本机时间包含日期、星期、时分和时段，跨日重新生成', () => {
   assert.match(currentTimeLine(new Date(2026, 10, 4, 14, 5)), /2026-11-04 星期三 下午 14:05/)
   for (const [h, period] of [

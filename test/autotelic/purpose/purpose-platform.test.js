@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { careSuggestion } from '../../../packages/modules/autotelic/impl/plan/upcoming.ts'
 import { apply } from '../../../packages/modules/purpose/index.ts'
 import { openOwnerChannel } from '../../../packages/modules/purpose/owners.ts'
+import { DeliveryError } from '../../../src/core/bot/delivery.ts'
 import { normalize } from '../../../src/core/config/index.ts'
 import { personaNow } from '../../../src/persona/personas.ts'
 import { isOwnerOf } from '../../../src/core/config/owners.ts'
@@ -67,7 +68,13 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
     scope: createPluginScope(lifetime.signal),
     config: { enabled: true, history: 15 },
     root: { config: cfg, read: () => cfg, update() {} },
-    ...hostCtx({ personas: { current: () => card.body }, hub: {} }),
+    ...hostCtx({ personas: { current: () => card.body }, hub: {
+      async runTurnInChat(room, text, options) {
+        prompts.push({ room, text, options })
+        await during?.()
+        return { ok: true, raw: answer }
+      },
+    } }),
     bots: { list: () => bots, get: (id, p) => bots.find((b) => b.id === id && b.platform === p) },
     services: {
       get: () => ({
@@ -160,10 +167,10 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
   assert.equal((await purpose.fire()).outcome, 'select-owner')
   assert.deepEqual(purpose.targets(), targets)
   assert.equal((await purpose.fire('手动', bob)).outcome, 'sent')
-  assert.deepEqual(prompts.at(-1).usageContext.target, bob)
-  assert.equal(prompts.at(-1).usageContext.task, '生成私聊')
-  assert.match(prompts.at(-1).system, /你喜欢听音乐/)
-  assert.doesNotMatch(prompts.at(-1).system, /表达设置 work/)
+  assert.equal(prompts.at(-1).room, 'private:1234#telegram/work')
+  assert.equal(prompts.at(-1).options.noTools, true)
+  assert.equal(prompts.at(-1).options.suppressDelivery, true)
+  assert.equal(prompts.at(-1).options.kind, 'purpose')
   assert.deepEqual(sent, [
     { target: bob, text: '排练顺利吗？' },
     { target: bob, text: '明天见\n晚安' },
@@ -365,9 +372,28 @@ test('主人私聊按平台、机器人登录身份及人格投递，失效的�
     answer = '<message>第一条</message><message>第二条</message><message>不能继续发</message>'
     assert.equal((await purpose.fire('手动', bob)).outcome, 'delivery-partial')
     assert.deepEqual(attempts, ['第一条', '第二条'])
-    assert.equal((await purpose.fire('手动', bob)).outcome, 'delivery-failed')
+    assert.equal((await purpose.fire('手动', bob)).outcome, 'delivery-unknown')
     assert.equal(attempts.length, 3)
+    for (const [kind, expected] of [['unknown', 'delivery-unknown'], ['rejected', 'delivery-failed']]) {
+      bots[0].sendPrivateMessage = async () => {
+        attempts.push(kind)
+        throw new DeliveryError('模拟平台返回', kind)
+      }
+      assert.equal((await purpose.fire('手动', bob)).outcome, expected)
+      assert.equal(purpose.state(bob).lastOutcome, expected)
+    }
+    services.set('persona-speech', {
+      think: (...args) => args.at(-1)(),
+      speak: (...args) => {
+        say(bob, '已经处理好了')
+        return args.at(-1)()
+      },
+    })
+    assert.equal((await purpose.fire('手动', bob)).outcome, 'delivery-skipped')
+    assert.equal(purpose.state(bob).lastOutcome, 'delivery-skipped')
+    assert.equal(attempts.length, 5)
   } finally {
+    services.delete('persona-speech')
     bots[0].sendPrivateMessage = originalSend
   }
   answer = '过期的草稿'

@@ -11,7 +11,8 @@ import { createHash } from 'node:crypto'
 import { captureSentContent } from '../../../src/core/bot/send-events.ts'
 import { partialDelivery, sentIds } from '../../../src/core/bot/receipts.ts'
 import { DeliveryError } from '../../../src/core/bot/delivery.ts'
-import { TEXT_MESSAGE_FORMAT, splitReplyMessages } from '../../../src/chat/reply/format/messages.ts'
+import { cleanPurposeMessages } from './impl/module/config.ts'
+import { splitReplyMessages } from '../../../src/chat/reply/format/messages.ts'
 import { fromSatori } from '../../../src/core/message/satori/satori.ts'
 import type { Element } from '../../../src/core/message/element/element.ts'
 import { h } from 'aurabot'
@@ -174,43 +175,44 @@ export function openOwnerChannel(
         before?.speaker === after?.speaker
       )
     }
-    const generate = (publish: boolean) => {
-      const model = ctx.chat.modelFor?.({ roomTarget: target })
-      return schedule(() =>
-        valid()
-          ? ctx.llm.generate({
-              usageContext: { target, persona: card.body, task: publish ? '生成私聊' : '私聊决策' },
-              model: model ?? undefined,
-              system: [
-                card.body,
-                (!friend || sharesPersonaHistory(ctx.root.config)) &&
-                  ctx.get<GroupActivity>('group-activity')?.brief?.(roomKey(target), self, card.id),
-                currentTimeLine(new Date(Date.now())),
-                '你正在' +
-                  target.platform +
-                  (friend ? '的朋友私聊' : '的主人私聊') +
-                  '中准备主动发言。聊天记录供参考。',
-                publish && TEXT_MESSAGE_FORMAT,
-              ]
-                .filter(Boolean)
-                .join('\n'),
-              text: JSON.stringify({
-                history: state.messages.slice(-12).map(({ at, ...line }) => ({
-                  ...line,
-                  text: String(line.text || '').slice(-360),
-                  time: at ? formatLocalTime(at) : undefined,
-                })),
-                now: formatLocalTime(Date.now()),
-                instruction: prompt,
-              }),
-              maxTokens: 900,
-            })
-          : Promise.resolve(''),
-      )
-    }
+    const generate = (publish: boolean) => schedule(async () => {
+      if (!valid()) return ''
+      const text = JSON.stringify({
+        history: state.messages.slice(-12).map(({ at, ...line }) => ({
+          ...line,
+          text: String(line.text || '').slice(-360),
+          time: at ? formatLocalTime(at) : undefined,
+        })),
+        now: formatLocalTime(Date.now()),
+        instruction: prompt,
+      })
+      if (publish) {
+        // 用目标账号的真实会话生成，原文留在 Harness。只在草稿校验通过后由下方投递。
+        const result = await ctx.chat.runTurnInChat(roomKey(target), text, {
+          kind: 'purpose', noTools: true, suppressDelivery: true, timeoutMs: 120_000,
+        })
+        if (result?.reason === 'busy')
+          throw Object.assign(Error('私聊正在处理新消息'), { code: 'PURPOSE_CHAT_BUSY' })
+        if (!result?.ok) throw Error(result?.error || result?.reason || '私聊会话生成失败')
+        return typeof result.raw === 'string' ? result.raw : ''
+      }
+      return ctx.llm.generate({
+        usageContext: { target, persona: card.body, task: '私聊决策' },
+        model: ctx.chat.modelFor?.({ roomTarget: target }) ?? undefined,
+        system: [
+          card.body,
+          (!friend || sharesPersonaHistory(ctx.root.config)) &&
+            ctx.get<GroupActivity>('group-activity')?.brief?.(roomKey(target), self, card.id),
+          currentTimeLine(new Date(Date.now())),
+          '你正在' + target.platform + (friend ? '的朋友私聊' : '的主人私聊') + '中准备主动发言。聊天记录供参考。',
+        ].filter(Boolean).join('\n'),
+        text,
+        maxTokens: 900,
+      })
+    })
     return { valid, generate, card }
   }
-  const drafts = new WeakMap<object, ReturnType<typeof prepare>>()
+  const drafts = new WeakMap<object, { valid: (continuing?: boolean) => boolean; card: ReturnType<typeof persona>; text: string }>()
   const defaultTurn = {}
   async function facts() {
     const { room, messages } = snapshot()
@@ -229,14 +231,14 @@ export function openOwnerChannel(
     const expected = drafts.get(turn)
     drafts.delete(turn)
     if (!expected?.valid()) return false
-    if (!text) return false
+    if (!text || text !== expected.text) return false
     const { card } = expected
     const account = ctx.bots.get(target.botId, target.platform)
     if (!account || account.selfId !== self) return false
     const ids: string[] = []
     const source = timeline()
-    for (const { body, framed } of splitReplyMessages(text, true)) {
-      const content = framed ? spokenText(fromSatori(body)).trim() : body
+    for (const { body } of splitReplyMessages(text, true)) {
+      const content = spokenText(fromSatori(body)).trim()
       if (!content) continue
       if (!expected.valid(ids.length > 0)) {
         if (!ids.length) return false
@@ -315,7 +317,8 @@ export function openOwnerChannel(
       if (!draft) return ''
       const text = await draft.generate(true)
       if (!text || !draft.valid()) return ''
-      drafts.set(turn, draft)
+      const framed = cleanPurposeMessages(text, {}, ctx.root.config)
+      if (framed) drafts.set(turn, { valid: draft.valid, card: draft.card, text: framed })
       return text
     },
     async review(prompt) {

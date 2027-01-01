@@ -78,13 +78,13 @@ export function registerDispatchTests({ nudgeScene, makePurpose, NUDGE_FILE, stu
     }
   })
 
-  test('追问：旧人格的安静结束说明不投递，且同一轮不会再次追问', async () => {
+  test('追问：完整消息块中的「安静结束。」只投递一次', async () => {
     const { hub, p } = nudgeScene()
     hub.turnInChatResult = { ok: true, raw: '<message>安静结束。</message>' }
     await p.tick()
     await p.tick()
     assert.equal(hub.chatTurns.length, 1)
-    assert.equal(hub.delivered.length, 0)
+    assert.deepEqual(hub.delivered.map(row => row.text), ['<message>安静结束。</message>'])
   })
 
   test('追问：真发了才写 nudgedFor，且同一条消息只追一次', async () => {

@@ -109,17 +109,17 @@ export function registerTimingTests({ privateLine, now, morning }) {
       during
     const ctx = {
       root: { config: cfg },
-      chat: { muted: () => false },
+      chat: {
+        muted: () => false,
+        async runTurnInChat(_room, prompt) {
+          calls.push(JSON.parse(prompt))
+          during?.()
+          return { ok: true, raw: answer }
+        },
+      },
       bots: { list: () => [bot], get: () => bot },
       get: (key) => (key === 'room-timeline' ? timeline : undefined),
       require: () => timeline,
-      llm: {
-        generate: async (request) => {
-          calls.push(JSON.parse(request.text))
-          during?.()
-          return answer
-        },
-      },
     }
     const channel = openOwnerChannel(ctx, target, bot, () => true)
     assert.equal(channel.available(), true)
@@ -257,9 +257,16 @@ export function registerTimingTests({ privateLine, now, morning }) {
     const channel = openOwnerChannel(
       {
         root: { config: cfg },
-        chat: { muted: () => false },
+        chat: {
+          muted: () => false,
+          runTurnInChat: async (_room, prompt) => ({
+            ok: true,
+            raw: prompt.includes('另一件事')
+              ? '<message>早安！</message><message>昨晚饭局怎么样？</message>'
+              : '<message>早呀</message>',
+          }),
+        },
         bots: { list: () => [bot], get: () => bot },
-        llm: { generate: async () => '<message>早呀</message>' },
         get: (name) => (name === 'room-timeline' ? timeline : undefined),
         require: () => timeline,
       },

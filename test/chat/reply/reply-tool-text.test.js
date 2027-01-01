@@ -36,16 +36,17 @@ test('社交规则：不能操作电脑，但画画这类工具照用', () => {
   assert.doesNotMatch(rules, /没有任何电脑操作能力/)
 })
 
-test('她可以不搭理人：写进规则，整段 [沉默] 不发任何东西，主人除外', () => {
+test('直接交办优先回应，主动联系和追问可以选择静默', () => {
   const rules = rulesText('social', normalize({ ownerName: '哥哥' }))
-  assert.match(rules, /你可以不搭理人/)
-  assert.match(rules, /被 @ 了也一样/)
+  assert.match(rules, /不接话时只输出 \//)
+  assert.match(rules, /被 @ 或提到名字不代表必须插话/)
   assert.doesNotMatch(rules, /哥哥/)
-  assert.match(rules, /管理者对你说的话不能这样/)
+  assert.match(rules, /即使对象是管理者也可以不发言/)
   const direct = rulesText('private', normalize({ ownerName: '哥哥' }))
   assert.doesNotMatch(direct, /哥哥/)
   assert.match(direct, /印象卡里的昵称/)
-  assert.match(direct, /主人对你说的话不能这样/)
+  assert.match(direct, /主人当面提出问题或交办任务时优先正面回应/)
+  assert.match(direct, /即使对象是主人也可以不发言/)
   assert.equal(parseReply('[沉默]').silent, true)
 })
 

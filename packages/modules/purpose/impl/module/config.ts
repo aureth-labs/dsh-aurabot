@@ -2,7 +2,7 @@ import { isOn } from '../../../../../src/core/config/state/switch.ts'
 import { ownerId as configOwner } from '../../../../../src/core/config/owners.ts'
 import { quietWindowOf } from '../../../../../src/core/support/time/time-window.ts'
 import { cleanOutboundText } from '../../../../../src/chat/reply/index.ts'
-import { splitReplyMessages } from '../../../../../src/chat/reply/format/messages.ts'
+import { proactiveFrames } from '../../../../../src/chat/reply/format/messages.ts'
 import { selfNames } from '../../../../../src/persona/personas.ts'
 import { normalizeSelection } from '../../../../../src/core/config/chat-model.ts'
 import {
@@ -104,15 +104,11 @@ export function cleanReply(raw, options, cfg?) {
       break
     }
   }
-  s = cleanOutboundText(s, options).trim()
-  if (!s || s === SILENCE || s.replace(/\s/g, '').startsWith('[沉默]')) return ''
-  // 兼容旧人格将“不发送”的操作说明照抄进消息块。只匹配独立指令，保留正文中的讨论。
-  if (/^[（(【\[]?安静结束(?:这次处理|本次处理|本轮)?[。.!！]?[）)】\]]?[。.!！]?$/.test(s)) return ''
-  return s
+  return cleanOutboundText(s, options).trim()
 }
 
 export function cleanPurposeMessages(raw, options, cfg?) {
-  return splitReplyMessages(String(raw ?? ''), true)
+  return proactiveFrames(String(raw ?? ''))
     .map(({ body }) => cleanReply(body, options, cfg))
     .filter(Boolean)
     .map((body) => `<message>${body}</message>`)

@@ -53,7 +53,6 @@ export function createHubEvents({
     sourcesFor,
   })
   const directTurns = createDirectTurns({
-    background,
     deliver,
     isDisposed,
     targetForRoom: (id) => targetForAccount(id, botOf()),
@@ -224,7 +223,7 @@ export function createHubEvents({
     sessions,
     hooks,
     deliver,
-    askModel,
+    runForegroundTurn: background.runForegroundTurn,
     mood,
     log,
     signal: controlLifetime.signal,

@@ -209,12 +209,11 @@ export function createPurposeRunner({
     const draftTurn = {}
     let raw = ''
     let genError = null
-    const inChat = !channel && typeof hub.runTurnInChat === 'function'
     try {
       log.info?.(`目的（${reason}）：${picked.purpose?.text || '结合近期对话自主判断'}`)
       if (channel) {
         raw = await channel.generate(prompt, draftTurn)
-      } else if (inChat) {
+      } else {
         const r = await hub.runTurnInChat(chatIdOf(cfg, friend), prompt, {
           noTools: true,
           timeoutMs: 180000,
@@ -222,23 +221,19 @@ export function createPurposeRunner({
           suppressDelivery: true,
           userText: MOOD_PREFIX,
         })
-        if (r && r.ok === false && r.reason === 'busy') {
-          Object.assign(state, beforeAttempt)
-          saveState(state, friend)
-          log.info?.(`目的（${reason}）：主人在说话，这一轮让位`)
-          return { outcome: 'skipped-busy' }
-        }
+        if (r?.reason === 'busy')
+          throw Object.assign(Error('私聊正在处理新消息'), { code: 'PURPOSE_CHAT_BUSY' })
         if (r && r.ok === false)
           throw Object.assign(new Error(r.error || '在私聊里生成失败'), { code: 'IN_CHAT_FAILED' })
         raw = String(r?.raw || '')
-      } else {
-        raw = await hub.runSystemTurn('purpose', 'QQ · 主动搭话（目的回合）', prompt, {
-          timeoutMs: 180000,
-          noTools: true,
-          key: friend,
-        })
       }
     } catch (error) {
+      if (error?.code === 'PURPOSE_CHAT_BUSY') {
+        Object.assign(state, beforeAttempt)
+        saveState(state, friend)
+        log.info?.(`目的（${reason}）：主人在说话，这一轮让位`)
+        return { outcome: 'skipped-busy' }
+      }
       if (isSessionBackoff(error)) {
         Object.assign(state, beforeAttempt)
         saveState(state, friend)
@@ -287,7 +282,8 @@ export function createPurposeRunner({
       }
       try {
         if (channel) {
-          outcome = await channel.send(text, 'purpose', draftTurn) ? 'sent' : 'delivery-failed'
+          // 主人通道只在发出前返回 false。尝试发送后缺少回执会抛出 DeliveryError。
+          outcome = await channel.send(text, 'purpose', draftTurn) ? 'sent' : 'delivery-skipped'
         } else {
           const cred = friend ? null : engineCredential()
 
@@ -301,8 +297,10 @@ export function createPurposeRunner({
           outcome = purposeDeliveryOutcome(r)
         }
       } catch (error) {
-        outcome = partialIds(error).length ? 'delivery-partial' : 'delivery-failed'
-        log.warn?.('目的：投递失败：', error?.message)
+        outcome = partialIds(error).length ? 'delivery-partial'
+          : error?.code === 'AURABOT_DELIVERY' && error.outcome === 'unknown'
+            ? 'delivery-unknown' : 'delivery-failed'
+        log.warn?.('目的：' + outcome, error?.message)
       }
     }
     const following = picked.purpose?.kind === 'memory-follow-up'

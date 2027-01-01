@@ -11,7 +11,7 @@ const { normalize } = await import('../../src/core/config/index.ts')
 const { seedPersonas } = await import('../../src/persona/personas.ts')
 seedPersonas(true)
 test.after(() => cleanupDir(root))
-function fixture(t, askModel) {
+function fixture(t, runForegroundTurn) {
   const bot = { platform: 'qq', id: 'one', selfId: '10000' }
   const room = 'group:772#qq/one'
   const cfg = normalize({ enabled: true, inboundAccess: { groups: [{ platform: 'qq', id: '772' }] } })
@@ -43,7 +43,7 @@ function fixture(t, askModel) {
   const groupInterjects = new Map()
   const start = foregroundChat({
     groupInterjects,
-    askModel,
+    runForegroundTurn,
     turnGuard: worker,
     botOf: () => bot,
     getConfig: () => cfg,
@@ -88,12 +88,13 @@ test('同群工作未结束可另起无工具的同模型前台对话，答复�
   const requests = []
   const f = fixture(t, async (q) => {
     requests.push(q)
-    return '{"action":"say","text":"在呢，小声点喵"}'
+    return '<message>在呢，小声点喵</message>'
   })
   assert.equal(f.submit(), true)
   await t.waitFor(() => assert.equal(f.sent.length, 1, JSON.stringify(f.errors)))
   assert.equal(requests[0].model.model, 'same-main')
-  assert.ok(requests[0].noTools)
+  assert.equal(requests[0].sid, 'sid')
+  assert.match(requests[0].system, /只输出一个半角斜杠/)
   assert.match(requests[0].text, /还在吗/)
   assert.match(f.sent[0][1], /小声点喵/)
   assert.equal(f.token.working, true)
@@ -103,6 +104,20 @@ test('同群工作未结束可另起无工具的同模型前台对话，答复�
   f.recall()
   assert.equal(f.sent[0][2].replyToken.superseded, true)
 })
+test('工作中接话只认实际消息块，静默、旧 JSON 和说明都不转到普通队列', async t => {
+  const outputs = [
+    '/', '', '安静结束。', '{"action":"silent"}', '{"action":"say","text":"/"}',
+    '{"action":"say","text":"<message>内部示例</message>"}',
+    '<message>未闭合', '<message><voice>不支持</voice></message>',
+    '<message>安静结束。</message><message>继续聊</message>',
+  ]
+  const f = fixture(t, async () => outputs.shift())
+  for (let i = outputs.length; i > 0; i--) f.submit()
+  await t.waitFor(() => assert.equal(f.sent.length, 1))
+  assert.deepEqual(f.queued, [])
+  assert.equal(f.sent[0][1], '<message>安静结束。</message><message>继续聊</message>')
+})
+
 test('工作中同一话题积压的插话合看最新一轮，点名仍逐条保留，话题转移后不再消耗推理', async (t) => {
   const wait = Promise.withResolvers()
   const prompts = []
@@ -144,13 +159,13 @@ test('#779 工作中的插话出队时检查已送达配额，不影响点名', 
 test('前台可选择沉默，操作原样入队，撤回后丢弃未送达的草稿', async (t) => {
   const wait = Promise.withResolvers()
   let count = 0
-  const f = fixture(t, async () => ['{"action":"silent"}', '{"action":"dispatch"}', wait.promise][count++])
+  const f = fixture(t, async () => ['/', '<dispatch/>', wait.promise][count++])
   f.submit('今天有点冷')
   f.submit('帮我查一下账单')
   f.submit('刚才在忙吗')
   await t.waitFor(() => assert.equal(count, 3, JSON.stringify(f.errors)))
   f.recall()
-  wait.resolve('{"action":"say","text":"在忙呢"}')
+  wait.resolve('<message>在忙呢</message>')
   await new Promise(setImmediate)
   assert.deepEqual(f.sent, [])
   assert.deepEqual(f.queued, ['帮我查一下账单'])

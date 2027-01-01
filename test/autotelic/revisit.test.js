@@ -28,29 +28,30 @@ function setup(t, options = {}) {
     sent: [],
     calls: [],
     arrival: 0,
+    sessionId: 'original',
     logs: [{ t: Date.now() - 100, uid: '12', who: '小学', text: '等一下，15分钟后他就回来了' }],
-    reply: () => '诶，人呢？',
+    reply: () => '<message>诶，人呢？</message>',
   }
   const chat = createDirectTurns({
     turnGuard: {
       isBusy: () => state.busy,
       running: new Map(),
       pending: new Map(),
+      busy: new Map(), busySessions: new Map(), busyTurns: new Map(),
+      turnSignature: () => '', clearRunning() {},
       groupChatAllowed: () => true,
     },
-    sessions: {},
-    store: {},
+    sessions: { agentFor: async () => ({}) },
+    store: { map: () => ({ chats: { 'private:12#qq/one': { sessionId: state.sessionId } } }) },
     outbound: { targetOf: roomOf },
     assertActive() {},
     getConfig: () => cfg,
     targetForRoom: targetOfRoom,
     arrival: () => state.arrival,
-    recent: (id, revisit) => revisitHistory(state.logs, revisit, '99', 'test'),
-    background: {
-      async runSystemTurn(kind, title, prompt, opts) {
-        state.calls.push({ kind, title, prompt, opts })
-        return state.reply()
-      },
+    recent: (id, revisit) => revisit ? revisitHistory(state.logs, revisit, '99', 'test') : [],
+    async pushToSession(chat, input, _sender, opts) {
+      state.calls.push({ chat, prompt: input[0].text, opts })
+      opts.onTurnEnd({ ok: true, text: await state.reply() })
     },
     isDisposed: () => false,
     deliver: async (id, sent) => {
@@ -82,6 +83,7 @@ function setup(t, options = {}) {
   start()
   return {
     state,
+    chat,
     room,
     start,
     where,
@@ -95,6 +97,25 @@ function setup(t, options = {}) {
       }),
   }
 }
+
+test('自主计划自查所有气泡，自查时收到新消息或切换会话就放弃旧草稿', async t => {
+  const { state, chat, cfg } = setup(t)
+  cfg.owners = [{ platform: 'qq', botId: 'one', userId: '12' }]
+  state.reply = () => '<message>甲&amp;乙</message><message>第二条</message>'
+  for (const mode of ['arrival', 'session']) {
+    const result = await chat.runTurnInChat('private:12#qq/one', '提醒', {
+      kind: 'autotelic-owner', noTools: true,
+      async beforeDelivery(text) {
+        assert.equal(text, '甲&乙\n第二条')
+        if (mode === 'arrival') state.arrival++
+        else state.sessionId = 'new'
+        return true
+      },
+    })
+    assert.equal(result.reason, 'stale', JSON.stringify(result))
+    assert.deepEqual(state.sent, [])
+  }
+})
 
 test('自主回看沿用计划权限，重启后按时核对最新记录，只说一次', async (t) => {
   const { state, room, start, schedule, cfg } = setup(t)
@@ -118,7 +139,7 @@ test('自主回看沿用计划权限，重启后按时核对最新记录，只�
   await state.tick()
   assert.equal(state.calls.length, 1)
   assert.match(state.calls[0].prompt, /小王.*还没到呢/)
-  assert.equal(state.calls[0].opts.noTools, true)
+  assert.equal(state.calls[0].opts.turnToken.toolsBlocked, true)
   assert.deepEqual(state.sent, [{ id: room, sent: '<message>诶，人呢？</message>' }])
 })
 
@@ -133,21 +154,22 @@ test('等的人已经发言，即使后来刷了很多条也不再调用模型',
   assert.equal(state.sent.length, 0)
 })
 
-test('模型决定沉默、思考时有人接话、禁言、切换人格及过期都不发送', async (t) => {
+test('裸文本、沉默、思考时有人接话、禁言、切换人格及过期都不发送', async (t) => {
   const { state, schedule, cfg } = setup(t)
-  for (const mode of ['silent', 'arrival', 'muted', 'expired', 'changed']) {
+  for (const mode of ['plain', 'silent', 'arrival', 'muted', 'expired', 'changed']) {
     assert.ok((await schedule({ watchUserId: '' })).ok)
     state.now += mode === 'expired' ? 1200000 : 900000
     if (mode === 'changed') cfg.persona.current = 'other'
     state.muted = mode === 'muted'
     state.reply = () => {
+      if (mode === 'plain') return '回来没？'
       if (mode === 'arrival') state.arrival++
-      return mode === 'silent' ? '/' : '回来没？'
+      return mode === 'silent' ? '/' : '<message>回来没？</message>'
     }
     await state.tick()
     state.muted = false
   }
-  assert.equal(state.calls.length, 2)
+  assert.equal(state.calls.length, 3)
   assert.equal(state.sent.length, 0)
 })
 

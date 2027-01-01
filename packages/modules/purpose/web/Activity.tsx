@@ -22,7 +22,9 @@ const outcomes = {
   silent: '决定暂不打扰',
   failed: '生成失败',
   'delivery-partial': '部分发送未确认',
-  'delivery-failed': '未确认发送',
+  'delivery-skipped': '发送前已跳过',
+  'delivery-unknown': '已尝试发送，回执不明',
+  'delivery-failed': '发送失败',
   interrupted: '已中断',
 }
 

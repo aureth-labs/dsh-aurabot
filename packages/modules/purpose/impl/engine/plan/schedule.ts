@@ -308,7 +308,7 @@ export function applyPurposeOutcome(
     } else if (planned?.fromPending && planned?.text) {
       resolvePendingPurpose(state, planned.text)
     }
-  } else if (state.lastOutcome === 'delivery-partial' || state.lastOutcome === 'delivery-failed') {
+  } else if (state.lastOutcome.startsWith('delivery-')) {
     state.attempts = 0
     if (state.lastOutcome === 'delivery-partial') state.lastSentAt = now
   } else if (state.lastOutcome === 'silent') {
@@ -347,7 +347,7 @@ export function applyPurposeOutcome(
   })
 
   const retry =
-    !['sent', 'silent', 'delivery-partial', 'delivery-failed'].includes(state.lastOutcome) &&
+    !['sent', 'silent'].includes(state.lastOutcome) && !state.lastOutcome.startsWith('delivery-') &&
     Number(state.attempts) < Number(config.maxAttempts)
   state.nextFireAt = retry
     ? now + Math.max(MINUTE, Number(config.retryMs) || DEFAULT_PURPOSE_CONFIG.retryMs)
@@ -371,8 +371,9 @@ export function prunePurposeState(
   const ttlMs =
     Math.max(1, Number(config.pendingTtlDays) || DEFAULT_PURPOSE_CONFIG.pendingTtlDays) * DAY
   state.pending = (Array.isArray(state.pending) ? state.pending : [])
-    .filter((p) => p && p.text && (!p.expiresAt || Number(p.expiresAt) > now))
-    .map((p) => ({ ...p, expiresAt: Number(p.expiresAt) || now + ttlMs }))
+    .filter((p) => p && p.text)
+    .map((p) => ({ ...p, expiresAt: Number(p.expiresAt) || (Number(p.createdAt) || Number(p.at) || 0) + ttlMs }))
+    .filter((p) => p.expiresAt > now)
     .slice(-20)
   const limit = Math.max(10, Number(config.historyLimit) || DEFAULT_PURPOSE_CONFIG.historyLimit)
   state.history = (Array.isArray(state.history) ? state.history : []).slice(-limit)

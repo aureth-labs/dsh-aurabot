@@ -224,6 +224,7 @@ export function createTurnEvents({
 
 
       if (internal) {
+        if (st.lastTurn !== d.turn) st.text = ''
         st.lastTurn = d.turn
         if (raw) st.text = everyStepOn(getConfig().chat?.everyStep, st) ? raw : mergeStepText(st.text, raw)
         return

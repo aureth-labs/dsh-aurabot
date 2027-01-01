@@ -43,7 +43,9 @@ const messages = new Map([
   ['no-owner', '没有在线的主人私聊连接'],
   ['unavailable', '账号已离线或配置已变更'],
   ['delivery-partial', '仅部分消息收到回执，未重复发送，请核对聊天记录'],
-  ['delivery-failed', '未收到有效的发送回执，请先核对聊天记录'],
+  ['delivery-skipped', '会话或草稿已失效，发送前已跳过'],
+  ['delivery-unknown', '已尝试发送，回执不明，未自动重发，请核对聊天记录'],
+  ['delivery-failed', '发送失败，请查看日志'],
   ['skipped-busy', '会话正在处理中，请稍后再试'],
   ['skipped-cooldown', '会话仍在冷却，请稍后再试'],
   ['skipped-materials', '暂时没有足够的聊天素材'],
@@ -59,7 +61,7 @@ export function purposeRunResult(run?: { outcome?: string; failureCode?: string 
     ? '生成失败' + (failure ? '，' + failure : '')
     : messages.get(outcome)
   const ok = outcome === 'sent' || outcome === 'silent'
-  const investigate = !message || outcome === 'failed' || outcome === 'delivery-failed' || outcome === 'delivery-partial'
+  const investigate = !message || outcome === 'failed' || ['delivery-failed', 'delivery-partial', 'delivery-unknown'].includes(outcome)
   return {
     ok, outcome, investigate,
     message: message || '没有收到有效的执行结果',

@@ -1,4 +1,4 @@
-import { messageRanges } from '../../../core/message/element/parse.ts'
+import { discardedElementRanges, messageRanges } from '../../../core/message/element/parse.ts'
 import { codeRanges, insideCode } from './tool-ranges.ts'
 
 // Proactive private drafts only allow plain text. Omit media and tool syntax.
@@ -53,4 +53,26 @@ export function replyMessageFrames(raw: string): string {
   return splitReplyMessages(raw, true)
     .map((part) => '<message>' + part.body + '</message>')
     .join('')
+}
+
+// 主动回合没有正在等待答复的用户，不能用容错解析修补破损的标签后再发送。
+export function proactiveFrames(raw: string) {
+  // 旧的内部 JSON 可能引用 XML 示例，不能把字段值当作模型直接返回的消息。
+  if (/^\s*[\[{]/.test(raw)) {
+    try {
+      if (typeof JSON.parse(raw) === 'object') return []
+    } catch { /* 块外备注后仍可跟合法的消息块 */ }
+  }
+  return splitReplyMessages(raw, true).filter(({ body }) =>
+    !/<\/?message\b/i.test(body) &&
+    (!body.includes('<') || !discardedElementRanges(body).length),
+  )
+}
+
+// 无工具的短回复只允许模型原生输出的纯文字气泡，不能把 JSON 或裸文本补成消息。
+export function plainMessageFrames(raw: string, limit: number) {
+  const parts = proactiveFrames(raw)
+  if (parts.some(({ body }) => /[<>]/.test(body)) ||
+      parts.reduce((n, { body }) => n + body.length, 0) > limit) return []
+  return parts
 }

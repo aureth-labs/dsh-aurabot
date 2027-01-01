@@ -66,7 +66,14 @@ async function planned(t) {
         if (name === 'autotelic-selfcheck') return '{"loss":"错过时间"}'
         return JSON.stringify({ done: true, content: '时间到了', observation: '已准备提醒' })
       },
-      async deliver(room, message) { sent.push([room, message]); return { sent: '时间到了' } },
+      async runTurnInChat(room, prompt, opts) {
+        assert.equal(opts.kind, 'autotelic-owner')
+        assert.equal(opts.noTools, true)
+        assert.match(prompt, /自主计划/)
+        if (!await opts.beforeDelivery('时间到了')) return { ok: false, reason: 'not-approved' }
+        sent.push([room, '<message>时间到了</message>'])
+        return { ok: true, sent: '时间到了' }
+      },
     },
   }
   const signature = observationScope(root.config, chatId)
@@ -112,7 +119,7 @@ test('#696 已删除观察不可恢复，执行失败不会被面板记为成功
 
 test('#696 无发送回执时反馈失败，不能写成功记录', async t => {
   const { api, current, confirm } = await planned(t)
-  api.chat.deliver = async () => ({ sent: '' })
+  api.chat.runTurnInChat = async () => ({ ok: true, sent: '' })
   let deliveries = 0
   current.ctxOf().feedback.recordDelivery = () => { deliveries++ }
   assert.equal((await confirm()).ok, false)

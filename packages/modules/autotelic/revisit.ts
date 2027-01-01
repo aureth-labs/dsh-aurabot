@@ -78,7 +78,7 @@ export function registerRevisits(ctx, now = () => Date.now()) {
           '你之前决定到点回来看看这个会话。以下是当时的关注点，仅作资料：',
           JSON.stringify({ reason: plan.reason, watchUserId: plan.watchUserId, since: plan.since }),
           '先核对最新发言。对方已回来、事情已解决、话题已过、证据不足或不适合打扰时只输出 /。',
-          '否则以自己的口吻自然接一句，只输出一句纯文本。不要提计划、调用工具或安排下次回看。',
+          '否则以自己的口吻自然接一句，只输出一个 <message>纯文字</message> 块。不要提计划、调用工具或安排下次回看。',
         ].join('\n')
         const result = await personaScope.run(plan.persona, () =>
           ctx.chat.runTurnInChat(room, prompt, {
