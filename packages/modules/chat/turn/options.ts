@@ -15,6 +15,8 @@ export interface TurnReceipt {
 }
 
 export interface TurnToken {
+  principal?: import('../../../../src/core/module/context/chat-policy.ts').SessionPrincipal & { text: string }
+  backgroundValid?: () => boolean
   signature?: string
   version?: number
   blocked?: boolean

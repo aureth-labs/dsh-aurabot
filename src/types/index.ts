@@ -18,7 +18,7 @@ export type {
   SendOptions,
   User,
 } from './adapter/bot.ts'
-export type { SessionInit, SessionLike } from './core/session.ts'
+export type { SessionInit, SessionLike, SessionLocation } from './core/session.ts'
 export type {
   StageName,
   PipelineConfig,

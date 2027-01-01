@@ -1,3 +1,5 @@
+import { sourceMessageId } from '../message/source-id.ts'
+import type { SessionLocation } from '../../types/core/session.ts'
 import { blockedReceipt, collectSends, messageIds, partialIds } from './receipts.ts'
 export { acknowledged, isSendReceipt, messageIds, sentIds } from './receipts.ts'
 import { isOwnerVerification } from './owner-pairing.ts'
@@ -24,6 +26,10 @@ export interface SendEvent {
   target: Target
   elements: Element[]
   messageId?: string
+  sourceMessageId?: string
+  isProactive?: boolean
+  execute?: SessionLike['execute']
+  toJSON?: () => SessionLocation
   event?: MessageEvent
 }
 
@@ -92,6 +98,7 @@ export function createSendEvents(
     elements: Element[],
     send: (elements: Element[], changed: boolean) => Promise<unknown>,
     prepare?: (data: SendEvent) => Promise<Element[][]>,
+    options?: import('../../types/adapter/bot.ts').SendOptions,
   ) {
     const context = current.getStore()
     const same =
@@ -106,7 +113,9 @@ export function createSendEvents(
       id,
       type: same ? context.type : known?.type === 'group' ? 'group' : type,
     }
+    const source = options?.proactive ? undefined : sourceMessageId(options?.messageId)
     const data: SendEvent = {
+      sourceMessageId: source, isProactive: !source,
       bot,
       target,
       platform: bot.platform,
@@ -190,10 +199,19 @@ export function createSendEvents(
             elements: data.elements,
             messageId: receipt.id,
           })
-          await emit('send', {
+          const event: SendEvent = {
             ...data, channelId, ...(channelId !== data.channelId && { guildId: undefined }), messageId: receipt.id,
             event: messageEvent(bot, sent.event, sent.context),
+          }
+          // The platform receipt is never a reply handle for a future task.
+          const location = { platform: bot.platform, botId: bot.id, selfId: login, type: target.type,
+            channelId: target.id, userId: data.userId, guildId: event.guildId }
+          Object.defineProperties(event, {
+            toJSON: { value: () => ({ ...location }) },
+            execute: { value: (text: string) =>
+              (bot as import('../../types/adapter/protocol.ts').ConnectedBot).session(location).execute(text) },
           })
+          await emit('send', event)
         }
       }
     }

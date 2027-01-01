@@ -134,6 +134,11 @@ export function Policies({ st, person, toast, canvas, dirty }) {
   const bot = accounts.find(a=>id(a)===selected) || (!selected && accounts[0])
   const [user, setUser] = useState(person?.id || '')
   const [room, setRoom] = useState('')
+  const [pluginId, selectPlugin] = useState('')
+  const [tools, setTools] = useState('')
+  const plugins = canvas?.tree?.instances || []
+  const plugin = plugins.find(x => x.id === pluginId)
+  const keyOf = x => x.moduleId + (x.instance ? '@' + x.instance : '')
   const [resultFor, setResultFor] = useState(null)
   const [data, setData] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -188,6 +193,22 @@ export function Policies({ st, person, toast, canvas, dirty }) {
           <Btn disabled={!subject.userId || busy} onClick={()=>apply({action:'diagnose'})}>检查权限</Btn>
         </div>}
         {dirty && <p className="ab-note warn">诊断使用已保存的配置，请先保存当前更改。</p>}
+        {bot && <details>
+          <summary>主动会话授权 · {data?.sessions?.filter(matches).length || 0}</summary>
+          <div className="ab-grid">
+            <p>默认关闭。只授权可信插件，允许它在该机器人主人私聊中使用主人的工具和任务权限。请在上方填写主人 ID，频道留空。</p>
+            <Select ariaLabel="主动会话插件" value={pluginId} onChange={selectPlugin}
+              options={[{value:'',label:'选择插件实例'}, ...plugins.map(x => ({value:x.id,label:keyOf(x)}))]} />
+            <input className="ab-input" aria-label="额外宿主工具" placeholder="额外宿主工具名，逗号分隔（可留空）"
+              value={tools} onChange={e => setTools(e.currentTarget.value)} />
+            <Btn disabled={busy || dirty || !plugin || !subject.userId || !!subject.channelId || !bot.selfId}
+              onClick={() => apply({action:'session', plugin:keyOf(plugin), pluginId, selfId:bot.selfId, tools})}>授权此插件</Btn>
+            {data?.sessions?.filter(matches).map(r => <div key={r.id} className="ab-flex">
+              <span className="ab-list-main">{r.plugin} · {r.selfId} → {r.userId} {r.tools.join('、')}</span>
+              <Btn disabled={busy} onClick={() => apply({action:'session',remove:r.id})}>撤销</Btn>
+            </div>)}
+          </div>
+        </details>}
         <AccessReport report={report} />
         {report && subject.userId && !subject.channelId && <UserLevel key={report.rank} report={report} save={apply} busy={busy || dirty} />}
         {valid && (!report || (report.rank > 0 && report.rank < 4)) && <details open={!!person}><summary>单独授权 · {subject.userId || '所有成员'} · {subject.channelId || '全部会话'}</summary>

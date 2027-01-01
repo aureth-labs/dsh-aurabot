@@ -71,6 +71,7 @@ export interface ProtocolMethods {
 
 export type ConnectedBot = BotLike &
   ProtocolMethods & {
+    session(location: import('../core/session.ts').SessionLocation): import('../core/session.ts').SessionLike
     internal: NativeApi
     readonly sid: `${string}:${string}`
     readonly userId: string

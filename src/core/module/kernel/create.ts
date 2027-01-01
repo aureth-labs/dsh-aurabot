@@ -109,6 +109,7 @@ export function createModules(options: Parameters<typeof createModuleState>[0]) 
   }
   return {
     adapterUuid,
+    pluginUuid: (key: string) => live.has(key) && !live.get(key)?.stopped ? runtime.groups.placement.get(key)?.uuid : undefined,
     basicPolicy,
     schemaOptions: (name: string, draft: Record<string, unknown>, key = '') =>
       scopes.get(key).context.dynamicSchemas.options(name, draft),

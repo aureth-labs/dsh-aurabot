@@ -14,7 +14,9 @@ export type ChatPolicy = {
 
 export const chatPolicy = new AsyncLocalStorage<ChatPolicy>()
 
+export type SessionPrincipal = { userId: string; authority: number; tools: string[]; plugin: string }
 export const backgroundTurn = new AsyncLocalStorage<{
+  principal?: SessionPrincipal
   namespace: string
   room: string
   persona: string

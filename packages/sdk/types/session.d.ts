@@ -20,6 +20,8 @@ export interface Session {
   readonly content: string
   /** 仅平台消息触发时存在。事件、定时任务和主动推送没有来源消息。 */
   readonly messageId?: string
+  readonly sourceMessageId?: string
+  toJSON(): import('./platform.js').SessionLocation
   readonly isProactive?: boolean
   readonly replyTo?: string
   readonly sn?: number
@@ -62,7 +64,15 @@ export interface MessageDraft {
   elements: Element[]
 }
 
+export interface SendReceiptEvent extends SendEvent {
+  readonly messageId: string
+  execute(text: string): Promise<PipelineResult>
+  toJSON(): import('./platform.js').SessionLocation
+}
+
 export interface SendEvent {
+  readonly sourceMessageId?: string
+  readonly isProactive?: boolean
   readonly authority?: number
   review?: 'path' | 'network' | 'credential' | 'keyword' | 'invalid'
   readonly event?: MessageEvent

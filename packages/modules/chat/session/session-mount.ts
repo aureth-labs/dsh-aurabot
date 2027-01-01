@@ -100,7 +100,7 @@ export function createSessionMount({
     const toolsKey = JSON.stringify({
       tools: mergedTools.map(({ name, description, parameters, deferLoading }) => [name, description, parameters, deferLoading]),
       denied,
-      platformChat, direct, review, noTools, desktopShell: session?.desktopShell, separateTasks: session?.separateTasks,
+      platformChat, direct, review, noTools, hostTools: session?.hostTools, desktopShell: session?.desktopShell, separateTasks: session?.separateTasks,
       gen,
       account: botSelfId(),
       senders: [...(turnState.get(sid)?.senders || [])],

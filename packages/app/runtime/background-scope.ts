@@ -1,3 +1,4 @@
+import { sessionGrant } from '../../../src/core/module/context/session-grants.ts'
 import { acceptsInbound } from '../../../src/chat/inbound/filter/global-access.ts'
 import { inRange } from '../../../src/core/bot/adapter-range.ts'
 import { roomKey } from '../../../src/core/bot/room.ts'
@@ -51,23 +52,25 @@ export function createBackgroundScope({ registry, modules, getConfig, current })
       if (!policy || policy.modelInstance === null || policies.some(item => item?.signature !== policy.signature)) return
       const persona = safeId(policy.personaId || boundPersona(cfg, target) || 'dafeiyu')
       const identity = JSON.stringify([binding.uuid, adapter, selfId, room, persona])
-      return { binding, policy, input: actors[0], scope: { chat: key, identity, persona, selfId } }
+      const grant = !origin && actors[0].authority === 5 && sessionGrant(host, cfg, caller, bot, target)
+      return { grant, binding, policy, input: actors[0], scope: { chat: key, identity, persona, selfId } }
     }
     const selected = lookup()
     if (!selected) return
-    const { binding, policy, input, scope } = selected
+    const { grant, binding, policy, input, scope } = selected
+    const principal = grant ? { userId: grant.userId, authority: 5, tools: grant.tools.slice(), plugin: grant.plugin } : undefined
     const namespace = JSON.stringify([caller?.key, scope.identity])
     const valid = () => {
       if (binding.lifetime.aborted) return false
       const next = lookup()
-      return next?.binding.lifetime === binding.lifetime && next.scope.identity === scope.identity
+      return next?.binding.lifetime === binding.lifetime && (!grant || next.grant === grant) && next.scope.identity === scope.identity
     }
     return {
       binding, bot, scope, valid,
       run<T>(work: () => T) {
         const invoke = () => chatPolicy.run(policy, () => personaScope.run(scope.persona, work))
         const fresh = () => captureTarget(target).run(invoke)
-        return backgroundTurn.run({ namespace, room, persona: scope.persona, current: valid }, () =>
+        return backgroundTurn.run({ principal, namespace, room, persona: scope.persona, current: valid }, () =>
           withRenderTarget(input, () => withChatSettings(room, fresh)))
       },
     }

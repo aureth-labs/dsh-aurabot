@@ -25,6 +25,7 @@ export function mainTool(name: string, session?: {
   separateTasks?: boolean
   desktopShell?: boolean
   privateOwner?: boolean
+  hostTools?: readonly string[]
   userId?: string
   participantRanks: number[]
 }, direct = false, review = false) {
@@ -35,7 +36,8 @@ export function mainTool(name: string, session?: {
       ['aura-tool-device_control', 'aura-tool-autotelic_run_python', 'aura-tool-autotelic_write_module',
         'aura-tool-edit_local_text', 'aura-tool-import_workspace_file', 'aura-tool-workspace_output'].includes(name))) return false
   if (hostProgram(name)) return direct
-  if (name === 'day_read' || name === 'recall')
+  if (name === 'day_read' || name === 'recall' ||
+      (!name.startsWith('aura-tool-') && session?.hostTools?.includes(name)))
     return direct && session?.privateOwner === true && hasFullAccess(session.participantRanks[0])
   if (direct && ['todo_write', 'skill', 'present', 'ask_user_question', 'recall_memory'].includes(name)) return true
   if (direct && (workerTool(name) || ['aura-tool-device_control', 'aura-tool-autotelic_run_python',

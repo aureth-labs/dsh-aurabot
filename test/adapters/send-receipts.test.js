@@ -20,6 +20,43 @@ import { TelegramBot } from '../../packages/adapters/telegram/src/bot.ts'
 import { MessagingBot } from '../../packages/adapters/messaging.ts'
 
 const log = { info() {}, debug() {}, warn() {} }
+
+test('#807 各平台统一构造会话，主动发送回执与触发消息 ID 各自独立', async () => {
+  for (const platform of ['qq', 'telegram', 'bilibili', 'iirose', 'yunhu', 'satori', 'sandbox', 'custom']) {
+    const events = []
+    const bot = wrapAdapterBot({
+      id:'adapter', platform, status:'online', selfId:'self', supports: () => true,
+      async sendMessage() { return ['out-1','out-2'] },
+      async sendPrivateMessage() { return ['out-3'] },
+    }, {
+      allowed: () => true, log() {},
+      events: createSendEvents(async () => false, (_, event) => events.push(event)),
+    })
+    const incoming = bot.session({channel:{id:'room',type:0},guild:{id:'guild'},user:{id:'member'},
+      message:{id:'in-1',content:'hello'},authority:5})
+    assert.equal(incoming.sourceMessageId,'in-1')
+    assert.equal(incoming.isProactive,false)
+    assert.notEqual(incoming.authority,5)
+    assert.equal(events.length,0)
+    await incoming.send('one')
+    await bot.sendPrivateMessage('user','two',{replyTo:'quoted'})
+    assert.deepEqual(events.map(e => [e.messageId,e.sourceMessageId,e.isProactive]),[
+      ['out-1','in-1',false],['out-2','in-1',false],['out-3',undefined,true],
+    ])
+    for (const event of events) {
+      assert.equal(event.event.message.id,event.messageId)
+      assert.equal(bot.session(event.toJSON()).isProactive,true)
+      assert.equal(typeof event.execute,'function')
+    }
+    const saved = JSON.parse(JSON.stringify(incoming))
+    assert.equal(saved.guildId,'guild')
+    assert.equal(saved.channelId,'room')
+    assert.equal(saved.messageId,undefined)
+    assert.equal(saved.content,undefined)
+    assert.throws(() => bot.session({...saved,platform:'other'}),/不匹配/)
+  }
+})
+
 const missing = [null, undefined, false, true, {}, [], [''], { ok: true }, { message_id: '' },
   { id: '  ' }, { id: true }, { id: {} }, { message_id: NaN }, { id: 'sim-1' },
   ...['cancelled', 'skipped', 'queued', 'simulated', 'failed', 'uncertain'].map(k => ({ [k]: true, id: '1' })),

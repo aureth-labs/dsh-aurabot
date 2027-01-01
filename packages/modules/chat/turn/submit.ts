@@ -377,7 +377,9 @@ export function createTurnSubmission({
 
     if (st.lastText) st.prevText = st.lastText
     st.lastText = userText.slice(-600)
-    st.requestNote = chat.kind === 'group' || chat.kind === 'private' ? requestSource.note : ''
+    st.requestNote = turnToken?.principal
+      ? '本轮来源：已授权插件 ' + turnToken.principal.plugin + ' 主动触发，没有新的用户发言。'
+      : chat.kind === 'group' || chat.kind === 'private' ? requestSource.note : ''
     st.turnNotes = steer ? [...new Set([...(st.turnNotes || []), ...turnNotes])] : turnNotes
     st.speakers =
       opts.speakers ||

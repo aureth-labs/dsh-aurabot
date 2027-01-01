@@ -344,9 +344,11 @@ test('目的引擎以当前名识别自我素材和身份话题，区分其他�
       ...s.hub,
       lastOwnerChatAt: 0,
       lastBotToOwner: { at: 0 },
-      runSystemTurn: async (_key, _title, prompt) => {
+      runTurnInChat: async (_room, prompt, options) => {
+        assert.equal(options.noTools, true)
+        assert.equal(options.suppressDelivery, true)
         prompts.push(prompt)
-        return `<message>${selfName(s.cfg)}：一起玩吧</message>`
+        return { ok: true, raw: `<message>${selfName(s.cfg)}：一起玩吧</message>` }
       },
       deliver: async (_chat, text) => {
         sent.push(text)

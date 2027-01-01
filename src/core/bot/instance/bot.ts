@@ -15,7 +15,11 @@ import {
 import type { AdapterBot, ConnectedBot } from '../../../types/adapter/protocol.ts'
 import { botUser, protocolMethods } from './protocol.ts'
 
+import { Session } from '../../pipeline/session.ts'
+import type { SessionLocation } from '../../../types/core/session.ts'
+
 export interface WrapAdapterBotOptions {
+  session?: (bot: ConnectedBot, location: SessionLocation) => Session
   instanceId?: string
   inRange?: (type: 'private' | 'channel', id: string) => boolean
   inboundEvents?: readonly string[]
@@ -110,6 +114,7 @@ export function wrapAdapterBot(bot: AdapterBot, options: WrapAdapterBotOptions):
       elements,
       transmit,
       batches,
+      sendOptions,
     )
     const login = bot.selfId
     return collectSends(async record => {
@@ -128,6 +133,20 @@ export function wrapAdapterBot(bot: AdapterBot, options: WrapAdapterBotOptions):
   }
 
   const overrides = {
+    session(input: SessionLocation) {
+      const userId = String(input.userId ?? input.user?.id ?? '')
+      const channelId = String(input.channelId ?? input.channel?.id ?? userId)
+      const guildId = input.guildId ?? input.guild?.id
+      const type = input.type ?? (input.channel?.type === 1 || (!guildId && channelId === userId) ? 'private' : 'channel')
+      if (!['private','group','channel'].includes(type) || !channelId || (type === 'private' && !userId))
+        throw Error('缺少有效的会话目标')
+      for (const [key, value] of [['platform', bot.platform], ['botId', bot.id], ['selfId', bot.selfId]]) {
+        if (input[key] != null && input[key] !== value) throw Error('会话与当前机器人账号不匹配')
+      }
+      const location = { type, userId, channelId, guildId, adapterId: input.adapterId, pluginId: input.pluginId,
+        messageId: input.messageId ?? input.message?.id, content: String(input.content ?? input.message?.content ?? '') }
+      return options.session?.(wrapped, location) ?? new Session({ ...location, bot: wrapped })
+    },
     get sid() {
       return `${bot.platform}:${bot.selfId}` as const
     },

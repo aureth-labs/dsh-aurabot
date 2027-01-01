@@ -138,6 +138,11 @@ export function installScopes(
               )
             }
           }
+          if (key === 'session') return input => runHere(() => {
+            const session = (original as import('../../../types/adapter/protocol.ts').ConnectedBot).session(input)
+            if (!accepts(filterSession(session))) throw Error('当前插件的作用范围不包含此会话')
+            return session
+          })
           if (key === 'internal') return original.internal
           if (key === 'broadcast')
             return (channels: string[], content: unknown, interval?: number) =>

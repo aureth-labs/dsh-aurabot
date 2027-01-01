@@ -27,7 +27,9 @@ import { BotRegistry } from '../../../src/core/bot/instance/registry.ts'
 import { Pipeline } from '../../../src/core/pipeline/index.ts'
 import { commandPrefixesOf } from '../../../src/core/config/global.ts'
 import { targetOfBot } from '../../../src/core/bot/index.ts'
-import { inboundSession } from '../../../src/core/pipeline/session.ts'
+import { executingPlugin } from '../../../src/core/module/context/execution.ts'
+import { sessionGrant } from '../../../src/core/module/context/session-grants.ts'
+import { bindSession, Session, inboundSession } from '../../../src/core/pipeline/session.ts'
 import { boundPersona } from '../../../src/persona/bindings.ts'
 import { personaScope, sessionWakeWords } from '../../../src/persona/personas.ts'
 import type { InboundMessage } from '../../../src/types/adapter/adapter.ts'
@@ -51,6 +53,7 @@ interface TransportOptions {
   hasListeners(event: string): boolean
   emitAsync(event: string, data: unknown): Promise<void>
   sendEvents: ReturnType<typeof createSendEvents>
+  modules?: () => any
   commandFolders?: (key: string) => string[]
   acceptsGroup?: (input: unknown) => boolean
   canSend?: (input: unknown) => boolean
@@ -75,6 +78,7 @@ export function createTransport({
   emitAsync,
   sendEvents,
   commandFolders,
+  modules,
   acceptsGroup = () => true,
   canSend,
   onReceive,
@@ -97,6 +101,15 @@ export function createTransport({
     onError: ({ stage, error }) => log.warn('管线 ' + stage + ' 出错', String(error)),
     getCommandOverrides: () => getConfig().commands,
   })
+
+  function configurePipeline() {
+    const cfg = getConfig()
+    pipeline.config = {
+      commandPrefixes: commandPrefixesOf(cfg),
+      middlewareAfterCommand: !!cfg.middlewareAfterCommand,
+    }
+    return cfg
+  }
 
   const tails = new Map<string, Promise<void>>()
   function reserve(bot: BotLike, type: string, channelId: string) {
@@ -235,11 +248,7 @@ export function createTransport({
       if (membership !== 'whitelisted') {
         const rank = commandRank(bot, message)
         if (hasFullAccess(rank)) {
-          const cfg = getConfig()
-          pipeline.config = {
-            commandPrefixes: commandPrefixesOf(cfg),
-            middlewareAfterCommand: !!cfg.middlewareAfterCommand,
-          }
+          configurePipeline()
           const session = inboundSession(bot, message, pipeline, undefined, rank, undefined, event)
           const result = await pipeline.dispatchOwnerCommand(session, async () => {
             await directory.observe(scope, message)
@@ -490,6 +499,43 @@ export function createTransport({
               selfId: current.selfId,
             },
           ),
+        session: (account, location) => {
+          const caller = executingPlugin()
+          const host = modules?.()
+          const { platform, id: botId, selfId } = account
+          const adapterId = host?.adapterUuid(platform, botId)
+          const pluginId = caller && host?.pluginUuid(caller.key)
+          if ((location.pluginId && location.pluginId !== pluginId) ||
+              (location.adapterId && location.adapterId !== adapterId)) throw Error('会话实例已更换')
+          const { channelId, userId, type } = location
+          const actor = { channelId, userId, type }
+          const target = { platform, botId, type, id: type === 'private' ? userId : channelId }
+          const grant = sessionGrant(host, getConfig(), caller, account, target)
+          const valid = () => !!grant && !caller?.stopped &&
+            allowed(account) && account.status === 'online' && account.selfId === selfId &&
+            botRegistry.get(botId, platform) === account && accepts(account, type, channelId) &&
+            filter.accepts(account, actor) && directory.authority({ platform, botId }, actor) === 5 &&
+            grant === sessionGrant(modules?.(), getConfig(), caller, account, target) &&
+            host.accepts(caller.key, session) && canSend?.(session) !== false &&
+            session.bot === account && session.type === type && session.channelId === channelId &&
+            session.userId === userId && session.target.id === userId && session.target.type === type &&
+            session.target.botId === botId && session.target.platform === platform && session.authority === 5
+          const session = new Session({ bot: account, ...actor, guildId: location.guildId,
+            content: location.content, messageId: location.messageId, authority: grant ? 5 : 0,
+            pipeline: {
+              dispatch: current => session.execute(current.content),
+              execute: async (current, text) => {
+                if (current !== session) return { handled: false, by: null, error: 'execute 不允许递归调用' }
+                if (executingPlugin() !== caller || !valid())
+                  return { handled: false, by: null, error: '主动会话授权已失效' }
+                const cfg = configurePipeline()
+                return captureTarget(session.target).run(() => personaScope.run(
+                  boundPersona(cfg, session.target, userId), () => pipeline.execute(current, text)))
+              },
+            },
+          })
+          return bindSession(session, valid, { pluginId, adapterId })
+        },
         inboundEvents: spec.events,
         instanceId:
           instanceId &&

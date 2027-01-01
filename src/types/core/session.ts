@@ -27,6 +27,25 @@ export interface MessageEvent {
   message: { id?: string; created_at?: number; content: string; elements: Element[]; quote?: MessageQuote }
 }
 
+/** Rehydrating a location never restores rights or a transport reply handle. */
+export interface SessionLocation {
+  platform?: string
+  botId?: string
+  selfId?: string
+  adapterId?: string
+  pluginId?: string
+  type?: TargetType
+  channelId?: string
+  guildId?: string
+  userId?: string
+  messageId?: string
+  content?: string
+  channel?: { id: string; type?: number }
+  guild?: { id: string }
+  user?: { id: string }
+  message?: { id?: string; content?: string }
+}
+
 export interface SessionInit {
   event?: MessageEvent
   memberName?: string
@@ -74,6 +93,8 @@ export interface SessionLike {
   readonly content: string
   /** 仅平台消息触发时存在。事件、定时任务和主动推送没有来源消息。 */
   readonly messageId?: string
+  readonly sourceMessageId?: string
+  toJSON(): SessionLocation
   readonly isProactive?: boolean
   readonly replyTo?: string
   readonly sn?: number

@@ -8,6 +8,8 @@ import { createSessionStore } from '../modules/chat/store/sessions.ts'
 import { createChatEngines, createChatHub } from './runtime/chat-engine.ts'
 import { createOutboundRuntime } from './runtime/outbound.ts'
 import { createMessageCounts } from './runtime/message-counts.ts'
+import { roomKey } from '../../src/core/bot/room.ts'
+import { isConstructed, canResume } from '../../src/core/pipeline/session.ts'
 import { createTransport } from './runtime/transport.ts'
 import { createMessageFeed, registerMessageFeed } from './runtime/message-feed.ts'
 import { createChatGateway } from './runtime/chat-gateway.ts'
@@ -121,6 +123,7 @@ export function createMessaging(environment: AppEnvironment) {
       hasListeners: (event) => app.mods?.hasListeners(event) ?? false,
       emitAsync: (event, data) => app.mods?.emitAsync(event, data) ?? Promise.resolve(),
       sendEvents,
+      modules: () => app.mods,
       commandFolders: key => app.mods?.commandFolders?.(key) ?? [],
       acceptsGroup: input => app.mods?.accepts(undefined, input) ?? true,
       canSend: input => app.mods?.canSend(input) ?? true,
@@ -135,6 +138,14 @@ export function createMessaging(environment: AppEnvironment) {
       beforeEvent: (event, data, bot, enqueue) =>
         gateway.beforeEvent(event, data, bot, enqueue),
       respond: (session) => {
+        if (isConstructed(session)) {
+          if (!canResume(session)) throw Error('主动会话来源已失效')
+          const room = roomKey(session.target)
+          return app.hub.runTurnInChat(room, session.content).then(result => {
+            if (!result?.ok) throw Error(result?.reason || '主动会话执行失败')
+            return result
+          })
+        }
         const claimed = withRenderTarget(session, () => gateway.respond(session, adapterRegistry))
         return claimed ? claimed.result : app.mods?.emitAsync('llm', session)
       },

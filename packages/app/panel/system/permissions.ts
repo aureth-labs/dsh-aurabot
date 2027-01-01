@@ -1,4 +1,5 @@
 import { targetText, validTarget } from '../../../../src/core/config/shape/targets.ts'
+import { sessionGrants, updateSessionGrant } from '../../../../src/core/module/context/session-grants.ts'
 import { isOwnerOf } from '../../../../src/core/config/owners.ts'
 import { isHostOwner } from '../../../../src/core/runtime/host-owner.ts'
 import { changeChatList, changeAccess, diagnose } from '../../../../src/core/config/access-policy.ts'
@@ -54,7 +55,7 @@ export function registerPermissionRoutes({
   route('/permissions/policy', async req => {
     if (!isHostOwner(ctx, req)) return { ok: false, message: '仅控制台所有者可以管理权限' }
     const summary = () => ({
-      ok: true, recent: logger?.recent?.(15, {area:'access'}) || [], rules: accessRules(getConfig().accessRules), policies: getConfig().commandPolicies ?? [],
+      ok: true, sessions: sessionGrants(), recent: logger?.recent?.(15, {area:'access'}) || [], rules: accessRules(getConfig().accessRules), policies: getConfig().commandPolicies ?? [],
     })
     if (req.method === 'GET') return summary()
     if (req.method !== 'POST' || !/^application\/json(?:\s*;|$)/i.test(req.headers?.['content-type'] || ''))
@@ -64,6 +65,11 @@ export function registerPermissionRoutes({
     const subject = { platform, botId, userId, channelId }
     const cfg = getConfig()
     try {
+      if (action === 'session') {
+        updateSessionGrant(mods, bots, cfg, data)
+        logger?.child?.('access').info(data.remove ? '已撤销主动会话授权' : '已授权主动会话 · ' + data.plugin)
+        return { ...summary(), message: data.remove ? '已撤销' : '已授权主人私聊' }
+      }
       const report = () => {
         const result = diagnose(getConfig(), directory, subject, adapterRegistry.instanceOf(platform, botId) || botId)
         if (mods?.accepts && result.admitted) {

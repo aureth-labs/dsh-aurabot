@@ -38,6 +38,13 @@ function sentTextOf(content: unknown): string {
 }
 
 const resumable = new WeakMap<Session, () => boolean>()
+const locations = new WeakMap<Session, { adapterId?: string; pluginId?: string }>()
+export function bindSession(session: Session, check: () => boolean, scope: { adapterId?: string; pluginId?: string }) {
+  resumable.set(session, check)
+  locations.set(session, scope)
+  return session
+}
+export function isConstructed(session: object): session is Session { return session instanceof Session && locations.has(session) }
 export function canResume(session: Session): boolean {
   return resumable.get(session)?.() === true
 }
@@ -80,6 +87,10 @@ export class Session implements SessionLike {
   readonly sentLog: Array<{ text: string; at: number }> = []
 
   constructor(init: SessionInit, parent?: Session) {
+    if (parent) {
+      if (resumable.has(parent)) resumable.set(this, resumable.get(parent)!)
+      if (locations.has(parent)) locations.set(this, locations.get(parent)!)
+    }
     this.grant = parent?.grant ?? init.grant
     this.authority = parent?.authority ?? init.authority ?? 1
     this.quote = init.quote
@@ -124,6 +135,14 @@ export class Session implements SessionLike {
     return this.bot.platform
   }
 
+  get sourceMessageId() { return this.messageId }
+
+  toJSON() {
+    const { platform, type, channelId, guildId, userId } = this
+    const selfId = this.event.login.user.id ?? this.selfId
+    return { platform, botId: this.bot.id, selfId, type, channelId, guildId, userId, ...locations.get(this) }
+  }
+
   get isProactive(): boolean {
     return !this.messageId
   }
@@ -136,8 +155,15 @@ export class Session implements SessionLike {
     return this.type === 'private'
   }
 
-  async send(content: unknown, options?: SendOptions): Promise<string[]> {
+  private checkSend(type: 'private' | 'channel', id: string) {
     assertCommandActive()
+    if (!locations.has(this)) return
+    if (!canResume(this) || this.isPrivate !== (type === 'private') || this.target.id !== id)
+      throw Error('主动会话未授权、已失效或目标不匹配')
+  }
+
+  async send(content: unknown, options?: SendOptions): Promise<string[]> {
+    this.checkSend(this.isPrivate ? 'private' : 'channel', this.target.id)
     this.sendAttempted = true
     const replyOptions = {
       ...(!options?.proactive && this.messageId && { messageId: this.messageId }),
@@ -166,14 +192,14 @@ export class Session implements SessionLike {
     content: unknown,
     options?: SendOptions,
   ): Promise<string[]> {
-    assertCommandActive()
+    this.checkSend('private', userId)
     this.sendAttempted = true
     const result = this.bot.sendPrivateMessage(userId, content, options)
     return this.recordSent(content, result)
   }
 
   async sendMessage(channelId: string, content: unknown, options?: SendOptions): Promise<string[]> {
-    assertCommandActive()
+    this.checkSend('channel', channelId)
     this.sendAttempted = true
     const result = this.bot.sendMessage(channelId, content, options)
     return this.recordSent(content, result)
@@ -240,7 +266,7 @@ export class Session implements SessionLike {
   async execute(text: string): Promise<PipelineResult> {
     if (!this.pipeline) throw new Error('当前会话没有挂管线，execute 不可用')
     if (resumable.has(this) && !canResume(this))
-      return { handled: false, by: null, error: '原会话的账号、访问范围或发起人权限已变化' }
+      return { handled: false, by: null, error: '会话未授权，或原账号、访问范围、发起人权限已变化' }
     return this.pipeline.execute(this, text)
   }
 

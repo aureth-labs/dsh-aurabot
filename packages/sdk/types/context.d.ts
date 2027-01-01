@@ -268,6 +268,11 @@ interface AuraContext {
   ): () => void
 
   on(
+    event: 'send',
+    fn: (event: import('./session.js').SendReceiptEvent) => unknown,
+    options?: boolean | { prepend?: boolean },
+  ): () => void
+  on(
     event: 'before-send' | 'send',
     fn: (event: SendEvent) => unknown,
     options?: boolean | { prepend?: boolean },

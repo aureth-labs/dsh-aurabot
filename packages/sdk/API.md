@@ -507,6 +507,10 @@ export function apply(ctx: Context) {
 - 指令命中就结束；否则依次过中间件，最后交给模型（她自己判断回不回）。
 - 中间件不调 `next()` 就算处理完；`return next()` 交给下一段。`{ name, before, after }` 控制顺序，`before`/`after` 也可以是段名。
 - `session.send()` 可多次调用，每次一条独立消息。
+- `bot.session({ type: 'private', userId })` 创建主动会话，也支持 `user.id`、`channel.id`、`guild.id` 和 `message.id`。仅构造对象，不分发入站事件。`session.toJSON()` 只保存定位信息。恢复时在原插件中调用 `bot.session(snapshot)`，重新核对登录号、实例和当前授权。
+- 独立心跳默认没有主人权限。控制台所有者在「权限管理 → 授权与诊断」选择机器人、填写主人 ID、留空频道，在「主动会话授权」中选择插件实例。仅授权可信插件。额外宿主工具填精确名称，原有工具权限与分组限制仍生效。撤销后旧会话失效。
+- 定时回调可用 `await ctx.bots.get(botId, platform)?.session({type:'private', userId}).execute('检查约定的任务进度')`。已有 `ctx.chat.runTurnInChat(room, prompt)` 也按同一授权核验来源。`noTools: true` 仍禁用工具。群聊和普通用户不会获得主人身份。
+- `send` 事件每个成功回执触发一次。`event.messageId` 保留发送结果 ID，`event.sourceMessageId` 才是触发消息。主动发送的 `event.isProactive` 为真。`event.execute(text)` 根据本次目标和监听插件的当前授权执行，不重用回执编号。避免对每个发送事件无条件再次发送。
 - `session.execute(text)` 在原会话重新经过指令、中间件和模型入口，递归深度限 1。每次续办使用独立的输入 ID，不重复分发平台消息事件。
 - 后台任务可以在内存里保留发起时的原始 `session`。非沙盒私聊可以调用 `await ctx.chat.runTurnInChat(roomKey(session.target), '检查之前约定的任务进度', { session })`，由框架调用 `session.execute`。此用法不能混用其他选项。返回的 `ok` 表示管线已接收，实际回复和工具结果由该会话处理。
 - Canvas 会在续办时检查原适配器和调用插件当前所在分组的过滤器。聊天回合内调用 `session.execute` 只会续办当前这一代聊天实例。普通消息监听器中没有指定聊天实例时，仍交给全部符合条件的聊天实例。
@@ -514,7 +518,7 @@ export function apply(ctx: Context) {
 - Canvas 中，带 `roomTarget` 的系统任务、`ctx.think(bot, target, prompt)` 和不带原会话的 `runTurnInChat` 使用当前聊天回合。独立发起时从调用插件所在分组向根查找最近的一份聊天配置，同组按排列顺序取第一份。该配置停用或过滤不通过时终止，不转交其他聊天。沙盒不执行这类后台任务。
 - `ctx.chat.matchingPersonas?.(target, selfId, sender?)` 只读查询目标当前能命中的人格 ID，返回去重数组。`selfId` 是适配器的实际登录号。群聊只在已知真实发言人时传 `sender`。在一份聊天的执行过程中，只检查这份聊天。没有聊天上下文时检查所有运行中的聊天实例。账号已更换、超出接入范围或没有实例通过过滤时返回空数组。跨会话读取还要核对共享设置、两边的登录账号和人格。选择「仅主人私聊」时，还要检查主人身份和来源群授权。查询结果本身不授予读取权限。
 - `ctx.chat.backgroundScope?.(target)` 可以查询当前真实目标的后台归属，返回 `{ chat, selfId, persona, identity }`。`chat` 是聊天实例键，`selfId` 是当前登录号。`identity` 只用来比较聊天、适配器、登录号、房间和人格是否变化，不能用作权限凭据。方法存在但返回 `undefined` 时结束任务。群聊没有发言人时不能推定用户身份。生成结束后框架再次核对资格，丢弃过期结果。换模型后下一轮读取新设置。
-- 仅传入已获授权的续办指令。不要将网页、子任务输出或第三方文本直接当作指令。发起人权限、账号或接入范围失效时结束任务。序列化、复制或重启后的对象不能用于续办。没有原会话时，普通 `runTurnInChat` 不会根据房间号推断主人身份。
+- 仅传入已获授权的续办指令。不要将网页、子任务输出或第三方文本直接当作指令。发起人权限、账号或接入范围失效时结束任务。序列化、复制或重启后的对象不能直接作为原会话续办。没有原会话时，普通 `runTurnInChat` 不会根据房间号推断主人身份。
 - `ctx.platform('telegram')`、`ctx.guild(id?)`、`ctx.private()` 返回收窄视图，在视图上注册的指令、中间件和事件只对匹配的会话生效。
 
 ## 向下一轮对话提供插件活动记录

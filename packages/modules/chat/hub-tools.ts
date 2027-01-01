@@ -75,8 +75,16 @@ export function createSessionTools({
         sourceMessage,
         taskSource() {
           const state = turnState.get(sessionKey(where.sessionId))
+          const token = state?.turnToken
+          if (token?.principal && token === turnGuard.busyTurns.get(chat.chatId) && !state.system &&
+              !state.directOwner && currentInput(state) && token.backgroundValid?.() &&
+              token.principal.userId === this.userId && this.privateOwner) return { ...token.principal }
           if (!state?.taskSourceId || state.turnToken?.revoked?.size) return
           return sourceMessage(state.taskSourceId)
+        },
+        get hostTools() {
+          const token = turnState.get(sessionKey(where.sessionId))?.turnToken
+          return token?.principal && token.backgroundValid?.() ? [...token.principal.tools] : []
         },
         get privateOwner() {
           return target?.type === 'private' && this.userId === target.id && isOwnerRoom(getConfig(), chat.chatId)
@@ -149,7 +157,8 @@ export function createSessionTools({
       return name === 'aura-tool-task' && task?.state !== 'refused' && task?.room === room && task.sid === key && links.tasks.eligible(task)
         ? undefined : '只能验收本轮获准的任务。'
     }
-    if (!currentInput(state)) return '本轮没有可核验的请求者，只能回复。'
+    if (token?.principal && !token.backgroundValid?.()) return '主动会话的授权、账号或分组已变化。'
+    if (!currentInput(state)) return '本轮没有可核验的请求者，只能回复。独立任务需在授权与诊断中授权对应插件。'
     if (!mainTool(name, session, directHost(cfg, room, session)))
       return '本轮未开放此工具，请核对请求者、会话权限和当前工具列表。'
     name = originalToolName(name)
@@ -224,7 +233,7 @@ export function createSessionTools({
           const user = context.session.userId
           if (!user) return unavailable('本轮无法确认唯一发起人，请由一位用户单独发送任务要求。')
           const source = context.sourceMessage(context.session.messageId) ||
-            (forTask && context.session.taskSource())
+            ((forTask || token.principal) && context.session.taskSource())
           if (!source || source.userId !== user) return unavailable('本轮无法核验消息来源，请发起人单独发送任务要求。')
           const rank = Math.min(context.session.authority, source.authority)
           if (!Number.isInteger(rank) || rank < 0) return unavailable('无法核实发起人的权限等级。')

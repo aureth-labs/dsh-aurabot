@@ -33,7 +33,7 @@ export type {
   FileRef,
 } from '../../../src/types/adapter/bot.ts'
 export type { Target } from '../../../src/types/core/target.ts'
-export type { MessageQuote, MessageEvent } from '../../../src/types/core/session.ts'
+export type { MessageQuote, MessageEvent, SessionLocation } from '../../../src/types/core/session.ts'
 export type {
   ConnectedBot,
   ProtocolMethods,
