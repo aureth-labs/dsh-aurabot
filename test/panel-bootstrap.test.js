@@ -93,6 +93,11 @@ const hostSource = () => readFileSync(new URL('../src/host.js', import.meta.url)
 
 // ================= 1. 三接口契约 =================
 
+test('入口返回值是 DSH 0.4.1 认可的 effect：空迭代器，不登记清理', () => {
+  // DSH 0.4.1 起只收 null / 函数 / thenable / 迭代器，普通对象会让整个插件加载失败（Invalid effect）
+  assert.deepEqual([...api], [])
+})
+
 test('bootstrap：字段齐全，bootId 是 UUID，三条 GET 同一 bootId', async () => {
   const b = await jsonOf('/panel/bootstrap')
   for (const k of ['ok', 'bootId', 'configRevision', 'version', 'setupDone', 'controls', 'connections', 'modulesReady', 'navigationRevision', 'modules']) {
