@@ -177,6 +177,7 @@ export async function apply(ctx: PluginContext, cfg) {
             await flush()
           },
         )
+        bot.avatar = account.avatar
         signal.addEventListener(
           'abort',
           () => {

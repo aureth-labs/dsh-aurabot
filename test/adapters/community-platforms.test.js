@@ -27,7 +27,7 @@ test('Yunhu webhook dispatches private and group messages and encodes A2UI audio
   t.after(() => stop.abort())
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     if (new URL(input).pathname.endsWith('/bot/info'))
-      return Response.json({ code: 1, data: { botId: 'self', nickname: 'bot' } })
+      return Response.json({ code: 1, data: { botId: 'self', nickname: 'bot', avatarUrl: '/avatar.jpg' } })
     outgoing.push(JSON.parse(init.body))
     const text = outgoing.at(-1).content?.text
     return Response.json({ code: 1, data: text === '空回执' ? {} : { messageInfo: { msgId: 'yh-' + outgoing.length } } })
@@ -63,8 +63,11 @@ test('Yunhu webhook dispatches private and group messages and encodes A2UI audio
     webhookKey: 'test',
     token: 'test',
     endpoint: 'https://example.com',
+    resourceEndpoint: 'https://cdn.example.com',
     uploadTimeout: 5,
   })
+  const avatar = new URL((await bot.getSelf()).avatar)
+  assert.equal(avatar.searchParams.get('url'), 'https://cdn.example.com/avatar.jpg')
   for (const type of ['bot', 'group'])
     await handler({
       query: { key: 'test' },
@@ -190,6 +193,10 @@ test('IIROSE native room and private messages map to separate targets', async (t
     sessionCacheSize: 50,
   })
   const receive = (text) => socket.onmessage({ data: Buffer.from(text) })
+  receive('"1>profile>小花园>\'1>4>5>6>7>self>9>10>room')
+  await new Promise(setImmediate)
+  assert.equal((await bot.getSelf()).avatar, 'https://s.iirose.com/images/icon/profile.jpg')
+  assert.equal(bot.user.name, '小花园')
   receive('"1>avatar>U>public>4>5>6>7>alice>9>10')
   receive('""1>bob>B>avatar>private>5>6>7>0>9>11')
   await new Promise(setImmediate)
@@ -409,6 +416,7 @@ test('Bilibili DM polling, filtering and sending work while comment feeds are ra
         isLogin: true,
         mid: 42,
         uname: '测试',
+        face: '//i0.hdslb.com/bfs/face/example.jpg',
         wbi_img: { img_url: 'https://img/a.png', sub_url: 'https://img/b.png' },
       })
     if (url.pathname.startsWith('/x/msgfeed/'))
@@ -482,6 +490,7 @@ test('Bilibili DM polling, filtering and sending work while comment feeds are ra
       ignoreOfflineMessages: false,
     },
   )
+  assert.equal((await bot.getSelf()).avatar, 'https://i0.hdslb.com/bfs/face/example.jpg')
   await Promise.race([
     delivered,
     delay(1000, null, { ref: false }).then(() => {

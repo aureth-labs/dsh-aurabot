@@ -94,7 +94,8 @@ export function cleanReply(raw, options, cfg?) {
   const cut =
     /(^|\n)\s*(?:[【\[]\s*(?:目的|需求|情绪|感受|类型|状态|待续)\s*[】\]]|[【\[]?\s*内部备忘)/.exec(s)
   if (cut) s = s.slice(0, cut.index)
-  s = s.replace(/^[「“"'']+/, '').replace(/[」”"'']+$/, '')
+  s = s.trim()
+  if (/^(?:「.*」|“.*”|".*"|'.*')$/s.test(s)) s = s.slice(1, -1)
   for (const name of selfNames(cfg)) {
     if (s.slice(0, name.length).toLowerCase() !== name.toLowerCase()) continue
     const tail = s.slice(name.length)
@@ -104,7 +105,9 @@ export function cleanReply(raw, options, cfg?) {
     }
   }
   s = cleanOutboundText(s, options).trim()
-  if (!s || s.trim() === SILENCE || s.replace(/\s/g, '').startsWith('[沉默]')) return ''
+  if (!s || s === SILENCE || s.replace(/\s/g, '').startsWith('[沉默]')) return ''
+  // 兼容旧人格将“不发送”的操作说明照抄进消息块。只匹配独立指令，保留正文中的讨论。
+  if (/^[（(【\[]?安静结束(?:这次处理|本次处理|本轮)?[。.!！]?[）)】\]]?[。.!！]?$/.test(s)) return ''
   return s
 }
 

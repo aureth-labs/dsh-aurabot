@@ -64,6 +64,8 @@ export class QQOfficialBot extends Bot {
   private readonly log?: { warn: (...args: any[]) => void }
   private readonly sequences = new Map<string, number>()
   private profile: { name?: string; avatar?: string } = {}
+  private profileRequest?: Promise<void>
+  private profileRetryAt = 0
   private self = ''
   private state: BotStatus = 'registered'
   private reason = ''
@@ -94,8 +96,14 @@ export class QQOfficialBot extends Bot {
   }
 
   setSelfId(selfId: string, user?: { username?: string; avatar?: string }): void {
+    const previous = this.self === String(selfId) ? this.profile : undefined
     this.self = String(selfId)
-    this.profile = { name: user?.username?.trim(), avatar: user?.avatar }
+    this.profile = {
+      name: user?.username?.trim() || previous?.name,
+      avatar: user?.avatar?.trim() || previous?.avatar,
+    }
+    this.profileRequest = undefined
+    this.profileRetryAt = 0
   }
 
   get user() {
@@ -104,16 +112,23 @@ export class QQOfficialBot extends Bot {
 
   override async getSelf() {
     const id = this.self
-    if (id && !this.profile.name && this.state === 'online') {
-      try {
-        const me = await this.api.request<{ id: string; username?: string; avatar?: string }>(
-          'GET',
-          '/users/@me',
-        )
-        if (this.self === id && me.id === id)
-          this.profile = { name: me.username?.trim(), avatar: me.avatar || this.profile.avatar }
-      } catch {}
+    const profile = this.profile
+    if (!id || this.state !== 'online' || (profile.name && profile.avatar)) return this.user
+    if (!this.profileRequest && Date.now() >= this.profileRetryAt) {
+      // READY 有时只带昵称。合并并发查询，迟到的响应不能覆盖新登录的资料。
+      this.profileRequest = this.api.request<{ id: string; username?: string; avatar?: string }>(
+        'GET', '/users/@me',
+      ).then((me) => {
+        if (this.profile !== profile || me.id !== id) return
+        profile.name ||= me.username?.trim()
+        profile.avatar ||= me.avatar?.trim()
+      }).catch(() => {}).finally(() => {
+        if (this.profile !== profile) return
+        this.profileRetryAt = Date.now() + 60_000
+        this.profileRequest = undefined
+      })
     }
+    await this.profileRequest
     return this.user
   }
 

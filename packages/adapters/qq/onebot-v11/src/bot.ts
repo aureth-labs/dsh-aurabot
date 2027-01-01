@@ -101,7 +101,7 @@ export class OneBotBot extends Bot {
     return {
       id,
       name: this.nickname,
-      avatar: id ? 'https://q1.qlogo.cn/g?b=qq&nk=' + encodeURIComponent(id) + '&s=100' : undefined,
+      avatar: /^\d+$/.test(id) ? 'https://q1.qlogo.cn/g?b=qq&nk=' + id + '&s=100' : undefined,
     }
   }
 

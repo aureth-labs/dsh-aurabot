@@ -69,6 +69,8 @@ export class TelegramBot extends Bot {
   readonly id: string
   readonly self: Person
   private readonly api: Api
+  avatar?: string
+  private photoRequest?: Promise<void>
   private readonly slash: boolean
   constructor(id: string, self: Person, api: Api, slash = true) {
     super()
@@ -88,9 +90,26 @@ export class TelegramBot extends Bot {
     )
   }
   get user() {
-    return { id: this.selfId, isBot: true, name: displayName(this.self), nick: this.self.username }
+    return {
+      id: this.selfId, isBot: true, name: displayName(this.self), nick: this.self.username,
+      ...(this.avatar && { avatar: this.avatar }),
+    }
+  }
+  private async loadPhoto() {
+    type Photo = { file_id: string; width: number; height: number; file_size?: number }
+    const result = await this.api<{ photos: Photo[][] }>('getUserProfilePhotos', {
+      user_id: this.self.id, limit: 1,
+    })
+    const limit = 64 * 1024
+    const photo = result.photos?.[0]
+      ?.filter(p => p.file_id && (p.file_size ?? 0) <= limit)
+      .sort((a, b) => a.width * a.height - b.width * b.height)[0]
+    // Telegram 的下载地址含 Bot Token，只返回小图内容。
+    if (photo) this.avatar = await this.api.download(photo.file_id, 'image/jpeg', limit)
   }
   async getSelf() {
+    this.photoRequest ??= this.loadPhoto().catch(() => {})
+    await this.photoRequest
     return this.user
   }
   async getUser(id: string) {

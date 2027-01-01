@@ -289,6 +289,13 @@ export async function apply(ctx: PluginContext, cfg) {
         )
         const client = nativeClient(bot, cfg, deadline, runtime)
         bot.native = client.native
+        if (typeof self.avatarUrl === 'string' && self.avatarUrl.trim()) {
+          try {
+            bot.avatar = client.proxy(self.avatarUrl.trim(), 'image')
+          } catch {
+            // 资源地址不可用时仍可正常收发消息。
+          }
+        }
         function dispatch(event) {
           const type = event.header?.eventType
           if (!['message.receive.normal', 'message.receive.instruction'].includes(type)) {

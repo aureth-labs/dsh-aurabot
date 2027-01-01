@@ -65,9 +65,8 @@ export function telegramApi(token: string, endpoint: string, lifetime: AbortSign
     }
     return data.result as T
   }
-  async function download(id: string, mime = 'application/octet-stream') {
+  async function download(id: string, mime = 'application/octet-stream', limit = 20 * 1024 * 1024) {
     const file = await call<{ file_path: string; file_size?: number }>('getFile', { file_id: id })
-    const limit = 20 * 1024 * 1024
     if (
       !file.file_path ||
       file.file_size > limit ||

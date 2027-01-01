@@ -86,6 +86,13 @@ test('旧偏好与真实动机共存，兴趣和熟悉度影响权重，旧记�
   assert.equal(contactSeed({}, at), null)
   assert.ok(contactSeed({ lastInboundAt: at - 3 * 24 * h }, at))
 })
+test('主动私聊只移除独立的沉默说明，不吞掉其他消息或正常引用', () => {
+  for (const text of ['安静结束。', '安静结束', '（安静结束）', '安静结束这次处理。']) {
+    const valid = '<message>“安静结束”是什么意思？</message>'
+    assert.equal(cleanPurposeMessages('<message>' + text + '</message>' + valid, {}), valid)
+  }
+})
+
 test('稍后仅再考虑一次，选择等来信、放弃、记录、继续工作都不会发出备忘', () => {
   const event = { ...source, text: '昨晚看了流星雨' }
   for (const [choice, phase] of Object.entries({

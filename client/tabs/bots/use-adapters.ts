@@ -20,6 +20,10 @@ export interface Adapter {
 }
 interface Connection {
   instance: string
+  protocol?: string
+  appId?: string
+  nickname?: string
+  avatar?: string
   instanceScoped?: boolean
   platform: string
   id: string

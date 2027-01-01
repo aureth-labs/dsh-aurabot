@@ -40,6 +40,12 @@ function clean(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+function matchingProfile(saved: BotProfileRow | undefined, row: BotProfileObservation) {
+  if (saved && ((row.selfId && saved.selfId && row.selfId !== saved.selfId) ||
+    (row.platform && saved.platform && row.platform !== saved.platform))) return undefined
+  return saved
+}
+
 function nextProfile(
   existing: BotProfileRow | undefined,
   row: BotProfileObservation,
@@ -52,6 +58,7 @@ function nextProfile(
   const observedSelfId = clean(row.selfId)
   const observedPlatform = clean(row.platform)
   const observedBotId = clean(row.id)
+  existing = matchingProfile(existing, { selfId: observedSelfId, platform: observedPlatform, instance })
   const name = observedName || existing?.name || ''
   const avatar = observedAvatar || existing?.avatar || ''
   const selfId = observedSelfId || existing?.selfId || ''
@@ -108,13 +115,14 @@ export function createBotProfiles() {
         saved.platform !== row.platform ||
         saved.botId !== row.botId
       ) {
+        const previous = matchingProfile(saved, row)
         const merged: BotProfileRow = {
           instance,
-          platform: row.platform || saved?.platform || '',
-          botId: row.botId || saved?.botId || '',
-          selfId: row.selfId || saved?.selfId || '',
-          name: row.name || saved?.name || '',
-          avatar: row.avatar || saved?.avatar || '',
+          platform: row.platform || previous?.platform || '',
+          botId: row.botId || previous?.botId || '',
+          selfId: row.selfId || previous?.selfId || '',
+          name: row.name || previous?.name || '',
+          avatar: row.avatar || previous?.avatar || '',
           updatedAt: row.updatedAt || Date.now(),
         }
         if (

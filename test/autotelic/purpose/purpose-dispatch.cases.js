@@ -43,6 +43,9 @@ export function registerDispatchTests({ nudgeScene, makePurpose, NUDGE_FILE, stu
         ['你睡了没', 1],
         ['你说呢 我先去忙', 0],
         ['去哪了吗我说', 0],
+        ['？\n打我干嘛\n刚夸你两句就动手了是吧', 0],
+        ['？', 0],
+        ['对了\n明天一起去？', 1],
       ]) {
         process.env.AURABOT_DATA_DIR = tempV2Dir(join(tmpdir(), 'aurabot-nudge-'))
         const s = nudgeScene({ lastBot: { at: Date.now() - 20 * MIN, text } })
@@ -73,6 +76,15 @@ export function registerDispatchTests({ nudgeScene, makePurpose, NUDGE_FILE, stu
     } finally {
       restore()
     }
+  })
+
+  test('追问：旧人格的安静结束说明不投递，且同一轮不会再次追问', async () => {
+    const { hub, p } = nudgeScene()
+    hub.turnInChatResult = { ok: true, raw: '<message>安静结束。</message>' }
+    await p.tick()
+    await p.tick()
+    assert.equal(hub.chatTurns.length, 1)
+    assert.equal(hub.delivered.length, 0)
   })
 
   test('追问：真发了才写 nudgedFor，且同一条消息只追一次', async () => {

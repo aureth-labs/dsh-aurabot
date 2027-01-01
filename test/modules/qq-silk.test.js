@@ -55,7 +55,7 @@ test('非原生音频缺少 FFmpeg 时，内置和外接 OneBot 与官方 QQ 都
   for (const bot of bots) {
     bot.markOnline()
     for (const send of ['sendMessage', 'sendPrivateMessage']) {
-      await assert.rejects(bot[send]('2', [voice], { replyTo: '1' }),
+      await assert.rejects(bot[send]('2', [voice], { messageId: '1' }),
         e => isDefiniteFailure(e) && e.voiceReason === 'ffmpeg')
     }
   }
@@ -149,7 +149,7 @@ test('真实音频编码、缓存、私聊和群语音上传以及 OneBot 的录
     ['sendMessage', 'groups'],
   ]) {
     sent.length = 0
-    await bot[send]('target', [{ type: 'voice', attrs: { file: input } }], { replyTo: dest })
+    await bot[send]('target', [{ type: 'voice', attrs: { file: input } }], { messageId: dest })
     assert.deepEqual(sent, [
       {
         method: 'POST',

@@ -84,6 +84,7 @@ export class MessagingBot extends Bot {
   readonly id: string
   readonly selfId: string
   readonly nickname: string
+  avatar?: string
   private capabilities: Capability[]
   private transmit: (
     id: string,
@@ -110,7 +111,7 @@ export class MessagingBot extends Bot {
     this.transmit = transmit
   }
   get user() {
-    return { id: this.selfId, name: this.nickname, isBot: true }
+    return { id: this.selfId, name: this.nickname, isBot: true, ...(this.avatar && { avatar: this.avatar }) }
   }
   async getSelf() {
     return this.user

@@ -34,7 +34,9 @@ export function createNudge(deps: Record<string, any>) {
     if (state.lastSentAt && Math.max(userAt, state.lastInboundAt || 0) < state.lastSentAt)
       return false
 
-    if (!/[？?]|(?:吗|呢|嘛|没)$/.test(String(lb.text || '').trim())) return false
+    // 多个消息块会合并成一条记录。前面的问号（例如单独的「？」）不代表仍在等回答。
+    const lastLine = String(lb.text || '').trim().split('\n').at(-1).trim()
+    if (!/[\p{L}\p{N}]/u.test(lastLine) || !/[？?吗呢嘛没]$/.test(lastLine)) return false
     if (!(quietMs > 15 * MINUTE && quietMs < 40 * MINUTE)) return false
 
     if (inQuietHours(now, config)) return false
@@ -56,7 +58,7 @@ export function createNudge(deps: Record<string, any>) {
       currentTimeLine(new Date(now)),
       `【系统提醒，不是${owner}说的话】你刚才跟${owner}说「${String(lb.text || '').slice(-60)}」，到现在 ${idle} 分钟没有回你。`,
       recentBlock,
-      `先想一想，现在值得打扰${owner}吗？这一轮不能用工具，把要发的话放在 <message> 和 </message> 内。有值得接续且仍未解答的话可以轻轻追一句；看过后文再决定，别猜对方此刻在做什么。觉得${owner}在忙就只回 ${SILENCE}。`,
+      `先想一想，现在值得打扰${owner}吗？这一轮不能用工具。有值得接续且仍未解答的话可以轻轻追一句，把要发的话放在 <message> 和 </message> 内。看过后文再决定，别猜对方此刻在做什么。不追问时只输出半角斜杠 ${SILENCE}，不要加标签、说明或动作描述。`,
 
       `注意：${idle} 分钟就是${owner}没回你的真实时长。不要用任何其它来源的「过了多久」来替代或叠加它，也不要把它说成更大的数。`,
     ]

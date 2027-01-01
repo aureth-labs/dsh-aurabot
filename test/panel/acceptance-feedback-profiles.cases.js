@@ -13,6 +13,43 @@ import { registerConnectionRoutes } from '../../packages/app/panel/platform/conn
 import { DEFAULTS } from '../../src/core/config/shape/defaults.ts'
 
 export function registerProfilesTests() {
+  test('绑定主人时在验证方式上方展示小头像和两个 ID，内嵌表单不重复展示', () => {
+    const { render } = loadPanel(['BindOwner'])
+    const row = {
+      platform: 'qq', protocol: 'qq-official', instance: 'adapter-qq-official',
+      id: 'adapter-qq-official', selfId: '12345678901234567890', appId: '123456',
+      nickname: '测试机器人', avatar: 'https://example.org/bot.png', status: 'online',
+    }
+    const { tree } = render('BindOwner', { row, owners: [] })
+    const body = text(tree)
+    assert.match(body, /测试机器人.*QQ 官方机器人.*AppID\s*123456.*机器人 ID\s*12345678901234567890.*手动私聊验证/s)
+    const img = find(tree, node => node.type === 'img')
+    assert.equal(img?.props.src, row.avatar)
+    assert.equal(img.props.width, 36)
+    assert.equal(img.props.height, 36)
+    const inline = render('BindOwner', { row, owners: [], inline: true }).tree
+    assert.ok(!find(inline, node => node.props?.className === 'ab-pairing-identity'))
+  })
+
+  test('接入各平台时共用账号信息，缺少头像时不显示占位，昵称与 ID 相同时不重复', () => {
+    const { render } = loadPanel(['BindOwner'])
+    for (const platform of ['qq', 'telegram', 'yunhu', 'bilibili', 'iirose', 'discord', 'sandbox']) {
+      const row = {
+        platform, instance: 'adapter-' + platform, status: 'online',
+        selfId: '1000123', nickname: '1000123',
+      }
+      const identity = avatar => find(
+        render('BindOwner', { row: { ...row, avatar }, owners: [] }).tree,
+        node => node.props?.className === 'ab-pairing-identity',
+      )
+      const noImage = identity(undefined)
+      assert.equal(text(noImage).split('1000123').length, 2)
+      assert.ok(!find(noImage, node => node.type === 'img' || node.props?.className === 'ab-account-avatar'))
+      const url = 'https://example.org/' + platform + '.jpg'
+      assert.equal(find(identity(url), node => node.type === 'img')?.props.src, url)
+    }
+  })
+
   test('bot_profile 持久化表：仅在线且资料变化时写库，离线仍返回缓存名称与头像，仅删除机器人时移除', async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'aurabot-bot-profiles-'))
     t.after(() => cleanupDir(dir))
@@ -133,6 +170,12 @@ export function registerProfilesTests() {
     const dbRows = await engine2.service.get('bot_profile', { instance: 'adapter-onebot' })
     assert.equal(dbRows[0].name, '大肥鱼')
     assert.equal(dbRows[0].avatar, 'https://q.example/2.png')
+
+    liveRows = [{ ...liveRows[0], selfId: '10002', nickname: '', avatar: '' }]
+    const switched = configuredConnections()[0]
+    assert.equal(switched.selfId, '10002')
+    assert.ok(!switched.nickname && !switched.avatar)
+    await profiles2.flush()
 
     await routes.get('/panel/connect/remove')({
       method: 'POST',

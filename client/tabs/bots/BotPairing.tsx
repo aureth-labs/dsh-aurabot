@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from '../../core/ui/react.ts'
 import { post } from '../../core/api/api.ts'
 import { copy } from '../../core/ui/format.ts'
 import { Btn } from '../../core/ui/ui.ts'
-import { accountNumber, adapterAccountName, bindingOwners, platformLabel, reconnectBot } from '../../core/ui/bot-account.ts'
+import { accountNumber, bindingOwners, platformLabel, reconnectBot } from '../../core/ui/bot-account.ts'
 import { useAdapters } from './use-adapters.ts'
 
 export function ConnectionProgress({ instance, enabled }) {
@@ -148,6 +148,32 @@ export function PairNewBot({ instance, selfId, toast, offerImport, onImportBusy 
   )
 }
 
+function PairingIdentity({ row }) {
+  const [failedAvatar, setFailedAvatar] = useState('')
+  const official = row.protocol === 'qq-official' || (row.platform === 'qq' && row.appId)
+  const label = official ? 'QQ 官方机器人' : platformLabel(row.platform)
+  const id = row.selfId || (!row.appId && row.id !== row.instance && row.id)
+  const nickname = row.nickname?.trim()
+  const name = nickname && nickname !== id ? nickname : label
+  const avatar = row.avatar?.trim()
+  return (
+    <div className="ab-pairing-identity">
+      {avatar && avatar !== failedAvatar && (
+        <img key={avatar} src={avatar} alt="" width={36} height={36}
+          referrerPolicy="no-referrer" onError={() => setFailedAvatar(avatar)} />
+      )}
+      <div>
+        <b>{name}</b>
+        {label && label !== name && <span>{label}</span>}
+        <small>
+          {row.appId && <span>AppID {row.appId}</span>}
+          {id && id !== row.appId && <span>机器人 ID {id}</span>}
+        </small>
+      </div>
+    </div>
+  )
+}
+
 export function BindOwner({ row, owners, toast, reload, onBoundChange = undefined, inline = false }) {
   const [ticket, setTicket] = useState(null)
   const [method, setMethod] = useState('manual')
@@ -211,7 +237,7 @@ export function BindOwner({ row, owners, toast, reload, onBoundChange = undefine
   const issueLabel = busy ? '生成中…' : activeTicket ? '重新生成验证码' : '生成绑定验证码'
   return (
     <div className="ab-grid">
-      {!inline && <b>{platformLabel(row.platform) + ' · ' + adapterAccountName(row, '', row.id)}</b>}
+      {!inline && <PairingIdentity row={row} />}
       {!inline && !hasOwner && !activeTicket && <span className="ab-muted" role="status">
         {manual && busy ? '正在生成绑定验证码…' : '机器人已上线。可通过私聊验证码绑定主人，也可以稍后再绑定。'}
       </span>}

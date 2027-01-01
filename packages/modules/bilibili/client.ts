@@ -128,6 +128,9 @@ export async function openAccount(
     uid,
     signal,
     name: info.uname,
+    avatar: typeof info.face === 'string' && /^(?:https?:)?\/\//i.test(info.face)
+      ? info.face.replace(/^(?:http:)?\/\//i, 'https://')
+      : undefined,
     deadline,
     comments,
     feed(baseline: string, offset: string) {

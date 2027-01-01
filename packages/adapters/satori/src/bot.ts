@@ -91,6 +91,7 @@ export class SatoriBot extends Bot {
   private loginRevision = 0
   private features?: Set<string>
   private loginInfo?: SatoriLogin
+  private profileRequest?: Promise<void>
   private self = ''
   private state: BotStatus = 'registered'
   private reason = ''
@@ -141,6 +142,7 @@ export class SatoriBot extends Bot {
     }
     this.self = next
     this.loginInfo = login
+    this.profileRequest = undefined
     this.updateReplyElements()
   }
 
@@ -243,7 +245,24 @@ export class SatoriBot extends Bot {
   }
 
   async getSelf(): Promise<User> {
-    return this.user ?? this.getUser(this.selfId)
+    const login = this.loginInfo
+    const user = this.user
+    if (!user) return this.getUser(this.selfId)
+    if (this.state !== 'online' || !user.id || !this.features?.has('user.get') ||
+        (user.avatar && (user.name || user.nick))) return user
+    this.profileRequest ??= this.getUser(user.id).then(profile => {
+      if (this.loginInfo !== login || profile.id !== user.id) return
+      this.loginInfo = {
+        ...login,
+        user: {
+          ...login.user,
+          name: user.name || (user.nick ? undefined : profile.name || profile.nick),
+          avatar: user.avatar || profile.avatar,
+        },
+      }
+    }).catch(() => {})
+    await this.profileRequest
+    return this.user ?? user
   }
 
   async getLogin() {

@@ -9,6 +9,30 @@ import { createHub } from '../helpers/hub.js'
 import { chatToolsFor } from '../helpers/chat-tools.js'
 import { normalize } from '../../src/core/config/index.ts'
 import { createQQOfficialBotSpec } from '../../packages/adapters/qq/qq-official/src/index.ts'
+import { QQOfficialBot } from '../../packages/adapters/qq/qq-official/src/bot.ts'
+
+test('官方机器人有昵称但缺头像时补查一次，切号后忽略旧请求', async () => {
+  const pending = []
+  const bot = new QQOfficialBot({ api: {
+    request: (method, path) => new Promise(resolve => pending.push({ method, path, resolve })),
+  } })
+  bot.setSelfId('1', { username: '网关昵称' })
+  bot.markOnline()
+  const first = Promise.all([bot.getSelf(), bot.getSelf()])
+  assert.equal(pending.length, 1)
+  assert.equal(pending[0].path, '/users/@me')
+  pending[0].resolve({ id: '1', username: '接口昵称', avatar: 'https://example.org/1' })
+  await first
+  assert.deepEqual(await bot.getSelf(), { id: '1', name: '网关昵称', avatar: 'https://example.org/1' })
+  assert.equal(pending.length, 1)
+  bot.setSelfId('2', { username: '新账号' })
+  const second = bot.getSelf()
+  assert.equal(bot.user.avatar, undefined)
+  bot.setSelfId('3', { username: '当前账号', avatar: 'https://example.org/3' })
+  pending[1].resolve({ id: '2', avatar: 'https://example.org/2' })
+  await second
+  assert.deepEqual(bot.user, { id: '3', name: '当前账号', avatar: 'https://example.org/3' })
+})
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
