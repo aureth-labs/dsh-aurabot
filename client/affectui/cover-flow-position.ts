@@ -33,21 +33,37 @@ export function wheelCards(delta: number, deltaMode: number, pixelsPerCard: numb
   return Math.max(-3, Math.min(3, steps))
 }
 
-// Discrete steps ease in as well as out. Carry forward an in-flight velocity only if it still
-// points at the new destination. The limited tangent keeps the curve monotone.
-export function cardStep(from: number, to: number, velocity: number) {
+// Match the projected centre-to-neighbour spacing instead of a fixed mouse distance.
+export function dragStride(width: number) {
+  return Math.max(96, width * .78)
+}
+
+// Exact critically damped response. Input events update the destination; only rAF paints.
+export function followCard(pos: number, target: number, vel: number, dt: number, frequency: number) {
+  const offset = pos - target
+  const impulse = vel + frequency * offset
+  const decay = Math.exp(-frequency * dt)
+  return {
+    pos: target + (offset + impulse * dt) * decay,
+    vel: (vel - frequency * impulse * dt) * decay,
+  }
+}
+
+// Accelerate briefly, then coast into the detent. Keep the slope monotone on interruption.
+export function cardStep(from: number, to: number, velocity: number, reduced = false) {
   const distance = to - from
   if (Math.abs(distance) < 0.0006) return null
-  const duration = Math.min(.58, .44 * Math.sqrt(Math.abs(distance)) + .14 * Math.max(0, 1 - Math.abs(distance)))
-  const slope = Math.min(2.5, Math.max(0, velocity * duration / distance))
+  const duration = reduced ? .18 : Math.min(.85, .54 * Math.sqrt(Math.abs(distance)) + .14 * Math.max(0, 1 - Math.abs(distance)))
+  const slope = reduced ? 0 : Math.min(2.5, Math.max(0, velocity * duration / distance))
   return { from, distance, duration, slope, elapsed: 0 }
 }
 
 export function sampleCardStep(step: NonNullable<ReturnType<typeof cardStep>>, elapsed: number) {
   const t = Math.min(1, Math.max(0, elapsed / step.duration))
   const rest = 1 - t
-  const blend = t * t * (3 - 2 * t) + step.slope * t * rest * rest
-  const speed = rest * (6 * t + step.slope * (1 - 3 * t))
+  const coast = Math.min(1.6, 2.8 - step.slope)
+  const blend = t * t * (3 - 2 * t) + (step.slope + coast * t) * t * rest * rest
+  const speed = rest * (6 * t + step.slope * (1 - 3 * t) + 2 * coast * t * (1 - 2 * t))
   return {
     pos: step.from + step.distance * blend,
     vel: step.distance * speed / step.duration,

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { cardIndex, cardStep, COVER_RADIUS, coverOpacity, coverSlots, nearestCard, sampleCardStep, wheelCards } from "./cover-flow-position.ts";
+import { cardIndex, cardStep, COVER_RADIUS, coverOpacity, coverSlots, dragStride, followCard, nearestCard, sampleCardStep, wheelCards } from "./cover-flow-position.ts";
 
 import {
   useCallback,
@@ -45,6 +45,8 @@ export type CoverFlowProps = {
 };
 
 const DRAG_PX = 110;
+const reduceMotion = (el: HTMLElement | null) =>
+  el?.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 export function CoverFlow({
   items,
@@ -86,7 +88,7 @@ export function CoverFlow({
   const opts = useRef({ angle, scale, itemWidth, onIndexChange, onTargetChange, count, circular });
   opts.current = { angle, scale, itemWidth, onIndexChange, onTargetChange, count, circular };
   const snapTimer = useRef(0);
-  const drag = useRef<{ id: number; x: number; from: number; moved: boolean; hit: number | null; samples: { x: number; t: number }[] } | null>(null);
+  const drag = useRef<{ id: number; x: number; from: number; stride: number; moved: boolean; hit: number | null; samples: { x: number; t: number }[] } | null>(null);
 
   const paint = useCallback(() => {
     const { pos } = m.current;
@@ -133,7 +135,7 @@ export function CoverFlow({
 
   const run = useCallback(() => {
     const s = m.current;
-    if (root.current?.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    if (!opts.current.circular && reduceMotion(root.current)) {
       cancelAnimationFrame(s.raf);
       s.raf = 0;
       s.step = null;
@@ -153,6 +155,10 @@ export function CoverFlow({
         s.pos = next.pos;
         s.vel = next.vel;
         if (next.done) s.step = null;
+      } else if (opts.current.circular) {
+        const next = followCard(s.pos, s.target, s.vel, dt, drag.current?.moved ? 72 : 16);
+        s.pos = next.pos;
+        s.vel = next.vel;
       } else {
         const k = 190;
         const c = 2 * Math.sqrt(k) * 0.92;
@@ -180,7 +186,9 @@ export function CoverFlow({
       if (!count) return;
       window.clearTimeout(snapTimer.current);
       s.target = circular ? Math.round(i) : Math.min(Math.max(Math.round(i), 0), count - 1);
-      s.step = circular && discrete ? cardStep(s.pos, s.target, s.vel) : null;
+      // Manual card changes keep a short directional cue even in reduced motion.
+      s.step = circular && discrete ? cardStep(s.pos, s.target, s.vel, reduceMotion(root.current)) : null;
+      if (discrete && !s.step && circular) s.vel = 0;
       if (s.step) s.last = performance.now();
       opts.current.onTargetChange?.(cardIndex(s.target, count));
       run();
@@ -239,7 +247,8 @@ export function CoverFlow({
       e.preventDefault();
       const s = m.current;
       s.step = null;
-      const step = wheelCards(delta, e.deltaMode, horizontal || e.shiftKey ? DRAG_PX * scale * 1.4 : 100);
+      const stride = circular ? dragStride(opts.current.itemWidth * scale) : DRAG_PX * scale * 1.4;
+      const step = wheelCards(delta, e.deltaMode, horizontal || e.shiftKey ? stride : 100);
       if (circular) {
         // Do not replay a long queue of wheel deltas after a fast spin or a reversal.
         if (step * (s.target - s.pos) < 0) {
@@ -275,6 +284,7 @@ export function CoverFlow({
       id: e.pointerId,
       x: e.clientX,
       from: m.current.pos,
+      stride: circular ? dragStride(itemWidth * scale) : DRAG_PX * scale,
       moved: false,
       hit: hit ? Number(hit.dataset.cfSlot) : null,
       samples: [{ x: e.clientX, t: performance.now() }],
@@ -290,16 +300,21 @@ export function CoverFlow({
       e.currentTarget.dataset.dragging = "";
     }
     const s = m.current;
+    d.samples.push({ x: e.clientX, t: performance.now() });
+    if (d.samples.length > 16) d.samples.shift();
+    let p = d.from - dx / d.stride;
+    if (circular) {
+      s.target = p;
+      run();
+      return;
+    }
     cancelAnimationFrame(s.raf);
     s.raf = 0;
-    let p = d.from - dx / (DRAG_PX * opts.current.scale);
     const max = opts.current.count - 1;
-    if (!circular && p < 0) p = p * 0.3;
-    if (!circular && p > max) p = max + (p - max) * 0.3;
+    if (p < 0) p = p * 0.3;
+    if (p > max) p = max + (p - max) * 0.3;
     s.pos = s.target = p;
     s.vel = 0;
-    d.samples.push({ x: e.clientX, t: performance.now() });
-    if (d.samples.length > 6) d.samples.shift();
     paint();
   };
   const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -323,13 +338,14 @@ export function CoverFlow({
     const lastS = d.samples[d.samples.length - 1];
     const first = d.samples.find(sample => lastS.t - sample.t <= 100) || lastS;
     const dt = Math.max(lastS.t - first.t, 1);
-    const speed = -((lastS.x - first.x) / dt) * 1000 / (DRAG_PX * opts.current.scale);
-    const v = performance.now() - lastS.t > 85 ? 0 : Math.max(-16, Math.min(16, speed));
+    const speed = -((lastS.x - first.x) / dt) * 1000 / d.stride;
+    const v = performance.now() - lastS.t > 85 || reduceMotion(root.current) ? 0 : Math.max(-16, Math.min(16, speed));
     const s = m.current;
     s.vel = v;
-    let to = Math.round(s.pos + v * 0.18);
+    // The pointer can be ahead of the last frame, especially on a quick flick.
+    let to = Math.round(s.target + v * 0.18);
     if (Math.abs(v) > 0.8 && to === Math.round(d.from)) to += Math.sign(v);
-    goTo(to);
+    goTo(to, circular);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {

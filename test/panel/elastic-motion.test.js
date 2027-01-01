@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cardIndex, cardStep, coverOpacity, coverSlots, nearestCard, sampleCardStep, wheelCards } from '../../client/affectui/cover-flow-position.ts'
+import { cardIndex, cardStep, coverOpacity, coverSlots, dragStride, followCard, nearestCard, sampleCardStep, wheelCards } from '../../client/affectui/cover-flow-position.ts'
 import { edgePull, rubberBand } from '../../client/core/ui/scroll-edges.ts'
 import { find, loadPanel, text } from '../helpers/panel-render.js'
 
@@ -10,10 +10,11 @@ test('人格卡按钮和侧卡单步缓入缓出，连续点击从当前帧接�
     const start = direction > 0 ? 5 : 0
     const target = start + direction
     const step = cardStep(start, target, 0)
-    assert.equal(step.duration, .44)
+    assert.equal(step.duration, .54)
     assert.equal(sampleCardStep(step, 0).pos, start)
     assert.ok(Math.abs(sampleCardStep(step, .11).pos - start) < .2)
-    assert.equal(sampleCardStep(step, .22).pos, start + direction * .5)
+    const midwayDistance = (sampleCardStep(step, step.duration / 2).pos - start) * direction
+    assert.ok(midwayDistance > .5 && midwayDistance < .7, '后半段留给减速停靠')
     for (const hz of [30, 60, 90, 120, 144]) {
       let last = start
       for (let n = 1; n <= Math.ceil(step.duration * hz); n++) {
@@ -34,6 +35,27 @@ test('人格卡按钮和侧卡单步缓入缓出，连续点击从当前帧接�
     assert.equal(sampleCardStep(reverse, 1).pos, start)
     assert.equal(sampleCardStep(reverse, 1).done, true)
   }
+})
+
+test('拖拽按卡宽换算，阻尼跟随与屏幕刷新率无关，松手不会直接跳到终点', () => {
+  assert.equal(dragStride(336), 336 * .78)
+  assert.equal(dragStride(100), 96)
+  for (const hz of [30, 60, 90, 120, 144]) {
+    let current = { pos: 0, vel: 0 }
+    for (let i = 0; i < hz / 6; i++) {
+      const next = followCard(current.pos, 1, current.vel, 1 / hz, 72)
+      assert.ok(current.pos < next.pos && next.pos < 1)
+      current = next
+    }
+    const expected = followCard(0, 1, 0, 1 / 6, 72)
+    assert.ok(Math.abs(expected.pos - current.pos) < 1e-10)
+    assert.ok(Math.abs(expected.vel - current.vel) < 1e-10)
+  }
+  const reduced = cardStep(0, 1, 8, true)
+  assert.equal(reduced.slope, 0)
+  assert.ok(reduced.duration <= .2)
+  assert.ok(sampleCardStep(reduced, .08).pos > 0 && sampleCardStep(reduced, .08).pos < 1)
+  assert.equal(sampleCardStep(reduced, .2).pos, 1)
 })
 
 test('人格卡首尾双向衔接，长卡组仅挂载附近的卡，回收的卡已离场', () => {
