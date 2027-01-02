@@ -1,21 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { normalize } from '../../src/core/config/state/normalize.ts'
-import { createUpdateChecker, developmentManifest } from '../../src/core/runtime/update.ts'
-import { legacyManifest, releaseManifest } from '../../src/core/runtime/update-index.ts'
+import { createUpdateChecker } from '../../src/core/runtime/update.ts'
+import { frameworkVersions, publishedFrameworks } from '../../src/core/runtime/npm-framework.ts'
+import { pluginVersions } from '../../src/core/runtime/releases.ts'
+import { updateFetch } from '../../src/core/net/update-fetch.ts'
+import { name, packument, registry } from '../helpers/npm-framework.js'
 import { installedCommit } from '../../src/core/runtime/revision.ts'
-import { frameworkVersions } from '../../src/core/runtime/releases.ts'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const pkg = { name: 'dsh-aurabot-qq', version: '2.0.0-beta.35' }
 const commit = 'a'.repeat(40)
-const installer = {
-  url: 'https://github.com/aureth-labs/dsh-aurabot/releases/download/v2-development/aurabot-' + 'd'.repeat(64) + '.tgz',
-  sha256: 'd'.repeat(64), size: 456,
+const next = { commit: 'b'.repeat(40) }
+const tags = {
+  latest: '1.3.1', beta: '2.0.0-beta.67', canvas: '2.0.0-canvas.8', dive: '2.0.0-dive.21', echo: '2.0.0-echo.1',
 }
-const next = { ...pkg, installer, commit: 'b'.repeat(40), sha256: 'c'.repeat(64), size: 123 }
+const response = (data = packument(tags)) => Response.json(data)
 
 test('首次启动只读本包提交，编译版和源码版不会混用标识', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'aura-revision-'))
@@ -35,153 +37,123 @@ test('首次启动只读本包提交，编译版和源码版不会混用标识',
   assert.equal(installedCommit(root), next.commit)
 })
 
-test('开发版同版本检测、缓存、通道隔离和强制重查', async () => {
+test('概览与关于共用 npm 查询，强制刷新重新取值，稳定版不会收到预览包或 V1 latest', async () => {
   assert.equal(normalize({}).update.channel, 'development')
   assert.equal(normalize({ update: { channel: 'stable' } }).update.channel, 'stable')
   assert.equal(normalize({ update: { channel: 'other' } }).update.channel, 'development')
   let channel = 'development'
   const urls = []
-  const check = createUpdateChecker({ pkg, commit, channel: () => channel, fetchImpl: async (url) => {
+  const check = createUpdateChecker({ pkg, commit, channel: () => channel, fetchImpl: async (url, options) => {
     urls.push(url)
-    if (url === developmentManifest) return Response.json(next)
-    if (url === releaseManifest) return new Response(null, { status: 404 })
-    if (url.endsWith('/releases?per_page=100'))
-      return Response.json([{ tag_name: 'v2.1.0', draft: true }, { tag_name: 'v2.0.8', prerelease: true },
-        { tag_name: 'v2.0.1' }, { tag_name: 'v2-development' }, { tag_name: 'v1.3.4' }])
-    assert.ok(url.includes('/compare/' + commit + '...' + next.commit))
-    return Response.json({ status: 'ahead', ahead_by: 1, commits: [{ commit: { message: '更新\n详情' } }] })
+    assert.equal(options.headers.Accept, 'application/json')
+    assert.equal(options.redirect, 'error')
+    return response()
   } })
-  const [a, b] = await Promise.all([check(), check()])
+  const [a, b] = await Promise.all([check(), check({ force: true })])
   assert.deepEqual(a, b)
   assert.equal(a.newer, true)
-  assert.deepEqual(a.changes, ['更新'])
-  assert.equal(a.download, installer.url)
-  assert.equal(a.sha256, installer.sha256)
-  assert.equal(a.size, installer.size)
-  await check()
-  assert.equal(urls.length, 2)
-  await check({ force: true })
-  assert.equal(urls.length, 4)
+  assert.equal(a.latest, tags.echo)
+  assert.equal(a.tag, 'echo')
+  assert.equal(a.provider, 'npm')
+  assert.equal(a.currentCommit, commit)
+  assert.equal(a.releases, 'https://www.npmjs.com/package/dsh-aurabot-qq/v/' + tags.echo)
+  assert.equal(a.integrity, packument(tags).versions[tags.echo].dist.integrity)
+  assert.equal((await check.versions()).length, 4)
   channel = 'stable'
-  assert.equal((await check()).latest, '2.0.1')
-  assert.equal(urls.length, 6)
+  const stable = await check()
+  assert.equal(stable.latest, '')
+  assert.equal(stable.newer, false)
+  assert.match(stable.message, /暂无 V2 稳定版/)
+  assert.deepEqual(urls, [registry])
+  await check({ force: true })
+  assert.deepEqual(urls, [registry, registry])
 })
 
-test('本地领先、相同提交、分叉和旧包无标识时均不误报有更新', async () => {
-  for (const status of ['behind', 'diverged', 'identical']) {
-    const check = createUpdateChecker({ pkg, commit, fetchImpl: async (url) =>
-      Response.json(url === developmentManifest ? next : { status }) })
-    assert.equal((await check()).newer, false)
+test('按 V2 标签跨系列升级，兼容 preview 和 next，不把未标记、已弃用或其他渠道的包推给用户', async () => {
+  for (const tag of ['echo', 'next', 'preview']) {
+    const channels = { ...tags, echo: undefined, [tag]: tags.echo, canary: '2.5.0-echo.15' }
+    const data = packument(channels, [...Object.values(tags), '2.5.0-echo.15', '2.0.0-echo.12'])
+    for (const version of [tags.beta, tags.canvas, tags.dive, tags.echo, '2.0.0-echo.3']) {
+      const check = createUpdateChecker({ pkg: { name, version }, fetchImpl: async () => response(data) })
+      const result = await check()
+      assert.equal(result.latest, tags.echo)
+      assert.equal(result.newer, !version.includes('echo'))
+    }
+    data.versions[tags.echo].deprecated = 'broken'
+    const check = createUpdateChecker({ pkg, fetchImpl: async () => response(data) })
+    assert.equal((await check()).latest, tags.dive)
+    assert.ok(!(await check.versions()).some(row => row.version === tags.echo))
   }
-  for (const revision of [next.commit, '']) {
-    const result = await createUpdateChecker({ pkg, commit: revision, fetchImpl: async (url) => {
-      assert.equal(url, developmentManifest)
-      return Response.json(next)
-    } })()
-    assert.equal(result.currentCommit, revision)
-    assert.equal(result.newer, false)
-    assert.equal(!!result.switchable, !revision)
+})
+
+test('同一版本只看 npm 发行状态，本地提交不能触发自动重装，源码检查也不访问 GitHub', async () => {
+  for (const channel of ['source', 'development']) {
+    for (const revision of [commit, '', 'invalid']) {
+      const check = createUpdateChecker({ pkg: { name, version: tags.echo }, commit: revision, channel: () => channel,
+        fetchImpl: async url => {
+          assert.equal(url, registry)
+          return response()
+        } })
+      const result = await check()
+      assert.equal(result.ok, true)
+      assert.equal(result.channel, channel)
+      assert.equal(result.newer, false)
+      assert.equal(result.latest, tags.echo)
+      assert.equal(result.currentCommit, revision === commit ? revision : '')
+    }
   }
 })
 
-test('运行版本与开发清单不匹配时，即使提交号相同也不能显示最新或生成重装目标', async () => {
-  const manifest = { ...next, version: '2.0.0-dive.17' }
-  const check = version => createUpdateChecker({
-    pkg: { ...pkg, version }, commit: manifest.commit, readJson: async () => manifest,
-  })()
-  const mismatch = await check('2.0.0-dive.13')
-  assert.equal(mismatch.ok, false)
-  assert.equal(mismatch.current, '2.0.0-dive.13')
-  assert.equal(mismatch.currentCommit, '')
-  assert.equal(mismatch.restartRequired, true)
-  assert.equal(mismatch.newer, false)
-  assert.equal(mismatch.download, undefined)
-  assert.match(mismatch.message, /dive\.13.*dive\.17.*退出 DSH.*重启/)
-  assert.doesNotMatch(mismatch.message, /已是最新/)
-  const matched = await check(manifest.version)
-  assert.equal(matched.ok, true)
-  assert.equal(matched.message, '已是最新开发版')
+test('稳定版只选受支持的 V2 稳定标记，忽略更高的预览版和 V1 latest', async () => {
+  for (const [key, value] of [['stable', '2.0.1'], ['latest', '2.1.0'], ['candy', '2.0.0-candy.1']]) {
+    const check = createUpdateChecker({ pkg, channel: () => 'stable', fetchImpl: async () =>
+      response(packument({ ...tags, echo: '2.2.0-echo.1', [key]: value })) })
+    const result = await check()
+    assert.equal(result.newer, true)
+    assert.equal(result.latest, value)
+  }
 })
 
-test('清单无效或不可用时不生成下载目标', async () => {
-  for (const patch of [null, { installer: undefined }, { installer: { ...installer, size: 0 } },
-    { installer: { ...installer, url: 'https://example.org/aurabot.tgz' } },
-    { installer: { ...installer, sha256: '1'.repeat(64) } }, { version: '1.3.4' }, { name: 'fake' }, { commit: 'abc' }, { size: -1 }, { sha256: '' }]) {
-    const check = createUpdateChecker({ pkg, commit, fetchImpl: async () =>
-      patch ? Response.json({ ...next, ...patch }) : new Response(null, { status: 503 }) })
+test('历史版本按数字倒序列出，包括不带 dist-tag 的旧包，排除被替换的地址、错误摘要与非 DSH 包', async () => {
+  const versions = ['2.0.0-dive.9', '2.0.0-dive.12', '2.0.0-canvas.3', '2.0.0-beta.57']
+  const data = packument(tags, [...versions, tags.dive, '2.0.0-dive.01', '2.0.0-evil/path', '2.0.0-unsupported.5',
+    '2.0.0-stage', '2.0.0-beta.067', '2.0.0-echo.00', '1.3.1', '3.0.0'])
+  const rows = await frameworkVersions(pkg.version, undefined, async () => response(data))
+  assert.deepEqual(rows.map(row => row.version), [tags.dive, versions[1], versions[0], versions[2], versions[3]])
+  for (const patch of [
+    { name: 'elsewhere' }, { version: '2.0.0-dive.8' }, { dsh: {} }, { deprecated: 'old' },
+    { dist: { ...rows[0], tarball: 'https://example.com/untrusted.tgz' } },
+    { dist: { ...data.versions[tags.dive].dist, integrity: 'sha512-bad' } },
+  ]) {
+    const bad = packument({ dive: tags.dive })
+    Object.assign(bad.versions[tags.dive], patch)
+    assert.throws(() => publishedFrameworks(bad, pkg.version), /没有可校验/)
+  }
+})
+
+test('npm 限流、损坏或包名不匹配时明确失败，不显示最新、不转到 GitHub、不吞取消', async () => {
+  for (const failure of [
+    () => new Response('', { status: 429 }), () => new Response('invalid json'),
+    () => response({ ...packument(tags), name: 'untrusted' }), () => response(packument({ latest: '1.3.1' })),
+  ]) {
+    const calls = []
+    const check = createUpdateChecker({ pkg, fetchImpl: async url => {
+      calls.push(url)
+      return calls.length === 1 ? failure() : response()
+    } })
     const result = await check()
     assert.equal(result.ok, false)
-    assert.equal(result.download, undefined)
+    assert.equal(result.newer, false)
+    assert.match(result.message, /npm/)
+    assert.equal((await check()).ok, false)
+    await assert.rejects(check({ signal: AbortSignal.abort() }), { name: 'AbortError' })
+    assert.deepEqual(calls, [registry])
+    assert.equal((await check({ force: true })).latest, tags.echo)
+    assert.deepEqual(calls, [registry, registry])
   }
 })
 
-test('清单包含当前提交时无需再请求 GitHub 比较接口', async () => {
-  const check = createUpdateChecker({
-    pkg, commit, fetchImpl: async (url) => {
-      assert.equal(url, developmentManifest)
-      return Response.json({
-        ...next, history: [{ sha: next.commit, subject: '修复面板' }, { sha: commit }],
-      })
-    },
-  })
-  const result = await check()
-  assert.equal(result.newer, true)
-  assert.equal(result.count, 1)
-  assert.deepEqual(result.changes, ['修复面板'])
-})
-
-test('发行列表限流时只接受清单内来源和摘要均有效的历史包', async (t) => {
-  const version = '2.0.0-beta.34'
-  const name = 'aurabot-' + version + '.tgz'
-  const url = 'https://github.com/aureth-labs/dsh-aurabot/releases/download/v' + version + '/' + name
-  const asset = { name, size: 123, digest: 'sha256:' + next.sha256, state: 'uploaded', browser_download_url: url }
-  t.mock.method(globalThis, 'fetch', async (request) => {
-    if (!request.endsWith(legacyManifest)) return new Response(null, { status: 403 })
-    return Response.json({
-      ...next,
-      releases: [asset, { ...asset, digest: '' }, { ...asset, browser_download_url: 'https://example.org/' }]
-        .map((item) => ({ tag_name: 'v' + version, assets: [item] })),
-    })
-  })
-  assert.deepEqual(await frameworkVersions(), [{ version, url, size: 123, sha256: next.sha256 }])
-})
-
-test('本地开发直接比较 GitHub v2，版本号相同也能提示新提交，绝不生成安装目标', async () => {
-  const source = (revision) => createUpdateChecker({
-    pkg, commit: revision, channel: () => 'source',
-    sourceHead: async () => next.commit,
-    fetchImpl: async (url) => {
-      if (url.endsWith('/' + next.commit + '/package.json')) return Response.json(pkg)
-      assert.ok(url.endsWith('/compare/' + commit + '...' + next.commit + '?per_page=10'))
-      return Response.json({ status: 'ahead', ahead_by: 1, commits: [{ commit: { message: '更新' } }] })
-    },
-  })()
-  const current = await source(next.commit)
-  assert.match(current.message, /最新提交/)
-  assert.equal(current.newer, false)
-  assert.equal(current.latest, pkg.version)
-  const newer = await source(commit)
-  assert.equal(newer.latest, pkg.version)
-  assert.equal(newer.newer, true)
-  assert.equal(newer.commit, next.commit)
-  assert.equal(newer.download, undefined)
-  assert.equal(newer.switchable, undefined)
-  assert.deepEqual(newer.changes, ['更新'])
-  const unknown = await source('')
-  assert.equal(unknown.switchable, undefined)
-  assert.match(unknown.message, /无法读取本地提交/)
-  const limited = await createUpdateChecker({
-    pkg, commit, channel: () => 'source',
-    sourceHead: async () => next.commit,
-    fetchImpl: async () => new Response(null, { status: 403 }),
-  })()
-  assert.equal(limited.commit, next.commit)
-  assert.equal(limited.newer, false)
-  assert.match(limited.message, /无法确认提交先后/)
-})
-
-test('框架与社区历史版本共用系统 HTTP 代理和选中镜像，不向 GitHub 发起直连', async (t) => {
-  const { pluginVersions } = await import('../../src/core/runtime/releases.ts')
+test('框架只走 npm，社区插件继续使用 GitHub 镜像，二者保留系统 HTTP 代理', async (t) => {
   const saved = process.env.https_proxy
   process.env.https_proxy = 'http://127.0.0.1:34567'
   t.after(() => {
@@ -192,79 +164,11 @@ test('框架与社区历史版本共用系统 HTTP 代理和选中镜像，不�
   const fetcher = async (url, options) => {
     seen.push(url)
     assert.ok(options.dispatcher)
-    return Response.json([])
+    return url === registry ? response() : Response.json([])
   }
-  t.mock.method(globalThis, 'fetch', fetcher)
+  await frameworkVersions(pkg.version, AbortSignal.timeout(5000), updateFetch(fetcher))
   const mirrors = { proxies: ['hk'] }
-  await assert.rejects(frameworkVersions(new AbortController().signal, mirrors), /发行清单无效/)
   await pluginVersions({ version: '2.0.0', artifact: { url: 'https://github.com/example/repo/releases/download/test-v2.0.0/test-v2.0.0.zip' } }, { fetcher, mirrors })
-  assert.equal(seen.shift(), releaseManifest)
-  assert.equal(seen.length, 3)
-  assert.ok(seen.every((url) => url.startsWith('https://hk.gh-proxy.com/https://')))
-  assert.ok(seen.some((url) => url.endsWith(legacyManifest)))
-})
-
-function release(version) {
-  const name = 'aurabot-' + version + '.tgz'
-  const url = 'https://github.com/aureth-labs/dsh-aurabot/releases/download/v' + version + '/' + name
-  return { tag_name: 'v' + version, prerelease: true,
-    assets: [{ name, size: 123, digest: 'sha256:' + next.sha256, state: 'uploaded', browser_download_url: url }] }
-}
-
-test('Beta、Canvas 和 Dive 从同一开发清单检查更新，跨预览版按发布提交顺序判断', async () => {
-  for (const [version, latest] of [
-    ['2.0.0-beta.67', '2.0.0-dive.1'],
-    ['2.0.0-canvas.7', '2.0.0-dive.1'],
-    ['2.0.0-dive.1', '2.0.0-dive.2'],
-    ['2.0.0-dive.1', '2.0.0-echo.1'],
-    ['2.0.0-beta.56', '2.0.0-canvas.6'],
-    ['2.0.0-beta.67', '2.0.0-canvas.6'],
-    ['2.0.0-canvas.6', '2.0.0-beta.68'],
-    ['2.0.0-canvas.6', '2.0.0-canvas.10'],
-  ]) {
-    const file = release(latest).assets[0]
-    const manifest = { ...next, version: latest, installer: { ...installer, url: file.browser_download_url },
-      history: [{ sha: next.commit }, { sha: commit }] }
-    const check = createUpdateChecker({ pkg: { ...pkg, version }, commit, readJson: async url => {
-      assert.equal(url, developmentManifest)
-      return manifest
-    } })
-    const result = await check()
-    assert.equal(result.channel, 'development')
-    assert.equal(result.newer, true)
-    assert.equal(result.latest, latest)
-    assert.equal(result.commit, next.commit)
-    assert.equal(result.download, file.browser_download_url)
-  }
-})
-
-test('Canvas 不把旧 Beta 当作更新，源码检出仍跟随 v2，稳定通道不推送预览版', async () => {
-  const local = { ...pkg, version: '2.0.0-canvas.6' }
-  const check = createUpdateChecker({ pkg: local, commit, readJson: async url =>
-    url.includes('/compare/') ? { status: 'behind' } : next })
-  assert.equal((await check()).newer, false)
-  const source = createUpdateChecker({ pkg: local, commit, channel: () => 'source', sourceHead: async () => commit })
-  assert.equal((await source()).channel, 'source')
-  const stable = createUpdateChecker({ pkg: local, channel: () => 'stable',
-    readJson: async () => ({ ...pkg, releases: [release('2.0.0-canvas.7'), release(pkg.version)] }) })
-  assert.equal((await stable()).newer, false)
-})
-
-test('Beta 可列出可校验的 Canvas 发行包，拒绝非规范标签和不完整的附件', async t => {
-  const version = '2.0.0-canvas.3'
-  const malformed = release('2.0.0-canvas.11')
-  malformed.assets[0].digest = ''
-  const rows = [release(version), release('2.0.0-canvas.x'), release('2.0.0-canvas.012'), release('2.0.0-dive.01'), malformed,
-    { ...release('2.0.0-canvas.13'), draft: true }, release(pkg.version)]
-  const check = createUpdateChecker({ pkg, readJson: async () => ({ ...next, version: '2.0.0-canvas.x' }) })
-  assert.equal((await check()).ok, false)
-  const pages = []
-  t.mock.method(globalThis, 'fetch', async url => {
-    if (url === releaseManifest) return new Response(null, { status: 404 })
-    pages.push(url)
-    return Response.json(pages.length === 1 ? Array(100).fill(release('1.3.4')) : rows)
-  })
-  assert.deepEqual((await frameworkVersions(AbortSignal.timeout(5000), { proxyEnabled: false }, pkg.version)).map(row => row.version),
-    [version, pkg.version])
-  assert.deepEqual(pages, [1, 2].map(n => 'https://api.github.com/repos/aureth-labs/dsh-aurabot/releases?per_page=100&page=' + n))
+  assert.equal(seen.shift(), registry)
+  assert.deepEqual(seen, ['https://hk.gh-proxy.com/https://api.github.com/repos/example/repo/releases?per_page=100&page=1'])
 })

@@ -96,11 +96,11 @@ test('沿用宿主认证身份读取版本和确认回退，非所有者不能�
   const rollback = '/panel/v1/rollback'
   const confirm = { confirm: true, verify: 'rollback' }
   const version = '2.0.0-beta.34'
-  const name = 'aurabot-' + version + '.tgz'
-  const listing = t.mock.method(globalThis, 'fetch', async () => Response.json([{
-    tag_name: 'v' + version, assets: [{ name, size: 128, state: 'uploaded', digest: 'sha256:' + 'a'.repeat(64),
-      browser_download_url: 'https://github.com/aureth-labs/dsh-aurabot/releases/download/v' + version + '/' + name }],
-  }]))
+  const { registry, packument } = await import('../helpers/npm-framework.js')
+  const listing = t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, registry)
+    return Response.json(packument({ beta: version }))
+  })
   for (const peer of [guest, {}, { ...owner, signal: AbortSignal.abort() }]) {
     assert.match((await request(versions, peer)).message, /所有者/)
     assert.match((await request('/panel/v2/install', peer, { confirm: true, version })).message, /所有者/)

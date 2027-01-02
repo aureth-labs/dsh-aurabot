@@ -67,8 +67,10 @@ export function writePages(folder, snapshot, rows, sha) {
 <title>AuraBot V2 安装包</title>
 <style>body{font:16px/1.7 system-ui;margin:8vh auto;max-width:42rem;padding:0 1.2rem;background:#f6f8fb;color:#16293c}a{color:#175ca1}code{overflow-wrap:anywhere}main{background:white;padding:1.5rem;border-radius:16px}h1{margin:0}.label{font-size:.9rem;color:#50657a}</style>
 <main><h1>AuraBot V2</h1>
+<p>在 DeepSeek Harness 的「插件 → 添加插件」中输入以下 npm 包名和版本。</p>
+<code>dsh-aurabot-qq@${catalog.version}</code>
 <p>当前发行包 <a href="${repo}/releases/tag/v${catalog.version}">v${catalog.version}</a></p>
-<p>下载后，在 DeepSeek Harness 的「插件」中选择本地安装包。</p>
+<p>旧版 DSH 也可下载压缩包，在「插件」中选择本地安装包。</p>
 <p>${mirrors} · <a href="${current.browser_download_url}">GitHub</a></p>
 <p class="label">SHA-256<br><code>${current.digest.slice(7)}</code></p>
 <p>也可将下方固定地址粘贴到「添加插件」。</p>

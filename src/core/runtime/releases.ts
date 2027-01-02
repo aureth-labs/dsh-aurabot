@@ -1,9 +1,8 @@
 import { updateJson } from '../net/update-fetch.ts'
 import type { GithubMirrorOptions } from '../config/github-mirrors.ts'
 import type { DownloadTransport } from '../net/github-download.ts'
-import { legacyManifest, releaseManifest, releaseRows, withFallback } from './update-index.ts'
 import { compareVersions } from './release-policy.ts'
-import { frameworkPackages, frameworkRepo, githubRows, packagesOf } from './release-assets.ts'
+import { githubRows, packagesOf } from './release-assets.ts'
 export { packagesOf, type PackageRelease } from './release-assets.ts'
 
 const cache = new Map<string, { until: number; rows: Promise<any[]> }>()
@@ -33,18 +32,6 @@ async function github(
   return rows
 }
 
-export async function frameworkVersions(signal?: AbortSignal, mirrors: GithubMirrorOptions = {}, current = '') {
-  const repo = frameworkRepo
-  const parse = (rows: any[]) => frameworkPackages(rows, current)
-  return withFallback(signal,
-    async () => parse(releaseRows(await updateJson(releaseManifest, timeout(signal), mirrors))),
-    () => withFallback(signal, async () => parse(await github(repo, signal, mirrors)), async () => {
-      const data = await updateJson(legacyManifest, timeout(signal), mirrors) as { name: string; releases?: unknown[] }
-      if (data.name !== 'dsh-aurabot-qq' || !Array.isArray(data.releases)) throw Error('发行清单无效')
-      return parse(data.releases)
-    }),
-  )
-}
 export async function pluginVersions(
   entry: { version: string; artifact: { url: string } },
   transport?: DownloadTransport,

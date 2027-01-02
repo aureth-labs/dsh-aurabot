@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { sameFrameworkChannel, usesCanvasLayout, v2ReleaseKind } from '../../src/core/runtime/release-policy.ts'
+import { packument } from '../helpers/npm-framework.js'
 import { createUpdateChecker } from '../../src/core/runtime/update.ts'
 import { obsoleteBetas } from '../../.github/scripts/prune-betas.mjs'
 
@@ -92,13 +93,15 @@ test('V2 stable channel includes Candy and final releases, never V1 or other pre
   const rows = [
     'v1.3.4', 'v2.0.0', 'v2.1.0-candy.1', 'v2.1.0-candy.12', 'v2.1.0-candy.9',
     'v2.2.0-beta.1', 'v2.4.0-canvas.1', 'v2.4.0-dive.1', 'v2.2.0-rc.1', 'v2.3.0-candy.bad', 'v2-latest',
-  ].map(tag_name => ({ tag_name, prerelease: false, draft: false }))
+  ].map(tag => tag.slice(1))
+  const tags = { latest: '2.0.0', candy: '2.1.0-candy.12', beta: '2.2.0-beta.1', canvas: '2.4.0-canvas.1', dive: '2.4.0-dive.1' }
   const check = createUpdateChecker({
     pkg: { name: 'dsh-aurabot-qq', version: '2.0.0' },
     channel: () => 'stable',
-    fetchImpl: async () => Response.json(rows),
+    fetchImpl: async () => Response.json(packument(tags, rows)),
   })
   assert.equal((await check()).latest, '2.1.0-candy.12')
-  rows.push({ tag_name: 'v2.1.0', prerelease: false, draft: false })
+  rows.push('2.1.0')
+  tags.latest = '2.1.0'
   assert.equal((await check({ force: true })).latest, '2.1.0')
 })

@@ -296,10 +296,11 @@ test('更新：版本比较、仓库名、更新命令、更新说明', async ()
   assert.equal(u.changelogSection(log, '0.3.0'), '- 新的')
   assert.equal(u.changelogSection(log, '0.2.0'), '- 旧的')
   assert.equal(u.changelogSection(log, '9.9.9'), '')
+  const { name, packument } = await import('../helpers/npm-framework.js')
   const check = u.createUpdateChecker({
-    pkg: { name: 'test', version: '2.2.0' },
+    pkg: { name, version: '2.2.0' },
     channel: () => 'stable',
-    fetchImpl: async () => Response.json([{ tag_name: 'v2.3.0' }]),
+    fetchImpl: async () => Response.json(packument({ latest: '2.3.0' })),
   })
   const r = await check()
   assert.equal(r.newer, true)

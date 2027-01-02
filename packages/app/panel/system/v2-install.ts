@@ -1,7 +1,7 @@
 import { sameFrameworkChannel } from '../../../../src/core/runtime/release-policy.ts'
-import { manualDownload } from '../../../../src/core/net/update-fetch.ts'
+import { updateFetch, manualDownload } from '../../../../src/core/net/update-fetch.ts'
 import { randomUUID } from 'node:crypto'
-import { frameworkVersions } from '../../../../src/core/runtime/releases.ts'
+import { frameworkVersion, frameworkVersions, npmArchive } from '../../../../src/core/runtime/npm-framework.ts'
 import { validCommit } from '../../../../src/core/runtime/update.ts'
 import { redact } from '../../../../src/core/support/log/redact.ts'
 import {
@@ -45,7 +45,8 @@ type Progress = {
 }
 
 function releaseLink(mirrors, version: string) {
-  if (!/^[12]\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)) return
+  if (frameworkVersion(version)) return npmArchive(version)
+  if (!/^1\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)) return
   return manualDownload(
     mirrors,
     'https://github.com/aureth-labs/dsh-aurabot/releases/download/v' +
@@ -70,6 +71,9 @@ export function registerV2Install({
   type Job = { task: Progress; controller: AbortController; cancel?: CancelInstall }
   let current: Job | undefined
   const active = runningInstallation(ctx)
+  const versions = (signal?: AbortSignal) => checkUpdate?.versions
+    ? checkUpdate.versions({ signal })
+    : frameworkVersions(currentVersion, signal, updateFetch(fetch))
   const blocked = () => !!(current?.task.busy || current?.task.restart || current?.task.pendingReload)
 
   // Keep the deadline with the installation, independent of page mounts and browser clocks.
@@ -90,13 +94,13 @@ export function registerV2Install({
     if (!owner(req)) throw Error('需要 DSH 所有者权限')
     const mirrors = getConfig().github
     try {
-      const rows = await frameworkVersions(undefined, mirrors, currentVersion)
+      const rows = await versions()
       if (!rows.length) throw Error('没有可校验的 V2 发行包')
       return { ok: true, versions: rows.map((r) => r.version) }
     } catch (error) {
       return {
         ok: false,
-        message: '读取发行列表失败。' + redact(String(error.message)),
+        message: '读取 npm 历史版本失败。' + redact(String(error.message)),
         manualUrl: releaseLink(mirrors, currentVersion),
       }
     }
@@ -145,7 +149,7 @@ export function registerV2Install({
       throw Error('请停止开发实例，在主框架根目录运行 pnpm run upgrade。')
     const body = await http.readBody(req)
     if (body.confirm !== true || typeof body.version !== 'string') throw Error('请确认所选版本')
-    if (!sameFrameworkChannel(currentVersion, body.version))
+    if (!frameworkVersion(body.version) || !sameFrameworkChannel(currentVersion, body.version))
       throw Error('所选版本不属于当前可用的更新通道')
     const mismatch = checkUpdate?.runtimeMismatch?.()
     if (mismatch) throw Error(mismatch.message)
@@ -187,25 +191,20 @@ export function registerV2Install({
       let target
       if (v1) {
         target = { version: '' }
-      } else if ('commit' in body) {
-        if (!validCommit(body.commit) || !checkUpdate) throw Error('请确认开发版提交')
-        const result = await checkUpdate({ force: true, signal })
-        if (
-          result.channel !== 'development' ||
-          !result.ok ||
-          !(result.newer || result.switchable) ||
-          !result.download ||
-          result.commit !== body.commit ||
-          result.latest !== body.version
-        )
-          throw Error('开发版目标已变化或暂时不可用，请重新检查更新')
-        task.manualUrl = manualDownload(mirrors, result.download)
-        target = { ...result, version: result.latest, url: result.download }
+      } else if ('integrity' in body || 'commit' in body) {
+        // An update confirmation is pinned to the preview the user saw. A tag
+        // moving during confirmation must not silently change the installation.
+        const result = await checkUpdate?.({ force: true, signal })
+        if (!result?.ok || !result.newer || result.latest !== body.version ||
+            !result.integrity || result.integrity !== body.integrity ||
+            ('commit' in body && (!validCommit(body.commit) || result.commit !== body.commit)))
+          throw Error('npm 更新目标已变化或暂时不可用，请重新检查更新')
+        target = { version: body.version, url: npmArchive(body.version), integrity: result.integrity }
       } else {
-        target = (await frameworkVersions(signal, mirrors, currentVersion)).find((r) => r.version === body.version)
+        target = (await versions(signal)).find((row) => row.version === body.version)
       }
       signal.throwIfAborted()
-      if (!target) throw Error('目标版本缺少可校验的 V2 发行包，当前版本未修改')
+      if (!target) throw Error('npm 中没有可校验的目标版本，当前版本未修改')
       report({ phase: 'check' })
       const { restart, reason } = await installFramework(
         ctx,
@@ -218,8 +217,8 @@ export function registerV2Install({
                 mirrors,
                 target.version,
                 target.url,
-                target.size,
-                target.sha256,
+                undefined,
+                target.integrity,
                 report,
                 undefined,
                 signal,
@@ -228,6 +227,7 @@ export function registerV2Install({
         target.commit,
         {
           id: task.id,
+          npm: !v1,
           bind(cancel) {
             job.cancel = cancel
             task.cancellable = !!cancel && task.phase === 'install'

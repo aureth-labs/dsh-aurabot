@@ -77,7 +77,7 @@ async function consolePage(t, reply) {
     })
     const path = url.pathname.replace(/^\/aurabot\/api/, '') + url.search
     calls.push([request.method(), path])
-    return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(reply(path) ?? {}) })
+    return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(reply(path, request) ?? {}) })
   })
   await page.setViewport({ width: 1280, height: 860 })
   await page.goto('https://console.test/')
@@ -249,6 +249,39 @@ async function clickLabel(page, selector, label) {
   }, {}, handle)
   await handle.click()
 }
+
+test('概览和关于都显示 npm 标签，只在确认后提交已核实的精确版本与摘要', requirements, async t => {
+  const st = { version: '2.0.0-dive.21', config: { update: { channel: 'development' } } }
+  const latest = '2.0.0-echo.1'
+  const integrity = 'sha512-' + Buffer.alloc(64, 47).toString('base64')
+  const posts = []
+  const { page, show } = await consolePage(t, (path, request) => {
+    if (path.startsWith('/update/check')) return {
+      ok: true, current: st.version, newer: true, latest, tag: 'echo', provider: 'npm', integrity,
+      releases: 'https://www.npmjs.com/package/dsh-aurabot-qq/v/' + latest,
+    }
+    if (path === '/panel/v2/install' && request.method() === 'POST') {
+      posts.push(JSON.parse(request.postData()))
+      return { ok: true, task: { id: 'npm', version: latest, phase: 'done', restart: true } }
+    }
+    return { ok: true, task: null }
+  })
+  await show('UpdateNotes', { st, compact: true })
+  await page.waitForFunction(() => document.body.innerText.includes('有新版本'))
+  await clickLabel(page, 'button', '有新版本')
+  await page.waitForFunction(() => document.body.innerText.includes('npm / echo'))
+  await page.keyboard.press('Escape')
+  await show('Activity', { stats: {} })
+  await page.waitForSelector('.ab-activity-empty')
+  await show('UpdateNotes', { st })
+  await page.waitForFunction(() => document.body.innerText.includes('npm / echo'))
+  await clickLabel(page, 'button', '立即更新')
+  await page.waitForFunction(() => document.body.innerText.includes('独立的数据目录'))
+  assert.deepEqual(posts, [])
+  await clickLabel(page, 'button', '安装更新')
+  await page.waitForFunction(() => document.querySelector('.release-headline strong')?.innerText === '需要重启 DSH')
+  assert.deepEqual(posts, [{ version: latest, integrity, background: true, confirm: true }])
+})
 
 test('反复打开版本详情只发 GET，过期重载不会再次倒计时或显示最新，确认前不写盘', requirements, async t => {
   const st = { version: '2.0.0-dive.13', config: { update: { channel: 'development' } } }

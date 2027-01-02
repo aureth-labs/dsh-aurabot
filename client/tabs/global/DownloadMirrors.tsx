@@ -20,7 +20,7 @@ export function DownloadMirrors({ draft, setDraft }) {
     update({ custom: rows.map((row, i) => i === index ? { ...row, ...patch } : row) })
   return (
     <Card title="下载镜像" collapsible defaultOpen={false}>
-      <Row label="框架更新和内置协议端使用镜像" hint="插件下载共用下方线路，由所在分组的 Clash「GitHub 镜像加速」单独控制。">
+      <Row label="GitHub 下载和内置协议端使用镜像" hint="V2 框架更新使用 npm，不经过 GitHub 镜像。插件下载共用下方线路，由所在分组的 Clash「GitHub 镜像加速」单独控制。">
         <Switch on={options.proxyEnabled} onChange={proxyEnabled => update({ proxyEnabled })} />
       </Row>
       <div className="ab-flex ab-download-routes">

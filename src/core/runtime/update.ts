@@ -1,189 +1,64 @@
-import { developmentManifest, legacyManifest, releaseManifest, releaseRows, withFallback } from './update-index.ts'
-export { developmentManifest } from './update-index.ts'
-import { frameworkRepo as repo } from './release-assets.ts'
+import type { DownloadFetch } from '../net/github-download.ts'
+import { frameworkName, frameworkVersions, npmVersionPage, type NpmRelease } from './npm-framework.ts'
+import { compareVersions, isStableV2Tag } from './release-policy.ts'
 export { compareVersions } from './release-policy.ts'
-import { compareVersions, isStableV2Tag, sameFrameworkChannel, v2ReleaseKind } from './release-policy.ts'
-
-const VERSION = /^\d+\.\d+\.\d+(?:-[\da-z-]+(?:\.[\da-z-]+)*)?(?:\+[\da-z.-]+)?$/i
-
-const web = 'https://github.com/' + repo
-const api = 'https://api.github.com/repos/' + repo
-class InstallerUnavailable extends Error {}
 
 export const validCommit = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
 type Channel = 'development' | 'stable' | 'source'
 interface Options {
   pkg: { name: string; version: string }
   log?: { debug(...args: unknown[]): void }
-  fetchImpl?: typeof fetch
-  readJson?: (url: string, signal: AbortSignal) => Promise<unknown>
-  sourceHead?: (signal?: AbortSignal) => Promise<string>
+  fetchImpl?: DownloadFetch
   channel?: () => Channel
   commit?: string
 }
-interface Release {
-  ok: boolean
-  current: string
-  currentCommit: string
-  latest: string
-  newer: boolean
-  channel: Channel
-  message?: string
-  download?: string
-  releases?: string
-  commit?: string
-  size?: number
-  sha256?: string
-  changes?: string[]
-  count?: number
-  switchable?: boolean
-  restartRequired?: boolean
-}
+type Lookup = { force?: boolean; signal?: AbortSignal }
 
 export function createUpdateChecker({
-  pkg, log, sourceHead, readJson, fetchImpl = fetch, channel = () => 'development', commit = '',
+  pkg, log, fetchImpl = fetch, channel = () => 'development', commit = '',
 }: Options) {
   const currentCommit = validCommit(commit) ? commit : ''
-  const cache = new Map<Channel, { until: number; value: Promise<Release> }>()
-  async function lookup(mode: Channel, signal?: AbortSignal): Promise<Release> {
-    const result: Release = {
-      current: pkg.version, currentCommit, latest: '', newer: false, channel: mode, ok: true,
+  let cache: { until: number; rows: Promise<NpmRelease[]> } | undefined
+  async function versions({ force = false, signal }: Lookup = {}) {
+    if (pkg.name !== frameworkName) throw Error('框架包名与 npm 不匹配')
+    // A cancellable install always gets a fresh snapshot of its own. Page checks
+    // share one request even when the user switches between Overview and About.
+    if (signal) return frameworkVersions(pkg.version, signal, fetchImpl)
+    if (cache && (cache.until === Infinity || (!force && cache.until > Date.now()))) return cache.rows
+    const entry = { until: Infinity, rows: frameworkVersions(pkg.version, undefined, fetchImpl) }
+    cache = entry
+    try {
+      const rows = await entry.rows
+      entry.until = Date.now() + 5 * 60_000
+      return rows
+    } catch (error) {
+      entry.until = Date.now() + 15_000
+      throw error
     }
-    const read = async (url: string) => {
-      const timeout = signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000)
-      if (readJson) return readJson(url, timeout)
-      const response = await fetchImpl(url, {
-        signal: timeout, headers: { 'Cache-Control': 'no-cache', 'User-Agent': 'AuraBot-Update' },
-      })
-      if (!response.ok) throw Error('HTTP ' + response.status)
-      return response.json()
-    }
-    const compare = async (target: string, next: Release) => {
-      const range = currentCommit + '...' + target
-      const diff = await read(api + '/compare/' + range + '?per_page=10') as {
-        status: string; ahead_by: number; commits: { commit: { message: string } }[]
-      }
-      if (diff.status === 'behind') return { ...result, message: mode === 'source' ? '本地提交领先于 GitHub v2' : '本地提交领先于已验证的开发版' }
-      if (diff.status !== 'ahead' || !Number.isSafeInteger(diff.ahead_by) || diff.ahead_by < 1)
-        return { ...result, message: mode === 'source' ? '本地历史与 GitHub v2 已分叉，无法自动快进' : '无法确认提交先后，请在备份页选择发行版本' }
-      return {
-        ...next, newer: true, releases: web + '/compare/' + range, count: diff.ahead_by,
-        changes: (diff.commits || []).slice(0, 3).map((row) =>
-          String(row.commit?.message || '').split('\n')[0].slice(0, 120)).filter(Boolean),
-      }
+  }
+  async function check(options: Lookup = {}) {
+    const mode = channel()
+    const result = {
+      current: pkg.version, currentCommit, latest: '', newer: false, channel: mode, provider: 'npm', ok: true,
     }
     try {
-      if (mode === 'source') {
-        if (!currentCommit) return { ...result, ok: false, message: '无法读取本地提交，请检查 Git 和 v2 源码仓库' }
-        const sha = await sourceHead?.(signal)
-        if (!validCommit(sha)) throw Error('无效的 v2 分支提交')
-        result.commit = sha
-        if (sha === currentCommit) return { ...result, latest: pkg.version, message: '已是 GitHub v2 最新提交' }
-        try {
-          const manifest = await read('https://raw.githubusercontent.com/' + repo + '/' + sha + '/package.json') as typeof pkg
-          if (manifest.name === pkg.name && VERSION.test(manifest.version)) result.latest = manifest.version
-        } catch (error) {
-          signal?.throwIfAborted()
-          log?.debug('无法读取远端源码版本', String(error))
-        }
-        try {
-          return await compare(sha, { ...result, commit: sha })
-        } catch (error) {
-          signal?.throwIfAborted()
-          log?.debug('GitHub 提交比较失败', String(error))
-          return {
-            ...result, ok: false, commit: sha, releases: web + '/compare/' + currentCommit + '...' + sha,
-            message: 'GitHub v2 提交为 ' + sha.slice(0, 8) + '，暂时无法确认提交先后',
-          }
-        }
+      const rows = await versions(options)
+      const target = rows.find(row => row.tags.length && (mode !== 'stable' || isStableV2Tag('v' + row.version)))
+      if (!target && mode === 'stable') return { ...result, message: 'npm 暂无 V2 稳定版' }
+      if (!target) throw Error('npm 没有可用的 V2 发布标签')
+      const diff = compareVersions(target.version, pkg.version)
+      return {
+        ...result, latest: target.version, newer: diff > 0, tag: target.tags[0],
+        releases: npmVersionPage(target.version), integrity: target.integrity,
+        ...(diff < 0 && { message: '当前版本高于 npm 渠道版本 v' + target.version }),
       }
-      if (mode === 'stable') {
-        const rows = await withFallback(signal,
-          async () => releaseRows(await read(releaseManifest)),
-          () => withFallback(signal, async () => {
-            const releases = await read(api + '/releases?per_page=100')
-            if (!Array.isArray(releases)) throw Error('发行列表格式错误')
-            return releases
-          }, async () => releaseRows(await read(legacyManifest))),
-        )
-        const latest = rows
-          .filter((r) => !r.draft && !r.prerelease && isStableV2Tag(r.tag_name))
-          .map((r) => r.tag_name.slice(1)).sort(compareVersions).at(-1)
-        if (!latest) return { ...result, message: '暂无 V2 稳定版' }
-        return { ...result, latest, newer: compareVersions(latest, pkg.version) > 0, releases: web + '/releases/tag/v' + latest }
-      }
-      const snapshot = async (url: string) => {
-        const data = await read(url) as {
-          name: string; version: string; commit: string; size: number; sha256: string
-          installer?: { url: string; size: number; sha256: string }
-          history?: { sha: string; subject: string }[]
-        }
-        const { commit, version, size, sha256 } = data
-        if (data.name !== pkg.name || !validCommit(commit) || typeof version !== 'string' ||
-            !version.startsWith('2.') || !VERSION.test(version) || !sameFrameworkChannel(pkg.version, version) ||
-            !Number.isSafeInteger(size) || size < 1 || size > 128 * 1024 * 1024 ||
-            typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256))
-          throw Error('开发版清单格式错误')
-        const file = data.installer
-        const prefix = web + '/releases/download/'
-        if (!file || !Number.isSafeInteger(file.size) || file.size < 1 || file.size > 128 * 1024 * 1024 ||
-            typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256) ||
-            (file.url !== prefix + 'v' + version + '/aurabot-' + version + '.tgz' &&
-             file.url !== prefix + 'v2-development/aurabot-' + file.sha256 + '.tgz'))
-          throw new InstallerUnavailable('开发版预编译包尚未就绪或校验信息无效，请稍后重新检查')
-        return { ...data, installer: file }
-      }
-      const data = await withFallback(signal, () => snapshot(developmentManifest), () => snapshot(legacyManifest))
-      const { commit: target, version, installer } = data
-      result.latest = version
-      result.commit = target
-      const next = {
-        ...result, latest: version, commit: target, size: installer.size, sha256: installer.sha256,
-        download: installer.url,
-        releases: web + '/commit/' + target,
-      }
-      if (target === currentCommit) {
-        if (version !== pkg.version) return {
-          ...result, ok: false, currentCommit: '', restartRequired: true,
-          message: '当前运行 v' + pkg.version + '，提交 ' + target.slice(0, 8) + ' 对应 v' + version +
-            '。请完全退出 DSH（包括系统托盘）后重启，再核对版本。仅刷新页面不会重启后台。',
-        }
-        return { ...next, message: '已是最新开发版' }
-      }
-      const switchesPreview = v2ReleaseKind('v' + pkg.version) === 'canvas' && v2ReleaseKind('v' + version) === 'beta' &&
-        version.split('-')[0] === pkg.version.split('-')[0]
-      if (!switchesPreview && compareVersions(version, pkg.version) < 0)
-        return { ...result, message: '本地版本领先于已验证的开发版' }
-      if (!currentCommit)
-        return { ...next, switchable: true, message: '当前包没有提交标识，可手动切换至已验证的开发版' }
-      const range = currentCommit + '...' + target
-      const history = Array.isArray(data.history) ? data.history : []
-      const index = history.findIndex((row) => row?.sha === currentCommit)
-      if (history[0]?.sha === target && index > 0)
-        return {
-          ...next, newer: true, releases: web + '/compare/' + range, count: index,
-          changes: history.slice(0, Math.min(3, index)).map((row) =>
-            String(row?.subject || '').slice(0, 120)).filter(Boolean),
-        }
-      return await compare(target, next)
     } catch (error) {
-      signal?.throwIfAborted()
-      if (error instanceof InstallerUnavailable) return { ...result, ok: false, message: error.message }
-      log?.debug('GitHub 更新检查失败', String(error))
-      return { ...result, ok: false, message: '暂时无法检查更新，请检查 GitHub 连接后重试' }
+      options.signal?.throwIfAborted()
+      log?.debug('npm 更新检查失败', String(error))
+      return { ...result, ok: false, message: '暂时无法从 npm 获取 V2 版本，请检查网络后重试。' }
     }
   }
-  return async function check({ force = false, signal }: { force?: boolean; signal?: AbortSignal } = {}) {
-    const mode = channel()
-    if (signal) return lookup(mode, signal)
-    const old = cache.get(mode)
-    if (old && (old.until === Infinity || (!force && old.until > Date.now()))) return old.value
-    const entry = { until: Infinity, value: lookup(mode) }
-    cache.set(mode, entry)
-    const result = await entry.value
-    entry.until = Date.now() + (result.ok ? 30 * 60_000 : 60_000)
-    return result
-  }
+  return Object.assign(check, { versions })
 }
 
 export function changelogSection(text: string, version: string) {

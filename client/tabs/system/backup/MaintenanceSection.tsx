@@ -26,7 +26,7 @@ export function MaintenanceSection({ st, toast, reloadAccounts, dirty }) {
           <MaintenanceActions toast={toast} />
           <Card
             title="V2 框架版本"
-            desc="切换框架版本前请先备份。切换版本不会迁移数据，要恢复数据请使用上方的历史回滚。可从 GitHub Releases 选择可用版本。V2 正式版和 Candy 均保留，Beta 只保留最新版。重装不包含发版后的提交。要获取最新改动，请在「概览」检查开发版更新。"
+            desc="切换框架版本前请先备份。切换版本不会迁移数据，要恢复数据请使用上方的历史回滚。从 npm 选择已发布的 V2 历史版本，由 DSH 安装。切回旧版前请确认数据兼容性。"
           >
             <Btn onClick={() => setVersions(true)}>选择版本</Btn>
           </Card>

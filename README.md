@@ -8,11 +8,13 @@ AuraBot 是运行在 DeepSeek Harness 上的聊天机器人框架。你可以为
 
 ## 安装 AuraBot V2
 
-在 DeepSeek Harness 打开「插件 → 添加插件」，粘贴下面的地址，点击「安装」，完成后点击「立即启用」。
+在 DeepSeek Harness 打开「插件 → 添加插件」，输入下面的 npm 包名和标签，点击「安装」，完成后点击「立即启用」。
 
 ```text
-https://github.com/aureth-labs/dsh-aurabot/releases/download/v2-latest/aurabot.tgz
+dsh-aurabot-qq@dive
 ```
+
+V2 预览版使用独立的 npm 标签，`latest` 仍是 V1。安装后可在「概览」或「关于」检查更新，在「备份」切换已发布的 V2 版本。确认后由 DSH 管理安装。跨系列使用独立的数据目录，切换前请导出完整备份 ZIP，切换后按需导入。
 
 首次打开 AuraBot，先选择数据文件夹。可保留默认位置，或点击「我无法选择文件夹」输入宿主机上的绝对路径。Dive 会将配置、数据库和插件数据写入所选文件夹的 `dive` 子目录，再从 `DSH_HOME/plugins-data/aurabot` 检测 V1 数据，确认后才导入。
 
@@ -26,7 +28,7 @@ https://github.com/aureth-labs/dsh-aurabot/releases/download/v2-latest/aurabot.t
 
 | 命令 | 运行方式 |
 | --- | --- |
-| `pnpm dev` | 加载本地源码并热编译，按 Git 源码方式检查更新。 |
+| `pnpm dev` | 加载本地源码并热编译，面板显示 npm 发布版本，源码升级仍用 `pnpm run upgrade`。 |
 | `pnpm prod` | 同样热编译本地源码，按面板选择的通道检查更新，使用生产环境的安装流程。等价于 `pnpm dev --env=production`。 |
 | `pnpm start` | 启动 DSH 配置档中已安装的版本。 |
 

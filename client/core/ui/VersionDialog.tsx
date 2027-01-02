@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef } from './react.ts'
 import { DialogSurface } from '../../openaffectui/ui/Modal.tsx'
 import { get, post } from '../api/api.ts'
-import { FrameworkUpdate, ManualInstall, useFrameworkInstall } from './FrameworkUpdate.tsx'
+import { FrameworkUpdate, ManualInstall, useFrameworkInstall, versionDataNotice } from './FrameworkUpdate.tsx'
 import { Btn } from './ui.ts'
 import { VersionText } from './CountText.tsx'
 import { PluginRequirements } from './PluginRequirements.tsx'
-import { compareVersions } from '../../../src/core/runtime/update.ts'
+import { compareVersions } from '../../../src/core/runtime/release-policy.ts'
 export function VersionDialog({
   name,
   current,
@@ -134,11 +134,11 @@ export function VersionDialog({
       {onDependency && <PluginRequirements rows={plugin?.requirements} disabled={busy}
         search={query => { onClose(); onDependency(query) }} />}
       <p className="ab-muted">
-        {!plugin && current === target && !restart && '重新安装会覆盖为同版本的固定发行包，可能退回较早的提交。要获取最新修复，请在「概览」检查开发版更新。'}
+        {!plugin && current === target && !restart && '重新安装会覆盖为 npm 上同版本的发行包。未发布的本地改动将丢失。'}
         {plugin
           ? '社区插件未经人工审核。安装会覆盖本地文件，旧版本可能不兼容现有数据。'
-          : '仅支持 DSH 配置档安装。安装后可能需要完全退出并重启 DSH。历史版本可能无法读取新版数据。'}
-        请先备份。
+          : '由 DSH 在当前配置档中安装 npm 发行包。安装后可能需要重启 DSH。历史版本可能无法读取新版数据。'}
+        {(!plugin && versionDataNotice(current, target)) || '请先备份。'}
       </p>
       {warning && !restart && !update.busy && <p role="alert">{warning}<ManualInstall url={manualUrl} /></p>}
       {!plugin && <FrameworkUpdate update={update} />}

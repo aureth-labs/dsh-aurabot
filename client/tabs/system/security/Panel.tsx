@@ -80,12 +80,12 @@ function Security({ st, draft, setDraft, outboundSettings }) {
     <div className="ab-grid ab-security">
       <style>{styles}</style>
       <Card title="更新推送" desc={st?.sourceCheckout
-        ? '当前运行本地源码，检查更新时跟随 GitHub v2 分支。下方选择会保存，使用发布包时生效。'
-        : '可在运行概览或关于中检查更新，确认后才安装。可在备份页重装可用版本。'}>
+        ? '当前运行本地源码。概览和关于检查 npm 上的版本，源码升级仍使用 Git。下方选择在使用发行包时生效。'
+        : '概览和关于从 npm 检查 V2 版本，确认后由 DSH 安装。预览版可跨系列更新，稳定版不接收预览版本。'}>
         <Row label="更新通道">
           <Select
             value={draft.update?.channel || 'development'}
-            options={[{ value: 'development', label: '开发版' }, { value: 'stable', label: '稳定版' }]}
+            options={[{ value: 'development', label: '预览版（npm）' }, { value: 'stable', label: '稳定版（npm）' }]}
             onChange={(v) => setDraft(setPath(draft, 'update.channel', v))}
           />
         </Row>

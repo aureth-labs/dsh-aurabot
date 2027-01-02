@@ -1,9 +1,9 @@
 import { buildInfo } from '../../build-info.ts'
 import { installedFramework } from './v1-rollback.ts'
-import { updateTransport, updateJson } from '../../../../src/core/net/update-fetch.ts'
+import { updateTransport, updateFetch } from '../../../../src/core/net/update-fetch.ts'
 import { githubDownload } from '../../../../src/core/net/github-download.ts'
 import { createUpdateChecker, changelogSection } from '../../../../src/core/runtime/update.ts'
-import { checkoutCommit, installedCommit, latestCheckoutCommit } from '../../../../src/core/runtime/revision.ts'
+import { checkoutCommit, installedCommit } from '../../../../src/core/runtime/revision.ts'
 import { join } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import { openNativeFileDialog } from './schema-files.ts'
@@ -20,8 +20,7 @@ export function registerUpdateRoutes({ PKG, log, getConfig, http, ROOT, VERSION,
     source ? 'source' : getConfig().update?.channel === 'stable' ? 'stable' : 'development'
   const lookup = createUpdateChecker({
     pkg: PKG, log, commit, channel,
-    readJson: (url, signal) => updateJson(url, signal, getConfig().github),
-    sourceHead: (signal) => latestCheckoutCommit(ROOT, signal),
+    fetchImpl: updateFetch(fetch),
   })
   // Check disk even when the remote manifest is cached. No network is needed
   // to notice that the previous runtime is still serving the console.
@@ -42,7 +41,7 @@ export function registerUpdateRoutes({ PKG, log, getConfig, http, ROOT, VERSION,
     if (mismatch) return mismatch
     const result = await lookup(options)
     return runtimeMismatch() || result
-  }, { runtimeMismatch })
+  }, { runtimeMismatch, versions: lookup.versions })
   route('/update/check', (req) => check({ force: query(req).force === '1' }))
   route('/changelog', async () => {
     const file = join(ROOT, 'lib', 'release-notes.json')

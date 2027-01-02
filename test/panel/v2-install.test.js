@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { name, packument, registry } from '../helpers/npm-framework.js'
 import {
   existsSync,
   mkdirSync,
@@ -34,7 +34,8 @@ function setup(t, version = '2.0.0-beta.36', currentVersion = version) {
   t.after(() => cleanupDir(dir))
   const commit = 'a'.repeat(40)
   const payload = 'abcdefgh'
-  const sha256 = createHash('sha256').update(payload).digest('hex')
+  const listing = packument({ [version.split('-')[1]?.split('.')[0] || 'stable']: version }, [version], payload)
+  const { integrity, tarball } = listing.versions[version].dist
   const root = join(dir, 'profiles/desktop/node_modules/dsh-aurabot-qq')
   mkdirSync(join(root, 'dist'), { recursive: true })
   const write = (file, text) => writeFileSync(join(root, file), text)
@@ -70,32 +71,15 @@ function setup(t, version = '2.0.0-beta.36', currentVersion = version) {
       return () => delete controls[key]
     },
   }
-  const url =
-    'https://github.com/aureth-labs/dsh-aurabot/releases/download/v' +
-    version +
-    '/aurabot-' +
-    version +
-    '.tgz'
-  const listing = [
-    {
-      tag_name: 'v' + version,
-      assets: [
-        {
-          name: 'aurabot-' + version + '.tgz',
-          size: payload.length,
-          digest: 'sha256:' + sha256,
-          state: 'uploaded',
-          browser_download_url: url,
-        },
-      ],
-    },
-  ]
   const fetcher = { download: () => new Response(payload) }
-  t.mock.method(globalThis, 'fetch', async (address, init) =>
-    address.includes('https://api.github.com/') || address.endsWith('/v2/releases.json')
-      ? Response.json(listing)
-      : fetcher.download(init.signal),
-  )
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (address, init) => {
+    requests.push(address)
+    assert.equal(init.redirect, 'error')
+    if (address === registry) return Response.json(listing)
+    assert.equal(address, tarball)
+    return fetcher.download(init.signal)
+  })
   const mount = () => registerV2Install({
     currentVersion,
     http: {
@@ -113,10 +97,7 @@ function setup(t, version = '2.0.0-beta.36', currentVersion = version) {
       ok: true,
       newer: true,
       latest: version,
-      commit,
-      sha256,
-      size: 8,
-      download: url,
+      integrity,
     }),
   })
   const busy = mount()
@@ -142,9 +123,95 @@ function setup(t, version = '2.0.0-beta.36', currentVersion = version) {
   const finish = () => poll((t) => !t.busy)
   return {
     settings, dir, manager, controls, fetcher, call, start, poll, finish, commit, busy,
-    root, write, clients, version, apply, profile, ctx, reconnect,
+    root, write, clients, version, apply, profile, ctx, reconnect, integrity, listing, requests,
   }
 }
+
+test('升级与回退交给 DSH 安装精确 npm 版本，跨重载核对任务，忽略客户端传入的下载地址和包名', async t => {
+  const from = '2.0.0-dive.21'
+  const to = '2.0.0-echo.1'
+  const { manager, call, write, ctx, root, profile, requests, integrity } = setup(t, to, from)
+  let installed = from
+  const manifest = join(profile, 'package.json')
+  write('package.json', JSON.stringify({ name, version: from }))
+  writeFileSync(manifest, JSON.stringify({ dependencies: { [name]: 'file:old.tgz' } }))
+  manager.listBundles = () => [{ name, installed: true, availability: 'profile', version: installed }]
+  manager.installBundle = t.mock.fn((spec, options) => {
+    assert.equal(spec, name + '@' + to)
+    assert.deepEqual(options.expected, { name, version: to })
+    assert.equal(options.saveExact, true)
+    assert.ok(options.requestId)
+    installed = to
+    writeFileSync(manifest, JSON.stringify({ dependencies: { [name]: to } }))
+    write('package.json', JSON.stringify({ name, version: to }))
+    return { application: 'applied' }
+  })
+  for (const version of ['1.3.1', 'latest', '2.0.0-echo.01', 'other@2.0.0-echo.1', '2.0.0-echo.1 --force'])
+    await assert.rejects(call('install', { version, confirm: true }), /通道/)
+  await assert.rejects(call('install', { version: to, confirm: false }), /确认/)
+  assert.equal(manager.installBundle.mock.callCount(), 0)
+  const result = await call('install', { confirm: true, version: to, integrity, url: 'https://example.com/wrong', name: 'other' })
+  assert.equal(result.ok, true, result.message)
+  const task = (await call('install')).task
+  assert.equal(runningInstallation(ctx, root).id, task.id)
+  assert.equal(task.manualUrl, registry + '/-/dsh-aurabot-qq-' + to + '.tgz')
+  assert.equal(manager.installBundle.mock.callCount(), 1)
+  assert.equal(requests.length, 0, '精确安装不应再次下载压缩包')
+  writeFileSync(manifest, JSON.stringify({ dependencies: { [name]: from } }))
+  assert.equal(runningInstallation(ctx, root), undefined)
+})
+
+test('宿主热重载支持 registry 更新时委托 updateBundle，保留请求号且不二次安装', async t => {
+  const from = '2.0.0-dive.19'
+  const to = '2.0.0-dive.20'
+  const { ctx, manager, call, profile, root, clients, requests } = setup(t, to, from)
+  const get = ctx.get
+  ctx.get = key => key === 'hmr' ? {} : get(key)
+  manager.listBundles = () => [{ name, version: from, update: 'registry', availability: 'profile', installed: true }]
+  manager.updateBundle = t.mock.fn((pkg, version, { requestId }) => {
+    assert.equal(pkg, name)
+    assert.equal(version, to)
+    assert.ok(requestId)
+    writeFileSync(join(profile, 'package.json'), JSON.stringify({ dependencies: { [name]: to } }))
+    return { step: 'install', result: { application: 'applied' } }
+  })
+  const result = await call('install', { confirm: true, version: to })
+  assert.equal(result.ok, true, result.message)
+  assert.equal(manager.installBundle.mock.callCount(), 0)
+  assert.equal(manager.updateBundle.mock.calls[0].arguments[2].requestId, runningInstallation(ctx, root).id)
+  assert.equal(clients.rebuilt.mock.callCount(), 1)
+  assert.deepEqual(requests, [registry])
+})
+
+test('DSH 未固定所选 npm 版本时拒绝报告完成，失败保留诊断', async t => {
+  const from = '2.0.0-dive.21'
+  const to = '2.0.0-dive.19'
+  const { manager, call, root, ctx, clients, requests } = setup(t, to, from)
+  manager.listBundles = () => [{ name, installed: true, version: from, availability: 'profile' }]
+  manager.installBundle = t.mock.fn(() => ({ application: 'applied' }))
+  const result = await call('install', { confirm: true, version: to })
+  assert.equal(result.ok, false)
+  assert.match(result.message, /DSH.*锁定/)
+  assert.equal(manager.installBundle.mock.calls[0].arguments[0], name + '@' + to)
+  assert.equal(runningInstallation(ctx, root), undefined)
+  assert.equal(clients.rebuilt.mock.callCount(), 0)
+  assert.deepEqual(requests, [registry])
+})
+
+test('热重载宿主回退或迁移时不卸载当前插件，npm 归档必须通过 SHA-512，失败不写入宿主', async t => {
+  const { ctx, manager, call, version, requests, fetcher } = setup(t, '2.0.0-dive.19')
+  const get = ctx.get
+  ctx.get = key => key === 'hmr' ? {} : get(key)
+  manager.listBundles = () => [{ name, installed: true, version: '2.0.0-dive.20', availability: 'profile', update: 'registry' }]
+  manager.updateBundle = t.mock.fn()
+  fetcher.download = () => new Response('bad-data')
+  const result = await call('install', { confirm: true, version })
+  assert.equal(result.ok, false)
+  assert.match(result.message, /校验失败/)
+  assert.equal(manager.installBundle.mock.callCount(), 0)
+  assert.equal(manager.updateBundle.mock.callCount(), 0)
+  assert.deepEqual(requests, [registry, registry + '/-/dsh-aurabot-qq-' + version + '.tgz'])
+})
 
 test('开发模式要求源码升级，生产预览走安装流程并提示重启加载配置档', async t => {
   const { start, finish, manager } = setup(t)
@@ -166,8 +233,8 @@ test('开发模式要求源码升级，生产预览走安装流程并提示重�
   assert.match(task.message, /pnpm start/)
 })
 
-test('开发版多线路下载展示真实字节，禁止访客和旧任务取消，取消后没有缓存和安装', async (t) => {
-  const { settings, dir, manager, fetcher, call, start, poll, finish, commit, busy } = setup(t)
+test('npm 归档下载展示真实字节，不走 GitHub 镜像，禁止访客和旧任务取消，取消后没有缓存和安装', async (t) => {
+  const { settings, dir, manager, fetcher, call, start, poll, finish, requests, busy } = setup(t)
   Object.assign(settings, { proxyEnabled: true, proxies: ['hk', 'edgeone'] })
   const signals = []
   fetcher.download = (signal) =>
@@ -179,12 +246,14 @@ test('开发版多线路下载展示真实字节，禁止访客和旧任务取�
           signal.addEventListener('abort', () => controller.error(signal.reason), { once: true })
         },
       }),
+      { headers: { 'content-length': '8' } },
     )
-  const { task } = await start({ commit })
+  const { task } = await start()
   const status = await poll((t) => t.received === 4)
   assert.equal(status.total, 8)
   assert.equal(status.cancellable, true)
-  assert.equal(signals.length, 2)
+  assert.equal(signals.length, 1)
+  assert.deepEqual(requests, [registry, registry + '/-/dsh-aurabot-qq-2.0.0-beta.36.tgz'])
   await assert.rejects(start(), /任务/)
   await assert.rejects(call('install', null, false), /所有者/)
   await assert.rejects(call('cancel', { id: task.id }, false), /所有者/)
@@ -571,15 +640,18 @@ for (const current of ['2.0.0-canvas.1', '2.0.0-canvas.2', '2.0.0-dive.1']) {
   })
 }
 
-test('Beta 经开发版提交复核后可升级 Canvas，手动安装也需真实发行包', async t => {
-  const { start, finish, manager, commit, write } = setup(t, '2.0.0-canvas.6', '2.0.0-beta.67')
+test('Beta 经 npm 完整性复核后可升级 Canvas，手动安装也需真实发行包', async t => {
+  const { start, finish, manager, commit, integrity, write } = setup(t, '2.0.0-canvas.6', '2.0.0-beta.67')
   write('lib/revision.txt', commit)
-  await start({ version: '2.0.0-canvas.7', commit })
+  await start({ version: '2.0.0-canvas.7', integrity })
   assert.equal((await finish()).phase, 'failed')
   await start({ version: '2.0.0-canvas.7' })
   assert.equal((await finish()).phase, 'failed')
   assert.equal(manager.installBundle.mock.callCount(), 0)
-  await start({ commit })
+  await start({ integrity: integrity + 'wrong' })
+  assert.equal((await finish()).phase, 'failed')
+  assert.equal(manager.installBundle.mock.callCount(), 0)
+  await start({ integrity })
   const task = await finish()
   assert.equal(task.phase, 'done', task.message)
   assert.equal(manager.installBundle.mock.callCount(), 1)

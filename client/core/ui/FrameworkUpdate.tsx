@@ -1,9 +1,20 @@
+import { v2ReleaseKind } from '../../../src/core/runtime/release-policy.ts'
 import { FlowNumber, VersionText } from './CountText.tsx'
 import React, { useEffect, useRef, useState } from './react.ts'
 import { panelGet, post } from '../api/api.ts'
 import { Btn } from './ui.ts'
 import { copy } from './format.ts'
 import { Meter } from '../../openaffectui/ui/Meter.tsx'
+
+export function versionDataNotice(from: string, to: string) {
+  if (!from || !to) return ''
+  const series = (v: string) => {
+    const kind = v2ReleaseKind('v' + v.split('+')[0])
+    return kind === 'candy' ? 'stable' : kind
+  }
+  return series(from) === series(to) ? '' :
+    '跨系列安装会切换到独立的数据目录，原数据保留。请先在「备份」导出完整 ZIP，切换后按需导入。'
+}
 
 export function SourceUpgrade({ toast }) {
   const command = 'pnpm run upgrade'
@@ -168,7 +179,7 @@ export function useFrameworkInstall(enabled = true) {
     }
   }, [id])
 
-  async function start(version: string, commit?: string) {
+  async function start(version: string, commit?: string, integrity?: string) {
     started.current = true
     setNotice('')
     setTask({ version, phase: 'resolve', busy: true, startedAt: Date.now() })
@@ -177,6 +188,7 @@ export function useFrameworkInstall(enabled = true) {
       confirm: true,
       background: true,
       ...(commit && { commit }),
+      ...(integrity && { integrity }),
     })
     setTask(progress(r.task) || { phase: r.ok ? 'done' : 'failed', message: r.message })
   }
@@ -191,10 +203,11 @@ function size(n: number) {
 export function ManualInstall({ url }) {
   if (!url) return null
   const file = url.split('/').pop()
+  const npm = url.startsWith('https://registry.npmjs.org/dsh-aurabot-qq/-/')
   return (
     <span className="ab-manual-install">
       <a href={url} target="_blank" rel="noopener noreferrer">
-        手动下载 {file}
+        {npm ? '从 npm 下载 ' : '手动下载 '}{file}
       </a>{' '}
       备份后，在 DSH「插件」中选择下载的压缩包安装，再到概览核对版本。
     </span>

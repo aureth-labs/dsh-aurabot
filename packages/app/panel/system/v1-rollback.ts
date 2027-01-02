@@ -20,12 +20,14 @@ import { mirrorsFor, proxyOptions } from '../../../../src/core/config/github-mir
 import { compareVersions } from '../../../../src/core/runtime/update.ts'
 import { installedCommit } from '../../../../src/core/runtime/revision.ts'
 import { githubDownload } from '../../../../src/core/net/github-download.ts'
-import { updateTransport, updateProxy } from '../../../../src/core/net/update-fetch.ts'
+import { updateTransport, updateProxy, updateFetch } from '../../../../src/core/net/update-fetch.ts'
+import { frameworkVersion, npmArchive } from '../../../../src/core/runtime/npm-framework.ts'
+import { installRegistry, npmInstallMode, profileDependency, registryTask } from './npm-install.ts'
 import { installError } from './install-error.ts'
 
 export class InstallCancelled extends Error {}
 export type CancelInstall = () => Promise<{ status: string }>
-type InstallControl = { id: string; bind: (cancel?: CancelInstall) => void }
+type InstallControl = { id: string; npm?: boolean; bind: (cancel?: CancelInstall) => void }
 
 const name = 'dsh-aurabot-qq'
 const repo = 'aureth-labs/dsh-aurabot'
@@ -153,16 +155,21 @@ export async function downloadVerified(
   version,
   url,
   total,
-  sha256,
+  checksum: string,
   report,
   wait = delay,
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted()
   const cache = join(dshHome(), 'cache', 'aurabot')
-  const file = join(cache, 'aurabot-' + version + '-' + sha256 + '.tgz')
-  const valid = (buf) =>
-    buf.length === total && createHash('sha256').update(buf).digest('hex') === sha256
+  const npm = checksum.startsWith('sha512-')
+  if (npm && (url !== npmArchive(version) || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(checksum)))
+    throw Error('npm 包地址或校验值无效')
+  const digest = npm ? Buffer.from(checksum.slice(7), 'base64').toString('hex') : checksum
+  const file = join(cache, 'aurabot-' + version + '-' + digest + '.tgz')
+  const max = 128 * 1024 * 1024
+  const valid = (buf) => buf.length > 0 && buf.length <= max && (npm || buf.length === total) &&
+    createHash(npm ? 'sha512' : 'sha256').update(buf).digest('hex') === digest
   if (existsSync(file) && valid(readFileSync(file))) return { file, version }
   const archive = await retry(
     async () => {
@@ -184,36 +191,38 @@ export async function downloadVerified(
       )
       const transfer = signal ? AbortSignal.any([signal, idle.signal]) : idle.signal
       try {
-        return await githubDownload(
-          updateTransport(mirrors),
-          url,
-          { signal: transfer },
-          async (response) => {
-            if (!response.ok || !response.body) throw Error('HTTP ' + response.status)
-            streams.set(response, 0)
-            try {
-              const chunks = []
-              let bytes = 0
-              for await (const chunk of response.body) {
-                transfer.throwIfAborted()
-                bytes += chunk.length
-                if (bytes > total) throw Error('安装包大小异常')
-                chunks.push(chunk)
-                if (signal && !finished) timer.refresh()
-                streams.set(response, bytes)
-                progress()
-              }
-              if (bytes < total) throw Error('安装包下载中断')
-              const buf = Buffer.concat(chunks)
-              if (!valid(buf)) throw Error('安装包校验失败')
-              finished = true
-              return buf
-            } finally {
-              streams.delete(response)
-              if (!transfer.aborted) progress()
+        const consume = async (response: Response) => {
+          if (!response.ok || !response.body) throw Error('HTTP ' + response.status)
+          if (npm) {
+            const length = Number(response.headers.get('content-length'))
+            total = Number.isSafeInteger(length) && length > 0 ? length : undefined
+            if (total > max) throw Error('安装包大小异常')
+          }
+          streams.set(response, 0)
+          try {
+            const chunks = []
+            let bytes = 0
+            for await (const chunk of response.body) {
+              transfer.throwIfAborted()
+              bytes += chunk.length
+              if (bytes > (total || max)) throw Error('安装包大小异常')
+              chunks.push(chunk)
+              if (signal && !finished) timer.refresh()
+              streams.set(response, bytes)
+              progress()
             }
-          },
-        )
+            if (total && bytes < total) throw Error('安装包下载中断')
+            const buf = Buffer.concat(chunks)
+            if (!valid(buf)) throw Error('安装包校验失败')
+            finished = true
+            return buf
+          } finally {
+            streams.delete(response)
+            if (!transfer.aborted) progress()
+          }
+        }
+        if (npm) return await consume(await updateFetch(fetch)(url, { signal: transfer, redirect: 'error' }))
+        return await githubDownload(updateTransport(mirrors), url, { signal: transfer }, consume)
       } finally {
         finished = true
         clearTimeout(timer)
@@ -230,8 +239,7 @@ export async function downloadVerified(
 }
 
 function localBundle(profileDir: string) {
-  const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'))
-  const spec = manifest.dependencies?.[name]
+  const spec = profileDependency(profileDir)
   return typeof spec === 'string' && spec.startsWith('file:')
     ? resolve(profileDir, spec.slice(5))
     : ''
@@ -252,7 +260,8 @@ export function installedFramework(ctx, root = ROOT) {
     if (profile) {
       const dir = profileDirectory(ctx)
       const file = localBundle(dir)
-      if (dirname(file) === join(dir, '.aurabot-install') && installationFile.test(basename(file)))
+      if (frameworkVersion(profileDependency(dir)) ||
+          (dirname(file) === join(dir, '.aurabot-install') && installationFile.test(basename(file))))
         root = join(dir, 'node_modules', name)
     }
   } catch { /* An unmanaged source checkout has no profile manifest. */ }
@@ -267,15 +276,13 @@ export function runningInstallation(ctx, root = ROOT) {
   try {
     const profile = profileDirectory(ctx)
     const file = localBundle(profile)
-    if (dirname(file) !== join(profile, '.aurabot-install')) return
-    const id = installationFile.exec(basename(file))?.[1]
-    if (
-      !id ||
-      realpathSync.native(join(profile, 'node_modules', name)) !== realpathSync.native(root)
-    )
-      return
+    if (realpathSync.native(join(profile, 'node_modules', name)) !== realpathSync.native(root)) return
     const disk = installedFramework(undefined, root)
-    if (disk) return { id, ...disk }
+    if (!disk) return
+    const id = dirname(file) === join(profile, '.aurabot-install')
+      ? installationFile.exec(basename(file))?.[1]
+      : registryTask(profile, disk.version)
+    if (id) return { id, ...disk }
   } catch {
     return
   }
@@ -361,7 +368,10 @@ export async function installFramework(
   )
     throw Error('无法确认当前 DSH 安装位置，请在原配置档中通过 DSH 插件管理手动安装。')
 
-  const { file, version } = await prepare(mirrors, report)
+  const mode = control?.npm ? npmInstallMode(installed, targetV2, manager, useCli, !!hmr) : 'archive'
+  const { file, version } = mode === 'archive'
+    ? await prepare(mirrors, report)
+    : { file: '', version: targetV2 }
   if (targetV2 ? version !== targetV2 || !version.startsWith('2.') : !supported(version))
     throw Error('无效的安装目标版本')
   let reason = ''
@@ -378,7 +388,14 @@ export async function installFramework(
           })
         try {
           if (canStop) control.bind(() => manager.cancelInstall(requestId))
+          if (mode === 'update') {
+            const update = await manager.updateBundle(name, version, { requestId })
+            if (update?.restore && !['applied', 'restart-required'].includes(update.restore.application))
+              throw Error('DSH 更新失败，原版本也未能恢复。请在插件管理中重新安装。' + installError(update.restore))
+            return update?.result
+          }
           return await manager.installBundle(file, {
+            ...(mode === 'install' && { saveExact: true }),
             enabled: true,
             expected: { name, version },
             ...(requestId && { requestId }),
@@ -399,7 +416,7 @@ export async function installFramework(
       () =>
         promisify(execFile)(
           process.execPath,
-          [bin, 'plugin', '--profile', profile, 'add', file, '--ignore-scripts'],
+          [bin, 'plugin', '--profile', profile, 'add', file, '--ignore-scripts', ...(mode === 'install' ? ['--save-exact'] : [])],
           {
             windowsHide: true,
             timeout: 180000,
@@ -419,7 +436,9 @@ export async function installFramework(
     )
     return false
   }
-  let restart = await installFresh(profileDir, dir, file, install, control?.id)
+  let restart = mode === 'archive'
+    ? await installFresh(profileDir, dir, file, install, control?.id)
+    : await installRegistry(profileDir, version, control.id, install)
   report({ phase: 'verify' })
   const root = realpathSync.native(dir)
   const actual = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
