@@ -88,6 +88,8 @@ function makePurpose(hub, overrides = {}) {
     ...overrides,
   }
   const nudges = []
+  // 读取不会更新记忆时间。否则跨毫秒读取会把「刚刚」变成「马上」，改变打分输入。
+  const memoryAt = Date.now()
 
   const use = (id) => (overrides.modules && overrides.modules[id]) || null
   const p = createPurpose({
@@ -103,7 +105,7 @@ function makePurpose(hub, overrides = {}) {
           id: m.id || 'm1',
           text: m.text,
           importance: m.importance ?? 0.8,
-          at: Date.now(),
+          at: m.at ?? memoryAt,
         })),
     }),
     personaText: () => overrides.persona || '',

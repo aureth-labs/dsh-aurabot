@@ -323,10 +323,11 @@ export function registerEmotionTests({ MIN, OWNER, makePurpose, stateFile, makeH
         return '好呀，我也想玩！\n【目的】想一起玩\n【需求】玩\n【状态】完成'
       },
     })
+    const now = Date.now()
     const { p, cfg } = makePurpose(hub, {
       memories: [
-        { id: 'mm1', text: '主人在玩星穹列车', importance: 0.8 },
-        { id: 'mm2', text: '主人喜欢研究各种原理', importance: 0.8 },
+        { id: 'mm2', text: '主人喜欢研究各种原理', importance: 0.8, at: now - 5 * MIN },
+        { id: 'mm1', text: '主人在玩星穹列车', importance: 0.8, at: now - 2 * MIN },
       ],
       ext: {
         purpose: {
@@ -343,13 +344,15 @@ export function registerEmotionTests({ MIN, OWNER, makePurpose, stateFile, makeH
     assert.ok(scored.prompt.includes('只输出一个 JSON 数组'), '打分提示词要求 JSON 数组')
     const items = pv.materials
     assert.ok(items.length >= 2, '素材已就位')
+    assert.deepEqual(items.filter(m => m.kind === 'memory').map(m => m.text),
+      ['主人在玩星穹列车', '主人喜欢研究各种原理'], '按记忆时间排序，不能使用读取顺序')
     const hit = items.filter((m) => m.scoredEmotion).length
     assert.ok(hit >= 2, `模型判的情绪回写进素材（命中 ${hit}）`)
-    assert.equal(parallel.materials.filter((m) => m.scoredEmotion).length, hit)
+    assert.deepEqual(parallel.materials, items, '并发预览中每条素材与对应情绪都一致')
     await p.preview()
     const calls = () => hub.turns.filter((t) => t.name === 'purpose-score').length
     assert.equal(calls(), 1, '同一段经历并发预览时只推理一次')
-    cfg.memories[0].text = '今天改玩拼图了'
+    cfg.memories[1].text = '今天改玩拼图了'
     await p.preview()
     assert.equal(calls(), 2, '修改记忆后重新判断话题')
     cfg.ext.purpose.scoringModel.model = 'deepseek-reasoner'
