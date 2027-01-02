@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { channel } from 'node:diagnostics_channel'
+import { fetch as undiciFetch } from 'undici'
 import { modelProxy, providerFetch, sessionStreamProxy } from '../../src/core/llm/usage/proxy.ts'
 import { RequestLog } from '../../src/core/llm/usage/request-log.ts'
 import { installRequestLog } from '../../src/core/llm/usage/request-trace.ts'
@@ -257,4 +259,38 @@ test('只返回总量时保留未知的输入输出，分开返回缓存时不�
     [12, 3, 4, 2, 14])
   assert.deepEqual(await report({ prompt_tokens: 15, prompt_cache_hit_tokens: 6, completion_tokens: 9 }),
     [15, 6, undefined, 9, 24])
+})
+
+test('内置 fetch 和独立 Undici 的分块正文各记一次，发送后恢复请求回调', async t => {
+  const sent = []
+  const create = channel('undici:request:create')
+  const observe = ({ request }) => sent.push({ request, original: request.onBodySent })
+  create.subscribe(observe)
+  t.after(() => create.unsubscribe(observe))
+  const { log, received, url } = await fixture(t)
+  for (const transport of [globalThis.fetch, undiciFetch]) {
+    const body = { ...payload, seq: received.length }
+    const raw = Buffer.from(JSON.stringify(body))
+    // Split inside a UTF-8 character, so decoding each chunk separately would corrupt the body.
+    const split = raw.indexOf('代理') + 1
+    assert.ok(split > 1)
+    async function* parts() {
+      yield raw.subarray(0, split)
+      yield raw.subarray(split, split + 2)
+      yield raw.subarray(split + 2)
+    }
+    const api = providerFetch(meta, transport)
+    const response = await api(url, {
+      method: 'POST', duplex: 'half', body: parts(), headers: { 'content-type': 'application/json' },
+    })
+    await response.json()
+    assert.deepEqual(received.at(-1), body)
+    const row = log.list().rows[0]
+    assert.equal(row.source, 'http')
+    assert.equal(row.bytes, raw.length)
+    assert.deepEqual(log.detail(row.id).body, body)
+    assert.equal(sent.at(-1).request.onBodySent, sent.at(-1).original)
+  }
+  assert.equal(sent.length, 2)
+  assert.equal(log.list().rows.length, 2)
 })

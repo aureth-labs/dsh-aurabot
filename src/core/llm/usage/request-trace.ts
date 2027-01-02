@@ -125,7 +125,35 @@ class Trace {
   }
 }
 
-type Outgoing = { trace: Trace; at: number; bytes: number; chunks: Buffer[]; id?: string }
+type Outgoing = {
+  trace: Trace; at: number; bytes: number; chunks: Buffer[]; id?: string
+  detach?: () => void
+}
+
+function collect(item: Outgoing, chunk: Uint8Array | string) {
+  if (item.trace.ended || item.trace.token !== item.trace.log.token()) return
+  item.bytes += Buffer.byteLength(chunk)
+  if (item.bytes <= MAX_BYTES) item.chunks.push(Buffer.from(chunk))
+  else item.chunks.length = 0
+}
+
+// Node 22 ships Undici 6, which calls onBodySent but does not publish bodyChunkSent.
+// Observe only this request after the socket write. Never consume its body iterator.
+function observeLegacyBody(request, item: Outgoing) {
+  if (!process.versions.undici?.startsWith('6.') || typeof request.onBodySent !== 'function') return
+  const original = request.onBodySent
+  const own = Object.hasOwn(request, 'onBodySent')
+  function onBodySent(this: unknown, ...args: any[]) {
+    optional(() => collect(item, args[0]))
+    return Reflect.apply(original, this, args)
+  }
+  request.onBodySent = onBodySent
+  item.detach = () => {
+    if (request.onBodySent !== onBodySent) return
+    if (own) request.onBodySent = original
+    else delete request.onBodySent
+  }
+}
 
 // Only POSTs inside an AuraBot model invocation can be collected. Never save URLs or headers.
 export function installRequestLog(log: RequestLog, enabled = () => true) {
@@ -143,17 +171,18 @@ export function installRequestLog(log: RequestLog, enabled = () => true) {
     const trace = scope.getStore()
     if (trace?.log !== log || trace.ended || request.method !== 'POST') return
     if (/\/(?:oauth2?|auth|token|login|refresh)(?:[/?]|$)/i.test(request.path)) return
-    pending.set(request, { trace, at: Date.now(), bytes: 0, chunks: [] })
+    const item: Outgoing = { trace, at: Date.now(), bytes: 0, chunks: [] }
+    pending.set(request, item)
+    observeLegacyBody(request, item)
   })
   listen('bodyChunkSent', ({ request, chunk }) => {
     const item = pending.get(request)
-    if (!item || item.trace.ended) return
-    item.bytes += Buffer.byteLength(chunk)
-    if (item.bytes <= MAX_BYTES) item.chunks.push(Buffer.from(chunk))
-    else item.chunks.length = 0
+    // A newer standalone Undici can publish this event on a Node 22 host too.
+    if (item && !item.detach) collect(item, chunk)
   })
   listen('bodySent', ({ request }) => {
     const item = pending.get(request)
+    item?.detach?.()
     if (!item || item.trace.ended || !item.bytes) return
     const { trace, bytes, at } = item
     const parts = item.chunks
@@ -173,10 +202,14 @@ export function installRequestLog(log: RequestLog, enabled = () => true) {
   })
   listen('error', ({ request, error }) => {
     const item = pending.get(request)
+    item?.detach?.()
     if (item?.id && item.id === item.trace.id) item.trace.error = failure(error)
     pending.delete(request)
   })
-  listen('trailers', ({ request }) => pending.delete(request))
+  listen('trailers', ({ request }) => {
+    pending.get(request)?.detach?.()
+    pending.delete(request)
+  })
   return () => {
     if (active === binding) active = undefined
     for (const dispose of disposers) dispose()
