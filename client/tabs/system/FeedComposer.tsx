@@ -6,9 +6,11 @@ import { Button } from '../../openaffectui/ui/Button.tsx'
 import { post } from '../../core/api/api.ts'
 import { upload } from '../overview/CompanionMedia.tsx'
 import type { FeedBot, FeedRoom } from './feed-model.ts'
+import type { FeedMessage } from '../../../src/types/core/feed-message.ts'
 
-export function FeedComposer({ bot, room, epoch, onSent }: {
+export function FeedComposer({ bot, room, epoch, onSent, quote, clearQuote }: {
   bot: FeedBot; room: FeedRoom; epoch: string; onSent: () => void
+  quote: FeedMessage | null; clearQuote: (seq: number) => void
 }) {
   const [text, setText] = useState('')
   const [files, setFiles] = useState([] as File[])
@@ -20,6 +22,9 @@ export function FeedComposer({ bot, room, epoch, onSent }: {
   const pending = useRef(false)
   const sequence = useRef(0)
   const disabled = busy || !bot.online
+  useEffect(() => {
+    if (quote && !disabled) field.current?.focus()
+  }, [quote, disabled])
   useEffect(() => {
     active.current = true
     return () => { active.current = false }
@@ -35,11 +40,12 @@ export function FeedComposer({ bot, room, epoch, onSent }: {
       const data = await Promise.all(files.map(upload))
       if (!active.current) return
       const result = await post('/panel/messages/send',
-        { epoch, seq: room.last.seq, room: room.id, text, files: data }, AbortSignal.timeout(65000))
+        { epoch, seq: room.last.seq, room: room.id, text, files: data, quoteSeq: quote?.seq }, AbortSignal.timeout(65000))
       if (!active.current) return
       if (!result?.ok) return setError(result?.message || '发送失败，请核对群内记录')
       setText('')
       setFiles([])
+      if (quote) clearQuote(quote.seq)
       onSent()
       requestAnimationFrame(() => field.current?.focus())
     } catch {
@@ -62,6 +68,11 @@ export function FeedComposer({ bot, room, epoch, onSent }: {
     add(Array.from(e.clipboardData.files))
   }}>
     {error && <small role="alert">{error}</small>}
+    {quote && <div className="feed-reply" role="group" aria-label="正在引用">
+      <span title={quote.text}><b>{quote.outgoing ? bot.name : quote.sender}</b> {quote.text}</span>
+      <Button variant="plain" type="button" aria-label="取消引用" disabled={busy}
+        onClick={() => clearQuote(quote.seq)}>×</Button>
+    </div>}
     {!!files.length && <div className="companion-files">{files.map((f, i) =>
       <Button variant="plain" type="button" key={i} disabled={busy} aria-label={'移除附件 ' + f.name}
         onClick={() => setFiles(files.filter((_, n) => n !== i))}>{f.name} ×</Button>)}</div>}

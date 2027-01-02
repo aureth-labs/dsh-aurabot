@@ -216,7 +216,7 @@ test('人格、记忆、脚本或同名作品内容变化时必须重新确认�
 test('备份路径是链接时停止，导入和回退互斥，回退只安装服务端确认的 V1', async (t) => {
   const { root, put, preview, run, app, progress } = fixture(t)
   put('personas/test.md', '测试')
-  symlinkSync(join(root, 'echo'), join(root, 'v1-backups'), 'junction')
+  symlinkSync(join(root, 'v2/external'), join(root, 'v1-backups'), 'junction')
   const p = await preview()
   await assert.rejects(run(p, { include: ['card:test'], backup: true }), /备份目录/)
   assert.equal(readPersona('test'), null)

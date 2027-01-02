@@ -68,7 +68,12 @@ export function createMessageFeed(ffmpegPath?: () => string) {
         userId: clean(outgoing ? bot.selfId : msg.userId, 512),
       }
       if (!outgoing) beginReceipt(msg, row)
-      try { details.set(row, elementSnapshot(msg)) } catch {}
+      try {
+        const detail = elementSnapshot(msg)
+        if (row.type === 'group' && detail.messageId.trim() && detail.messageId === String(msg.messageId) &&
+            !/[\x00-\x1f]/.test(detail.messageId)) row.quotable = true
+        details.set(row, detail)
+      } catch {}
       rows.push(row)
       seq = row.seq
       keys.push(key)
@@ -123,7 +128,7 @@ export function registerMessageFeed(
   resolve: ResolveBot = () => undefined,
   liveWork: () => any[] = () => [],
 ) {
-  registerFeedActions(http, ctx, feed.locate, resolve)
+  registerFeedActions(http, ctx, feed.locate, resolve, row => feed.elements(row)?.messageId)
   http.route('/panel/messages/elements', (req, res) => {
     if (!isHostOwner(ctx, req)) {
       res.statusCode = 403

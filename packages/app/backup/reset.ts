@@ -130,6 +130,7 @@ export function applyPendingReset() {
       if (
         [
           BACKUP_DIR_NAME,
+          ...runtimeFiles,
           marker,
           relativeConfig.split('/')[0],
           'dev-build.pid',
@@ -145,8 +146,7 @@ export function applyPendingReset() {
       recursive: relativeConfig.includes('/'),
       force: true,
     })
-    // Preserve an empty layout after an explicit reset. An empty Echo root
-    // would be treated as a first install and inherit Dive again on restart.
+    // Do not import any previous profiles after an explicit reset.
     if (relativeConfig === 'config/global.json' || request.purging)
       mkdirSync(join(root, 'config'), { mode: 0o700 })
     unlinkSync(join(root, marker))

@@ -65,7 +65,11 @@
 .ab-route-rail .ab-runtime {position: static;inset: auto;margin-top: auto;display: grid;place-items: center}
 .ab-route-rail:has(.ab-runtime) button[data-rail=logs] {margin-top: 0}
 .ab-root .ab-route-rail .ab-runtime>button {display: flex;align-items: center;justify-content: center;gap: 4px;color: var(--ab-sub);background: var(--ab-card-2);border: 1px solid var(--ab-hair);padding: 0;min-height: 34px}
-.ab-runtime-pop[popover] {position: fixed;inset: auto;margin: 0;width: min(280px,85vw);max-height: min(60dvh,440px);color: var(--ab-ink);overflow: auto}
+.ab-runtime-pop[popover] {position: fixed;inset: auto;margin: 0;width: max-content;min-width: min(22em,100vw - 16px);max-width: min(30em,100vw - 16px);max-height: min(60dvh,440px);color: var(--ab-ink);overflow: auto}
+.ab-runtime-pop[popover] dl {grid-template-columns: minmax(0,1fr)}
+.ab-runtime-pop dl>div {display: flex;flex-wrap: wrap;align-items: baseline;gap: 2px 1em}
+.ab-runtime-pop dl dt {white-space: nowrap}
+.ab-runtime-pop dl dd {margin-left: auto;word-break: keep-all;overflow-wrap: normal;font-variant-numeric: tabular-nums}
 .ab-media-nav {margin-top: 6px;border-inline-start: 1px solid var(--ab-hair);padding-inline-start: 8px}
 .ab-media-nav h3 {font-size: 12px;font-weight: 600;color: var(--ab-sub);margin: 8px}
 .ab-root .ab-sticker-preferences>.ab-row:has(.ab-choices) {display: grid;grid-template-columns: minmax(0,1fr);gap: 8px;align-items: start}

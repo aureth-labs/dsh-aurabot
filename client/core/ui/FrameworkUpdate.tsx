@@ -13,7 +13,16 @@ export function versionDataNotice(from: string, to: string) {
     return kind === 'candy' ? 'stable' : kind
   }
   const source = series(from), target = series(to)
-  if (source === target) return ''
+  const unified = (version: string) => compareVersions(version, '2.0.0-echo.3') >= 0
+  if (target === 'stable' && source !== 'stable')
+    return '正式版首次启动会从 v2/external 复制数据到 v2，原预览版数据保留。请先备份。'
+  if (source === 'stable' && target !== 'stable')
+    return '切回预览版会使用预览版自己的数据，正式版中的修改不会同步。请先备份。'
+  if (unified(to) && !unified(from))
+    return '首次使用 v2/external 时，将按 Beta、Canvas、Dive、Echo 的顺序合并同一位置的数据。较新配置优先，旧版独有实例默认停用，原目录保留。请先备份。'
+  if (unified(from) && !unified(to))
+    return '回退后会使用旧版本原来的数据目录。v2/external 保留，两边的改动不会同步。'
+  if (source === target || unified(from) && unified(to)) return ''
   if (target === 'echo' && compareVersions(to, '2.0.0-echo.2') >= 0)
     return '首次启动时，如果 Echo 目录为空，系统会自动复制同一位置的 Dive 配置和数据。已有 Echo 数据不会被覆盖，原 Dive 数据保留。'
   if (source === 'echo' && target === 'dive')

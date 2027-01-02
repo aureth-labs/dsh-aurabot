@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { fromOneBot } from '../../packages/adapters/qq/onebot-v11/src/element.ts'
+import { fromOneBot, toOneBot } from '../../packages/adapters/qq/onebot-v11/src/element.ts'
+import { stringify } from '../../src/core/message/element/element.ts'
+import { gifFrameCount } from '../../src/core/message/media/inspect.ts'
+import { feedGif } from '../helpers/feed-gif.js'
 import { buildWav } from '../../src/core/message/media/wav.ts'
 import { createHttp } from '../../packages/app/http.ts'
 import { createMessageFeed, registerMessageFeed } from '../../packages/app/runtime/message-feed.ts'
@@ -289,6 +292,58 @@ test('OneBot 实时预览区分平台表情、备注和正文，引用只读本�
   assert.equal(row.parts[1].name, '甲')
   assert.equal(row.parts[2].emoji, '🌞')
   assert.doesNotMatch(JSON.stringify(row), /螳螂投手|其他群消息|example.org/)
+})
+
+test('实时预览保留超过缩略图阈值的 GIF 全部帧，首帧不能替代动图', async () => {
+  const feed = createMessageFeed()
+  const gif = feedGif()
+  assert.ok(gif.length > 256 * 1024)
+  feed.receive(bot, { ...msg, elements: [{ type: 'image', attrs: { url: 'data:image/gif;base64,' + gif.toString('base64') } }] })
+  const { id } = feed.read('', 0).rows[0].parts[0]
+  const preview = await feed.attachment(id, true, () => bot)
+  assert.equal(preview.mime, 'image/gif')
+  assert.equal(gifFrameCount(preview.bytes), 2)
+  assert.deepEqual(preview.bytes, gif)
+  feed.clear()
+})
+
+test('实时引用以所在群记录解析平台 ID，Satori 引用在消息最前，拒绝跨群、换号及过期引用', async () => {
+  const feed = createMessageFeed()
+  const calls = [], routes = new Map()
+  const online = { ...bot, status: 'online', sendMessage: async (_, elements) => { calls.push(elements); return { id: 'ok' } } }
+  registerMessageFeed({
+    route: (path, handler) => routes.set(path, handler), readRaw: req => Buffer.from(JSON.stringify(req.body)),
+  }, { get: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }) }, feed, () => online)
+  const record = (account, data) => {
+    feed.receive(account, { ...msg, ...data })
+    return feed.read('', 0).rows.at(-1)
+  }
+  const first = record(bot, { messageId: '8192' })
+  const wrong = [
+    record(bot, { channelId: 'other' }), record({ ...bot, id: 'other' }, {}),
+    record({ ...bot, selfId: 'other' }, {}), record({ ...bot, platform: 'qq' }, {}),
+    record(bot, { guildId: 'other', messageId: 'b' }), record(bot, { messageId: '' }),
+    record(bot, { messageId: 'x'.repeat(301) }), record(bot, { type: 'private', userId: '42' }),
+  ]
+  const last = record(bot, { messageId: '8193' })
+  const { epoch } = feed.read('', 0)
+  assert.equal(first.quotable, true)
+  assert.equal(wrong[5].quotable, undefined)
+  const send = (quoteSeq, more = {}) => routes.get('/panel/messages/send')({ method: 'POST',
+    body: { epoch, seq: last.seq, room: '42', text: '<at id="x"/>', quoteSeq, ...more },
+  }, {})
+  for (const row of wrong) assert.equal((await send(row.seq)).ok, false)
+  assert.equal((await send('8192')).ok, false)
+  assert.equal((await send(first.seq, { text: '' })).ok, false)
+  assert.equal(calls.length, 0)
+  assert.equal((await send(first.seq)).ok, true)
+  assert.match(stringify(calls[0]), /^<quote id="8192"\s*\/>&lt;at /)
+  assert.deepEqual(toOneBot(calls[0])[0], { type: 'reply', data: { id: '8192' } })
+  assert.equal(calls[0][1].attrs.content, '<at id="x"/>')
+  for (let i = 0; i < 500 - last.seq + 1; i++) feed.receive(bot, { ...msg, messageId: 'new-' + i })
+  assert.equal(feed.locate(epoch, last.seq), last)
+  assert.equal((await send(first.seq)).ok, false)
+  assert.equal(calls.length, 1)
 })
 
 test('群聊发送限定当前记录和所有者，按文本和附件发送，不能伪造目标或复用过期记录', async () => {

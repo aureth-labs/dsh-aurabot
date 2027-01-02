@@ -13,6 +13,6 @@ export function tempV2Dir(prefix) {
   const parent = mkdtempSync(prefix)
   parents.add(parent)
   const root = join(parent, storageFolder)
-  mkdirSync(root)
+  mkdirSync(root, { recursive: true })
   return root
 }

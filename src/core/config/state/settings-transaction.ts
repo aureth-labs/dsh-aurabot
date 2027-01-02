@@ -130,8 +130,8 @@ export function transaction<T>(
     mapping: () => Entry[],
   ) => T,
   reusable?: ReusablePolicy,
+  root = storageRoot(),
 ): T {
-  const root = storageRoot()
   const dir = child(root, 'config')
   const index = join(child(root, 'mappings'), 'plugin-instances.json')
   function instanceFile(parent: string, uuid: string) {

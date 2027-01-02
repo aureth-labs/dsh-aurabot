@@ -13,14 +13,17 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
-import { DIVE_DATA_FOLDER, STORAGE_FOLDERS } from './version-root.ts'
+import { STORAGE_FOLDERS } from './version-root.ts'
+import { hasLayout, previewRoot, previewSources, type Source } from './storage-sources.ts'
+import { mergeProfiles } from './migrations/preview.ts'
+import { promotePreview } from './migrations/promote.ts'
 
 const owned = ['config', 'data', 'logs', 'mappings']
 const locks = /^(?:config\/\.lock|mappings\/\.sessions\.lock)\.sqlite(?:-(?:wal|shm|journal))?$/
 const pendingRestore = /^data\/framework\/\.restore(?:-sessions|-(?:pending|modules)\.json|-(?:stage|apply)-.*\.tmp)?$/
 const generatedLink = /^data\/(?:homes\/(?:@?[^/]+\/)?[^/]+\/(?:instances\/[^/]+\/)?(?:data|dist)|instances\/[^/]+\/dist)$/
 const browserSession = /^data\/instances\/[^/]+\/data\/profiles\/[a-f0-9]{64}\/(?:Singleton(?:Cookie|Lock|Socket)|DevToolsActivePort)$/
-const settings = /^config\/(?:global|import|\.pending|instances\/[^/]+\/config)\.json$/
+const settings = /^config\/(?:global|import|\.pending|plugin-[^/]+|(?:instances|@[^/]+\/[^/]+)\/[^/]+\/config)\.json$/
 
 // A plugin may have saved an absolute output folder. Rebase complete paths
 // inside the copied trees only. Leave unrelated paths and prompt text alone.
@@ -39,63 +42,26 @@ function rebaseSettings(file: string, from: string, to: string, rel: string) {
     value = JSON.parse(raw.replace(/^\uFEFF/, ''), relocate)
   } catch {
     // JSON.parse can include a fragment of a credential in its diagnostic.
-    throw Error('Dive 配置格式无效，未启用 Echo 副本。请检查 ' + join(from, rel))
+    throw Error((basename(from) === 'dive' ? 'Dive ' : '') + '配置格式无效，未启用副本。请检查 ' + join(from, rel))
   }
   if (changed) writeFileSync(file, JSON.stringify(value, null, 2) + '\n')
 }
 
-function hasLayout(source: string) {
-  const marker = join(source, 'config', '.layout-v2')
-  if (!lstatSync(join(source, 'config'), { throwIfNoEntry: false })?.isDirectory()) return false
-  const file = lstatSync(marker, { throwIfNoEntry: false })
-  return file?.isFile() && file.size <= 16 && readFileSync(marker, 'utf8').trim() === '2'
-}
+const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false })
+const stamp = (info: ReturnType<typeof lstatSync>) =>
+  [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join('/')
 
-// Only consider the sibling in the selected storage location. Do not search
-// other profiles, fall back to Canvas, or merge into an initialized Echo.
-export function diveSourceForEcho(root: string) {
-  if (basename(root).toLowerCase() !== 'echo') return
-  const source = join(dirname(root), DIVE_DATA_FOLDER)
-  if (!lstatSync(source, { throwIfNoEntry: false })?.isDirectory()) return
-  if (!relative(source, realpathSync.native(source)) && hasLayout(source)) return source
-}
-
-// Only the startup path holding the instance lock opts into Dive inheritance.
-// Looking up a plugin path or starting the dev watcher must not copy live data.
-export function importPreviousV2(root: string, { inheritDive = false } = {}) {
-  const parent = dirname(root)
-  mkdirSync(parent, { recursive: true })
-  if (relative(parent, realpathSync.native(parent)))
-    throw Error('数据目录不能经过符号链接：' + parent)
-  const existing = lstatSync(root, { throwIfNoEntry: false })
-  if (existing && (!existing.isDirectory() || relative(root, realpathSync.native(root))))
-    throw Error('v2 数据目录不能是链接：' + root)
-  if (existsSync(join(root, 'config/.layout-v2'))) return
-  const folder = basename(root).toLowerCase()
-  const migratingDive = folder === 'echo'
-  let from = parent
-  if (migratingDive) {
-    if (!inheritDive || (existing && readdirSync(root).length)) return
-    const dive = diveSourceForEcho(root)
-    if (!dive) return
-    from = dive
-  } else {
-    if (STORAGE_FOLDERS.includes(folder) || !hasLayout(parent)) return
-    if (existing && readdirSync(root).length)
-      throw Error('发现未初始化的 v2 目录，请先备份并移出：' + root)
-  }
-  const stage = mkdtempSync(join(parent, '.v2-import-'))
+// Only operate on private copies. In particular, opening a live SQLite file
+// to inspect its schema can create or modify its shared memory sidecar.
+function snapshot(from: string, stage: string, root: string) {
   const snapshots = new Map<string, string>()
-  const stamp = (info: ReturnType<typeof lstatSync>) =>
-    [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join('/')
+  snapshots.set(from, stamp(lstatSync(from)))
   function copy(rel: string) {
     if (locks.test(rel) || /^data\/framework\/dev-build\.(?:pid|lock)$/.test(rel)) return
-    // SQLite rebuilds the shared-memory index from the copied database and WAL.
-    if (migratingDive && (pendingRestore.test(rel) || browserSession.test(rel) || /\.(?:db|sqlite3?)-shm$/.test(rel))) return
+    if (pendingRestore.test(rel) || browserSession.test(rel) || /\.(?:db|sqlite3?)-shm$/.test(rel)) return
     const source = join(from, rel)
     const info = lstatSync(source)
     snapshots.set(source, stamp(info))
-
     if (info.isSymbolicLink() && generatedLink.test(rel)) return
     if (info.isDirectory()) {
       mkdirSync(join(stage, rel), { mode: info.mode })
@@ -103,37 +69,70 @@ export function importPreviousV2(root: string, { inheritDive = false } = {}) {
     } else if (info.isFile()) {
       const destination = join(stage, rel)
       copyFileSync(source, destination)
-      if (migratingDive && settings.test(rel)) rebaseSettings(destination, from, root, rel)
-    } else {
-      throw Error('旧版 v2 数据含有链接或特殊文件，无法独立复制：' + source)
-    }
+      if (settings.test(rel)) rebaseSettings(destination, from, root, rel)
+    } else throw Error('旧版 v2 数据含有链接或特殊文件，无法独立复制：' + source)
   }
-  try {
-    if (migratingDive) snapshots.set(from, stamp(lstatSync(from)))
-    for (const name of owned)
-      if (lstatSync(join(from, name), { throwIfNoEntry: false })) copy(name)
-    if (!hasLayout(stage)) throw Error('迁移期间旧版数据目录发生变化，请重试：' + from)
+  mkdirSync(stage, { mode: 0o700 })
+  for (const name of owned) if (stat(join(from, name))) copy(name)
+  if (!hasLayout(stage)) throw Error('迁移期间旧版数据目录发生变化，请重试：' + from)
+  return () => {
     for (const [path, before] of snapshots) {
-      if (before !== stamp(lstatSync(path)))
+      const current = stat(path)
+      if (!current || before !== stamp(current))
         throw Error('迁移期间旧版数据发生变化，请停止旧实例后重试：' + path)
     }
-    let removed = false
+  }
+}
+
+// The caller holds the runtime lock for the entire operation. Only an empty
+// destination is eligible. Even a deliberately reset config/ must stay empty.
+export function importPreviousV2(root: string, { startup = false } = {}) {
+  const parent = dirname(root)
+  const preview = previewRoot(root)
+  if (preview && !startup) return
+  mkdirSync(parent, { recursive: true, mode: 0o700 })
+  if (relative(parent, realpathSync.native(parent)))
+    throw Error('数据目录不能经过符号链接：' + parent)
+  const existing = stat(root)
+  if (existing && (!existing.isDirectory() || relative(root, realpathSync.native(root))))
+    throw Error('v2 数据目录不能是链接：' + root)
+  if (!preview && startup && existing && (hasLayout(join(root, 'external')) || stat(join(root, '.v2-promote'))))
+    return promotePreview(root, snapshot)
+
+  if (existsSync(join(root, 'config/.layout-v2'))) return
+  let sources: Source[]
+  if (preview) {
+    if (existing && readdirSync(root).length) return
+    sources = previewSources(root)
+    if (!sources.length) return
+  } else {
+    if (STORAGE_FOLDERS.includes(basename(root).toLowerCase()) || !hasLayout(parent)) return
+    if (existing && readdirSync(root).length)
+      throw Error('发现未初始化的 v2 目录，请先备份并移出：' + root)
+    sources = [{ name: 'legacy', path: parent }]
+  }
+  const work = mkdtempSync(join(parent, '.v2-import-'))
+  try {
+    const copies = sources.map(({ path, name }, i) => {
+      const dir = join(work, String(i))
+      return { dir, name, verify: snapshot(path, dir, root) }
+    })
+    const stage = copies.length > 1 ? mergeProfiles(copies, root) : copies[0].dir
+    for (const copy of copies) copy.verify()
+    if (existing) {
+      const current = lstatSync(root)
+      if (!current.isDirectory() || current.dev !== existing.dev || current.ino !== existing.ino)
+        throw Error('迁移期间 v2 目录被替换：' + root)
+      rmdirSync(root)
+    } else if (stat(root)) throw Error('迁移期间 v2 目录已被占用：' + root)
     try {
-      if (existing) {
-        const current = lstatSync(root)
-        if (!current.isDirectory() || current.dev !== existing.dev || current.ino !== existing.ino)
-          throw Error('迁移期间 v2 目录被替换：' + root)
-        rmdirSync(root)
-        removed = true
-      }
       renameSync(stage, root)
-      return migratingDive ? 'dive' : 'legacy'
     } catch (error) {
-      const target = lstatSync(root, { throwIfNoEntry: false })
-      if (removed && !target) mkdirSync(root, { mode: existing?.mode })
-      if (!target?.isDirectory() || !existsSync(join(root, 'config', '.layout-v2'))) throw error
+      if (existing && !stat(root)) mkdirSync(root, { mode: existing.mode })
+      throw error
     }
+    return [...new Set(sources.map(row => row.name))].join('、')
   } finally {
-    rmSync(stage, { recursive: true, force: true })
+    rmSync(work, { recursive: true, force: true })
   }
 }

@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, unlinkSync
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { ROOT } from '../support/util/root.ts'
 import { validateStorageRoot } from './layout.ts'
-import { diveSourceForEcho } from './import-version.ts'
+import { hasLayout, previewRoot, previewSources } from './storage-sources.ts'
 import { defaultStorageBase, savedDirectory, storageFolder, storageRoot } from './version-root.ts'
 
 export function needsStorageSetup() {
@@ -11,7 +11,7 @@ export function needsStorageSetup() {
   const root = storageRoot()
   // 旧安装没有位置文件。保留尚未整理的旧布局，避免误开一个空库。
   if (existsSync(root) && readdirSync(root).length) return false
-  return !diveSourceForEcho(root)
+  return previewRoot(root) ? !previewSources(root).length : !hasLayout(join(root, 'external'))
 }
 
 function inside(parent: string, path: string) {
@@ -36,6 +36,11 @@ export function prepareDirectory(value: unknown) {
   if (relative(ancestor, realpathSync.native(ancestor))) throw Error('请直接选择真实目录，不能经过链接。')
   if (base !== legacy && existsSync(join(base, 'config/.layout-v2')))
     throw Error('已选中版本数据目录，请选择它的上一级文件夹。')
+  if (previewRoot(root)) {
+    const v2 = lstatSync(dirname(root), { throwIfNoEntry: false })
+    if (v2 && (!v2.isDirectory() || relative(dirname(root), realpathSync.native(dirname(root)))))
+      throw Error('V2 数据目录必须是实际文件夹。')
+  }
   const target = lstatSync(root, { throwIfNoEntry: false })
   if (target && (!target.isDirectory() || relative(root, realpathSync.native(root))))
     throw Error('目标数据目录必须是实际文件夹。')

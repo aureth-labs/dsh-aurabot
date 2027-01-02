@@ -136,9 +136,11 @@ export function apply(ctx: Ctx, config: { reply: string }) {
 
 ### V2 更新与换机
 
-Echo、Dive、Canvas 和正式版默认分别使用数据文件夹下的 `echo`、`dive`、`canvas` 和 `harbor`。环境变量 `AURABOT_DATA_DIR` 优先，`src/core/store/version-root.ts` 统一解析目录。从 Echo.2 起，首次启动且 `echo` 不存在或为空时，框架会从同级的 `dive` 复制 `config`、`data`、`logs` 和 `mappings`，保留分组、实例 UUID 和原目录。备份归档、运行锁、待恢复任务和框架生成的插件链接不随迁。已有 Echo 数据、重置后的目录和其他系列保持独立，回退后两边的变更不会互相同步。
+从 Echo.3 起，所有预览版共用 `v2/external`，正式版使用 `v2`。`AURABOT_DATA_DIR` 优先，框架在 `src/core/store/version-root.ts` 解析路径。插件请使用 `ctx` 的存储接口。首次初始化时，只有取得运行锁的宿主可以向空目标复制旧版 `config`、`data`、`logs` 和 `mappings`。顺序为 Beta（含历史父目录和 `v2` 布局）、Canvas、Dive、Echo。备份压缩包、锁、待恢复任务和自动生成的插件链接留在原处。
 
-在 DSH「插件 → 添加插件」输入 `dsh-aurabot-qq@2.0.0-echo.2` 可安装 Echo.2。新发布的版本建议指定精确版本号，避免宿主按标签选到旧版。「概览」和「关于」按 npm 发布标签检查 V2 更新，「备份 → V2 框架版本」列出可用的 npm 历史版本。源码检出仍通过 `pnpm run upgrade` 升级。旧版仍可用 [v2-latest 安装入口](https://github.com/aureth-labs/dsh-aurabot/releases/download/v2-latest/aurabot.tgz)。Canvas.7 及之前的用户应先安装 Canvas.8 并完全重启 Harness。
+相同插件与实例按字段合并对象，新版显式空值和数组优先。仅旧版存在的实例默认停用，原始目录继续可用。可确认未使用的默认配置不决定启用状态。兼容的数据库行按键补齐，冲突保留较新记录。安装包代码和普通二进制文件按新版保留。切回旧版本不会同步修改。V1 保留单独的导入向导。
+
+在 DSH「插件 → 添加插件」输入 `dsh-aurabot-qq@2.0.0-echo.3` 可安装 Echo.3。新发布的版本建议指定精确版本号，避免宿主按标签选到旧版。「概览」和「关于」按 npm 发布标签检查 V2 更新，「备份 → V2 框架版本」列出可用的 npm 历史版本。源码检出仍通过 `pnpm run upgrade` 升级。旧版仍可用 [v2-latest 安装入口](https://github.com/aureth-labs/dsh-aurabot/releases/download/v2-latest/aurabot.tgz)。Canvas.7 及之前的用户应先安装 Canvas.8 并完全重启 Harness。
 
 换机时导出 ZIP，导入后重启 DSH。请保护备份中的凭据、聊天记录和工作区数据。恢复保留分组、实例 UUID 与业务数据。与实例绑定的插件仍须在目标端可用。市场插件按包名重新安装，本地源码留在 .backup/zips/imported-时间戳/modules，确认来源后再手动接入。浏览器登录可能需要重新扫码。
 

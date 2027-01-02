@@ -5,7 +5,13 @@ import { get, post } from '../../core/api/api.ts'
 import { AccessReport, FeatureEditor, policyPath } from '../access/Policies.tsx'
 import styles from '../access/policies.css'
 
-export function FeedInspector({ view, setView, epoch }) {
+import { FeedMenu } from './FeedMenu.tsx'
+
+export function FeedInspector(props) {
+  return props.view.kind === 'menu' ? <FeedMenu {...props} /> : <InspectorDialog {...props} />
+}
+
+function InspectorDialog({ view, setView, epoch }) {
   const { kind, message:m } = view
   const dialog = useRef(null)
   const [result, setResult] = useState(null)
@@ -14,14 +20,6 @@ export function FeedInspector({ view, setView, epoch }) {
   const [confirm, setConfirm] = useState(false)
   const subject = { platform:m.platform, botId:m.botId, userId:m.userId, channelId:m.type === 'private' ? undefined : m.room }
   useEffect(() => {
-    if (kind === 'menu') {
-      const close = e => { if (!dialog.current?.contains(e.target)) setView(null) }
-      const key = e => { if (e.key === 'Escape') setView(null) }
-      document.addEventListener('pointerdown',close,true)
-      document.addEventListener('keydown',key)
-      dialog.current?.focus()
-      return () => { document.removeEventListener('pointerdown',close,true); document.removeEventListener('keydown',key) }
-    }
     let active = true
     dialog.current?.showModal()
     const request = kind === 'raw' ? get('/panel/messages/elements?' + new URLSearchParams({epoch,seq:String(m.seq)}))
@@ -29,9 +27,6 @@ export function FeedInspector({ view, setView, epoch }) {
     void request.then(r=>{ if (active) setResult(r) })
     return () => { active = false }
   }, [kind, epoch, m.seq])
-  if (kind === 'menu') return <button ref={dialog} type="button" role="menuitem" className="ab-btn feed-context"
-    style={{left:Math.max(8,Math.min(view.x,window.innerWidth-220)),top:Math.max(8,Math.min(view.y,window.innerHeight-60))}}
-    onClick={()=>setView({kind:'raw',message:m})}>查看原始消息元素</button>
   const save = async change => {
     if (busy) return
     setBusy(true)

@@ -34,7 +34,8 @@ export function composeGroupMessage(text: unknown, files: unknown) {
 }
 
 export function registerFeedActions(http: ReturnType<typeof createHttp>, ctx,
-  locate: (epoch: string, seq: number) => FeedMessage | undefined, resolve: ResolveBot) {
+  locate: (epoch: string, seq: number) => FeedMessage | undefined, resolve: ResolveBot,
+  messageId: (row: FeedMessage) => string | undefined) {
   const denied = res => {
     res.statusCode = 403
     return { ok: false, message: '仅 DSH 所有者可操作消息' }
@@ -62,6 +63,15 @@ export function registerFeedActions(http: ReturnType<typeof createHttp>, ctx,
     let content
     try {
       content = composeGroupMessage(body.text, body.files ?? [])
+      if (body.quoteSeq !== undefined) {
+        // Accept a feed reference, never client-provided XML or a raw platform ID.
+        const original = locate(body.epoch, body.quoteSeq)
+        const id = original?.quotable && messageId(original)
+        if (!id || original.type !== row.type || original.room !== row.room || original.guildId !== row.guildId ||
+            original.platform !== row.platform || original.botId !== row.botId || original.selfId !== row.selfId)
+          return { ok: false, message: '引用消息已过期或不属于当前群聊，请重新选择或取消引用' }
+        content.unshift(h.quote(id))
+      }
     } catch (error) {
       return { ok: false, message: error.message }
     }

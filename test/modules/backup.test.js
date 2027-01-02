@@ -34,7 +34,7 @@ function isolatedBackup(t) {
   const base = realpathSync(tmpdir())
   const sandbox = mkdtempSync(join(base, 'aurabot-backup-paths-'))
   const dir = join(sandbox, storageFolder)
-  mkdirSync(dir)
+  mkdirSync(dir, { recursive: true })
   process.env.AURABOT_DATA_DIR = dir
   t.after(() => {
     process.env.AURABOT_DATA_DIR = previous

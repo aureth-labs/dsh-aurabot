@@ -411,10 +411,7 @@ export function registerPanel(
     isUnloaded: () => app.unloaded,
     setConfig,
   })
-  registerBetaResidue({
-    http, ctx, getConfig, workspaceList,
-    busy: () => app.unloaded || versionBusy() || dataBusy() || app.backup?.restoreBusy?.(),
-  })
+  registerBetaResidue({ http, ctx })
   registerLocalRoutes({ http, local, openFolder, getConfig, getFFmpeg: () => mods.services.get('ffmpeg') })
   registerContributors({ http, log })
   registerModuleRoutes({

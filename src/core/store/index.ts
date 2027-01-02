@@ -3,7 +3,6 @@ import { readFileSync, mkdirSync, existsSync, rmSync } from 'node:fs'
 import { sleepSync, writeAtomicText } from './atomic.ts'
 import { homedir } from 'node:os'
 import { pluginPackage } from './plugin-package.ts'
-import { importPreviousV2 } from './import-version.ts'
 import { layoutPath, organized, storageRoot } from './layout.ts'
 import { join, dirname } from 'node:path'
 
@@ -11,13 +10,8 @@ export function dshHome() {
   return process.env.DSH_HOME || join(homedir(), '.dsh')
 }
 
-const checkedParents = new Set<string>()
 export function dataDir(...parts) {
   const root = storageRoot()
-  if (!checkedParents.has(root)) {
-    if (existsSync(join(dirname(root), 'config/.layout-v2'))) importPreviousV2(root)
-    checkedParents.add(root)
-  }
   if (organized(root) && parts[0] === 'modules-data' && parts[1]) {
     const instance = parts[2] === 'instances' && parts[3] ? parts[3] : ''
     const uuid = instanceUuid(root, parts[1], instance)

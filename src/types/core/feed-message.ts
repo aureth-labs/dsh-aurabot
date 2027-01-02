@@ -5,6 +5,7 @@ export const messageFeedLimit = 500
 export interface FeedAttachment {
   kind: 'image' | 'audio' | 'video'
   id: string
+  ratio?: number
 }
 
 export type FeedPart = string | FeedAttachment
@@ -37,6 +38,8 @@ export interface FeedMessage {
   sender: string
   userId: string
   outgoing: boolean
+  /** The server can resolve this row to an unmodified platform message ID. */
+  quotable?: true
   text: string
   parts?: FeedPart[]
 }

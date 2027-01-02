@@ -51,7 +51,7 @@ const MENTION_WORDS = {
 }
 
 const AURABOT_MODULES_PATH_RE = new RegExp(
-  String.raw`plugins-data[\\/]+aurabot[\\/]+(?:(?:v2|${STORAGE_FOLDERS.join('|')})[\\/]+)?(?:modules(?:-data)?|data[\\/]+(?:modules|plugins|homes|instances))(?:[\\/]|["'\s;]|$)`, 'i',
+  String.raw`plugins-data[\\/]+aurabot[\\/]+(?:(?:v2(?:[\\/]+external)?|${STORAGE_FOLDERS.join('|')})[\\/]+)?(?:modules(?:-data)?|data[\\/]+(?:modules|plugins|homes|instances))(?:[\\/]|["'\s;]|$)`, 'i',
 )
 const AURABOT_MODULES_ACTION_RE =
   /\b(?:Remove-Item|Move-Item|Rename-Item|rm|del|erase|rd|rmdir|mv|move|ren|rename)\b/i

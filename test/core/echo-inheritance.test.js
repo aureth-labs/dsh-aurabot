@@ -25,7 +25,7 @@ function fixture(t) {
     }
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 })
   })
-  return { home, base, dive: join(base, 'dive'), echo: join(base, 'echo') }
+  return { home, base, dive: join(base, 'dive'), echo: join(base, 'v2/external') }
 }
 function put(root, path, value = 'sample') {
   const file = join(root, path)
@@ -162,16 +162,16 @@ for (const mode of ['saved', 'base', 'dive', 'echo']) {
     seed(join(parent, 'dive'), 'chosen')
     if (mode === 'saved') saveDirectory(prepareDirectory(parent))
     else process.env.AURABOT_DATA_DIR = mode === 'base' ? parent : join(parent, mode)
-    assert.equal(storageRoot(), join(parent, 'echo'))
+    assert.equal(storageRoot(), join(parent, 'v2/external'))
     assert.equal(prepareStorage(), 'dive')
     assert.equal(text(storageRoot(), 'data/framework/personas/custom.md'), 'chosen')
     assert.equal(text(dive, 'data/framework/personas/custom.md'), 'other-profile')
   })
 }
 
-test('首次选择不跨配置档，已有 Echo.1、无标记和外部目录都不被接管', t => {
+test('首次选择不跨配置档，已有 v2/external、无标记和外部目录都不被接管', t => {
   const { base, home, echo, dive } = fixture(t)
-  seed(join(base, 'canvas'))
+  fs.mkdirSync(base, { recursive: true })
   seed(join(home, 'external'))
   link(join(home, 'external'), dive)
   assert.equal(needsStorageSetup(), true)
@@ -234,7 +234,7 @@ for (const fault of ['disk-full', 'source-change', 'occupied', 'unexpected-link'
   test('复制中断不发布半份数据，清除故障后可重试 ' + fault, t => {
     const { base, home, dive, echo } = fixture(t)
     seed(dive)
-    fs.mkdirSync(echo)
+    fs.mkdirSync(echo, { recursive: true })
     const path = 'config/global.json'
     const outside = join(home, 'outside')
     const linked = join(dive, 'data/unexpected')
@@ -260,7 +260,8 @@ for (const fault of ['disk-full', 'source-change', 'occupied', 'unexpected-link'
       mock.mock.restore()
       syncBuiltinESMExports()
     }
-    assert.deepEqual(fs.readdirSync(base).sort(), ['dive', 'echo'])
+    assert.deepEqual(fs.readdirSync(base).sort(), ['dive', 'v2'])
+    assert.deepEqual(fs.readdirSync(join(base, 'v2')), ['external'])
     if (fault === 'occupied') {
       assert.equal(text(echo, 'new-user-file'), 'keep')
       fs.unlinkSync(join(echo, 'new-user-file'))

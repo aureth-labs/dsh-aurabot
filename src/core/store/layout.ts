@@ -22,6 +22,11 @@ const hostRoot = () => resolve(process.env.DSH_HOME || join(homedir(), '.dsh'))
 export { storageRoot }
 const active = new Set<string>()
 
+export function forgetStorage(root: string) {
+  active.delete(root)
+  clearInstanceDataIndex(root)
+}
+
 export function organized(root = storageRoot()) {
   if (!active.has(root) && existsSync(join(root, 'config/.layout-v2'))) active.add(root)
   return active.has(root)
@@ -76,7 +81,7 @@ function directory(path: string) {
   }
 }
 
-function migratePluginData(root: string) {
+export function migratePluginData(root: string) {
   const plugins = join(root, 'data/plugins')
   if (!existsSync(plugins)) return
   directory(plugins)
@@ -138,11 +143,10 @@ export function validateStorageRoot(root: string) {
 export function prepareStorage() {
   const root = storageRoot()
   validateStorageRoot(root)
-  const imported = importPreviousV2(root, { inheritDive: true })
+  const imported = importPreviousV2(root, { startup: true })
   directory(root)
   const marker = join(root, 'config/.layout-v2')
-  active.delete(root)
-  clearInstanceDataIndex(root)
+  forgetStorage(root)
   for (const folder of folders) directory(join(root, folder))
   directory(join(root, 'data/framework'))
 

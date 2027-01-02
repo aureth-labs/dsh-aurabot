@@ -8,16 +8,12 @@ import {
 } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { join, dirname } from 'node:path'
-import { storageRoot } from '../src/core/store/version-root.ts'
 import { reloadLines, shouldLogReload } from '../src/core/support/log/dev-reload.ts'
 import { acquireBuildLock } from './dev-build-lock.mjs'
-import { importPreviousV2 } from '../src/core/store/import-version.ts'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-const dataRoot = storageRoot()
-importPreviousV2(dataRoot)
 const PID_FILE = join(ROOT, '.dev-build.pid')
 const LOCK_FILE = join(ROOT, '.dev-build.lock')
 const OUT_FILE = join(ROOT, 'dist', 'client.js')

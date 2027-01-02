@@ -119,7 +119,8 @@ export function createFeedMedia(ffmpegPath = () => '') {
     entries.set(id, { source, room, type, cost, owner: { platform, id: botId, selfId } })
     sourceSize += cost
     while (sourceSize > 48 * MB) remove(entries.keys().next().value!)
-    return { kind: source.kind, id }
+    const ratio = Number(node.attrs.width) / Number(node.attrs.height)
+    return { kind: source.kind, id, ...(ratio > 0 && Number.isFinite(ratio) && { ratio }) }
   }
   async function get(id: string, thumb: boolean, resolve: ResolveBot): Promise<Asset | undefined> {
     const entry = entries.get(id)
@@ -150,6 +151,11 @@ export function createFeedMedia(ffmpegPath = () => '') {
         load(entry, resolve, AbortSignal.any([controller.signal, AbortSignal.timeout(25000)])))
       const original = await get(id, false, resolve)
       if (!original) return
+      // The JPEG thumbnailer only decodes the first frame of animations.
+      if (original.mime === 'image/gif' ||
+          (original.mime === 'image/webp' && original.bytes.toString('ascii', 12, 16) === 'VP8X' && (original.bytes[20] & 2)) ||
+          (original.mime === 'image/png' && original.bytes.includes('acTL') && original.bytes.indexOf('acTL') < original.bytes.indexOf('IDAT')))
+        return original
       const size = imageSize(original.bytes)
       if (!size.width || !size.height || (Math.max(size.width, size.height) <= 480 && original.bytes.length < 256 * 1024))
         return original

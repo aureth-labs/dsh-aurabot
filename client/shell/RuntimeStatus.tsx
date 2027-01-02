@@ -4,6 +4,16 @@ import { cx } from '../core/ui/ui.ts'
 import { AccountIdentity, STATUS_DOT, STATUS_TEXT } from '../core/ui/bot-account.ts'
 import { hostUptime, memoryUsage, type Machine } from './environment.ts'
 
+function Metric({ label, value }: { label: string; value: string }) {
+  // Wrap a whole measurement before breaking between an amount and its unit.
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{value.replace(/(\d) /g, '$1\u00a0')}</dd>
+    </div>
+  )
+}
+
 export function RuntimeStatus({ rows }) {
   const panel = useRef(null)
   const about = useRef(null as HTMLButtonElement | null)
@@ -128,12 +138,9 @@ export function RuntimeStatus({ rows }) {
           <strong>运行机器</strong>
           {machine ? (
             <dl>
-              <dt>CPU</dt>
-              <dd>{machine.cpu == null ? '采样中…' : machine.cpu + '%'}</dd>
-              <dt>内存</dt>
-              <dd>{memoryUsage(machine)}</dd>
-              <dt>宿主已运行</dt>
-              <dd>{hostUptime(machine.uptime)}</dd>
+              <Metric label="CPU" value={machine.cpu == null ? '采样中…' : machine.cpu + '%'} />
+              <Metric label="内存" value={memoryUsage(machine)} />
+              <Metric label="宿主已运行" value={hostUptime(machine.uptime)} />
             </dl>
           ) : (
             <small>正在获取状态…</small>

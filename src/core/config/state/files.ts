@@ -228,6 +228,7 @@ export function backupSettings() {
 export function readSettings(
   reusable?: ReusablePolicy,
   defaults?: (raw: Parts) => ReadonlyMap<string, boolean>,
+  root?: string,
 ) {
   return transaction((dir, apply, read, mapping) => {
     let parts = read()
@@ -317,7 +318,7 @@ export function readSettings(
       apply(delta(parts, split(config)))
     }
     return config
-  })
+  }, undefined, root)
 }
 function mergeChanges(previous: any, desired: any, stored: any, observed: any): any {
   if (isDeepStrictEqual(previous, desired)) return stored

@@ -2,6 +2,7 @@ import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { build } from 'esbuild'
+import { registerFeedCases } from './feed-browser.cases.js'
 import { findBrowser } from '../../src/core/runtime/browser.ts'
 import { RequestLog } from '../../src/core/llm/usage/request-log.ts'
 import { ROOT, baseOptions } from '../../scripts/client-options.mjs'
@@ -25,6 +26,8 @@ before(async () => {
       import React from 'react'
       import { createRoot } from 'react-dom/client'
       import { CSS } from './client/core/ui/base-styles.ts'
+      import { MessageFeed } from './client/tabs/system/MessageFeed.tsx'
+      import { RuntimeStatus } from './client/shell/RuntimeStatus.tsx'
       import { Logs } from './packages/modules/logger/web/Panel.tsx'
       import { UpdateNotes } from './client/tabs/overview/UpdateNotes.tsx'
       import { VersionDialog } from './client/core/ui/VersionDialog.tsx'
@@ -35,17 +38,19 @@ before(async () => {
       import globalStyle from './client/tabs/global/panel.css'
       import companionStyle from './client/tabs/overview/companion.css'
       const root = createRoot(document.getElementById('root'))
-      const pages = { Logs, UpdateNotes, VersionDialog, Mood, MemoryTab, DownloadMirrors, Activity }
+      const pages = { Logs, UpdateNotes, VersionDialog, Mood, MemoryTab, DownloadMirrors, Activity, RuntimeStatus, MessageFeed }
       function View({ Page, props }) {
         const [draft, setDraft] = React.useState(props.st?.config || {})
         window.draft = draft
         return <div className="ab-root" data-scheme="default-dark" data-oa-dark="" data-accent="ocean" style={{height:'100%'}}>
           <style>{CSS + globalStyle + (Page === Activity ? companionStyle : '')}</style>
-          <div className="ab-wrap"><div className="v2-nav" />
+          <div className="ab-wrap"><div className="v2-nav">
+            {Page === RuntimeStatus && <><button data-tab="about">关于</button><Page {...props} /></>}
+          </div>
             <div className="ab-reveal-window"><div className="ab-reveal-mask">
               <main className="ab-content" id="aurabot-content"><section className={Page === Activity ? 'ab-view companion' : 'ab-view'}>
                 <div className="ab-view-heading"><h2 className="ab-view-title">控制台</h2></div>
-                <Page {...props} draft={draft} setDraft={setDraft} toast={() => {}} />
+                {Page !== RuntimeStatus && <Page {...props} draft={draft} setDraft={setDraft} toast={() => {}} />}
               </section></main>
             </div></div>
           </div>
@@ -78,7 +83,9 @@ async function consolePage(t, reply) {
     })
     const path = url.pathname.replace(/^\/aurabot\/api/, '') + url.search
     calls.push([request.method(), path])
-    return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(reply(path, request) ?? {}) })
+    const result = reply(path, request)
+    if (Buffer.isBuffer(result)) return request.respond({ status: 200, contentType: 'image/gif', body: result })
+    return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(result ?? {}) })
   })
   await page.setViewport({ width: 1280, height: 860 })
   await page.goto('https://console.test/')
@@ -90,6 +97,49 @@ async function consolePage(t, reply) {
   }
   return { page, calls, show, refresh }
 }
+
+registerFeedCases(consolePage, requirements)
+
+test('关于悬浮卡片按内容排版，缩放及窄屏下数字和单位保持完整', requirements, async t => {
+  const { page, show } = await consolePage(t, path => path === '/panel/machine' && { ok: true,
+    machine: { runtime: {}, memory: 22 * 2 ** 30, total: 31.7 * 2 ** 30, cpu: 41, uptime: 2 * 86400 + 8 * 3600 + 3 * 60 },
+  })
+  await show('RuntimeStatus', { rows: [{ platform: 'qq', id: 'demo', selfId: '123456',
+    status: 'online', nickname: '测试机器人' }] })
+  const about = await page.waitForSelector('[data-tab="about"]')
+  await about.hover()
+  await page.waitForSelector('.ab-runtime-pop dd')
+  for (const [width, font] of [[1280, 15], [1000, 20], [320, 20]]) {
+    await page.setViewport({ width, height: 750 })
+    const result = await page.evaluate(async font => {
+      const card = document.querySelector('.ab-runtime-pop')
+      card.style.fontSize = font + 'px'
+      if (innerWidth < 400) card.querySelector('.ab-account-name b').textContent = '很长的名称'.repeat(30)
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+      const box = card.getBoundingClientRect()
+      const lines = Array.from(card.querySelectorAll('dd'), el => {
+        const rows = new Map()
+        const range = document.createRange()
+        for (let i = 0; i < el.textContent.length; i++) {
+          range.setStart(el.firstChild, i)
+          range.setEnd(el.firstChild, i + 1)
+          const y = Math.round(range.getBoundingClientRect().top)
+          rows.set(y, (rows.get(y) || '') + el.textContent[i].replace(/\s/, ' '))
+        }
+        return [...rows.values()].map(row => row.trim())
+      })
+      return { lines, fits: box.left >= 0 && box.right <= innerWidth && card.scrollWidth <= card.clientWidth }
+    }, font)
+    assert.ok(result.fits, JSON.stringify({ width, font, result }))
+    const [cpu, memory, uptime] = result.lines
+    assert.deepEqual(cpu, ['41%'])
+    assert.equal(memory.join(' '), '22.0 GiB / 31.7 GiB（69%）')
+    assert.equal(uptime.join(' '), '2 天 8 小时 3 分钟')
+    assert.match(memory.join('|'), /22\.0 GiB.*31\.7 GiB/)
+    assert.match(uptime.join('|'), /2 天.*8 小时.*3 分钟/)
+    if (width >= 1000) assert.deepEqual(result.lines.map(row => row.length), [1, 1, 1])
+  }
+})
 
 test('日志三页能滚到底，向下阅读时实时轮询不会重置位置或覆盖当页', requirements, async t => {
   let head = 0
@@ -267,6 +317,23 @@ test('版本选择区分首次继承、旧 Echo、回退与同系列重装，不
   assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /自动复制|导出完整 ZIP/)
   await page.select(selector, versions[2])
   await page.waitForFunction(() => document.body.innerText.includes('回退后会使用原来的 Dive 数据'))
+  assert.equal(calls.filter(([method]) => method === 'POST').length, 0)
+})
+
+test('从 Echo.1 或 Echo.2 升级到共用目录有合并提示，降级时说明原目录保留', requirements, async t => {
+  const versions = ['2.0.0-echo.3', '2.0.0-echo.2', '2.0.0-echo.1']
+  const { page, calls, show, refresh } = await consolePage(t, path =>
+    path === '/panel/v2/versions' ? { ok: true, versions } : { ok: true, task: null })
+  for (const current of versions.slice(1)) {
+    await show('VersionDialog', { name: 'AuraBot', current })
+    await page.waitForFunction(() => document.body.innerText.includes('首次使用 v2/external'))
+    assert.match(await page.evaluate(() => document.body.innerText), /旧版独有实例默认停用/)
+    await refresh()
+  }
+  await show('VersionDialog', { name: 'AuraBot', current: versions[0] })
+  await page.waitForSelector('select[aria-label="目标版本"]')
+  await page.select('select[aria-label="目标版本"]', versions[1])
+  await page.waitForFunction(() => document.body.innerText.includes('v2/external 保留'))
   assert.equal(calls.filter(([method]) => method === 'POST').length, 0)
 })
 

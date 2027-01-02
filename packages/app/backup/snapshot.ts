@@ -20,6 +20,9 @@ export const BACKUP_DIR_NAME = '.backup'
 export const RESET_MARKER = '.aurabot-reset-request.json'
 export const ROLLBACK_MARKER = '.aurabot-rollback-request.json'
 export const RUNTIME_FILES = new Set([
+  'external',
+  '.v2-stable',
+  '.v2-promote',
   'dev-build.pid',
   'dsh-dev.err.log',
   'dsh-dev.out.log',
