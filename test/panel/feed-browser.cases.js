@@ -2,9 +2,99 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { feedGif } from '../helpers/feed-gif.js'
+import { feedDelivery } from '../helpers/feed-delivery.js'
 import { createMessageFeed } from '../../packages/app/runtime/message-feed.ts'
 
 export function registerFeedCases(consolePage, requirements) {
+  test('实时消息私聊和频道可直接发言、上传附件和引用，切换同号会话时草稿互不串用', requirements, async t => {
+    const { wrap, receive, request, events } = feedDelivery()
+    const calls = []
+    const account = { platform: 'discord', id: 'adapter', instanceId: 'adapter', selfId: 'bot',
+      status: 'online', nickname: '测试机器人' }
+    const capture = method => async (id, content, options) => {
+      calls.push({ method, id, content, options })
+      return [{ id: 'receipt-' + calls.length, channelId: method === 'private' ? 'dm-7' : id }]
+    }
+    let fileAllowed = false
+    wrap({ ...account, supports: cap => cap !== 'file' || fileAllowed,
+      sendPrivateMessage: capture('private'), sendMessage: capture('channel') })
+    receive({ type: 'channel', channelId: '42', guildId: 'g1', channelName: '发布频道',
+      userId: 'other', messageId: 'channel-1', content: '频道原文' })
+    receive({ type: 'private', userId: '42', channelId: 'dm-7', userName: '阿青',
+      messageId: 'dm-1', content: '私聊原文' })
+    const { page, show } = await consolePage(t, async (path, req) =>
+      request(path, req.method() === 'POST' ? await req.fetchPostData() : undefined))
+    await show('MessageFeed', { st: { connections: [account], config: {} } })
+    const field = '.feed-compose textarea'
+    const quote = async () => {
+      await page.click('.feed-bubble', { button: 'right' })
+      await page.waitForSelector('.feed-context:popover-open')
+      await page.click('.feed-context button:nth-child(3)')
+      await page.waitForSelector('.feed-reply', { visible: true })
+    }
+    for (const [label, method, id, guildId] of [['私聊', 'private', 'dm-1'], ['频道', 'channel', 'channel-1', 'g1']]) {
+      await page.waitForSelector(field + '[aria-label="' + label + '消息"]:enabled')
+      assert.doesNotMatch(await page.$eval('.chat-pan footer', el => el.innerText), /只读/)
+      assert.equal(await page.$eval(field, el => el.value), '')
+      assert.equal(await page.$('.feed-reply'), null)
+      await page.type(field, 'hello')
+      await page.keyboard.press('Enter')
+      await page.waitForFunction(() => document.querySelector('.feed-history .message.me')?.innerText.includes('hello'))
+      const sent = calls.at(-1)
+      assert.equal(sent.method, method)
+      assert.equal(sent.id, '42')
+      assert.deepEqual(sent.content.map(el => el.type), ['text'])
+      assert.equal(sent.options.guildId, guildId)
+      assert.equal(sent.options.replyTo, undefined)
+      await quote()
+      assert.match(await page.$eval('.feed-reply', el => el.innerText), new RegExp(label + '原文'))
+      await page.$eval('.feed-compose input[type=file]', input => {
+        const transfer = new DataTransfer()
+        transfer.items.add(new File(['abc'], 'notes.txt', { type: 'text/plain' }))
+        input.files = transfer.files
+        input.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await page.waitForSelector('.feed-compose [aria-label="移除附件 notes.txt"]')
+      if (method === 'private') {
+        await page.type(field, 'draft')
+        await page.click('.feed-compose button[type=submit]')
+        await page.waitForSelector('.feed-compose [role=alert]')
+        assert.match(await page.$eval('.feed-compose [role=alert]', el => el.innerText), /不支持文件/)
+        assert.equal(calls.length, 1)
+        assert.equal(await page.$eval(field, el => el.value), 'draft')
+        assert.ok(await page.$('.feed-compose [aria-label="移除附件 notes.txt"]'))
+        assert.match(await page.$eval('.feed-reply', el => el.innerText), /私聊原文/)
+        await page.$eval(field, el => el.select())
+        await page.keyboard.press('Backspace')
+        assert.equal(await page.$eval(field, el => el.value), '')
+        fileAllowed = true
+      } else {
+        await page.setViewport({ width: 390, height: 844 })
+        await page.waitForSelector('.ab-feed[data-compact=true] .feed-reply', { visible: true })
+        assert.equal(await page.$eval(field, el => el.placeholder), '输入频道消息')
+        assert.ok(await page.$('.feed-compose [aria-label="移除附件 notes.txt"]'))
+      }
+      await page.click('.feed-compose button[type=submit]')
+      await page.waitForSelector('.feed-reply', { hidden: true })
+      const attachment = calls.at(-1)
+      assert.equal(attachment.method, method)
+      assert.equal(attachment.id, '42')
+      assert.equal(attachment.options.replyTo, id)
+      assert.deepEqual(attachment.content.map(el => el.type), ['quote', 'file'])
+      assert.equal(attachment.content[0].attrs.id, id)
+      assert.equal(attachment.content[1].attrs.url, 'data:text/plain;base64,YWJj')
+      assert.equal(events.at(-1).type, method)
+      assert.equal(events.at(-1).guildId, guildId)
+      if (method === 'private') {
+        await quote()
+        await page.type(field, 'unsent')
+        await page.click('.friend-body[aria-description^="发布频道"]')
+      }
+    }
+    assert.equal(calls.length, 4)
+    assert.equal(events.length, 4)
+  })
+
   async function openFeed(t) {
     const feed = createMessageFeed()
     const bot = { platform: 'qq', id: 'adapter-onebot', instanceId: 'adapter-onebot', selfId: '101',

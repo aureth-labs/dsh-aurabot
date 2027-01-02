@@ -1,4 +1,4 @@
-import { acknowledged, withSendTarget } from '../../../src/core/bot/send-events.ts'
+import { acknowledged, sendToTarget } from '../../../src/core/bot/send-events.ts'
 import { h } from '../../../src/core/message/element/element.ts'
 import { isHostOwner } from '../../../src/core/runtime/host-owner.ts'
 import type { FeedMessage } from '../../../src/types/core/feed-message.ts'
@@ -7,8 +7,11 @@ import type { ResolveBot } from './feed-media.ts'
 import { clean, preview } from './feed-preview.ts'
 
 const limit = 5 * 1024 * 1024
+const mediaCapabilities = [
+  ['quote', '引用回复'], ['image', '图片'], ['voice', '语音'], ['video', '视频'], ['file', '文件'],
+] as const
 
-export function composeGroupMessage(text: unknown, files: unknown) {
+export function composeFeedMessage(text: unknown, files: unknown) {
   if (typeof text !== 'string' || text.length > 8000 || !Array.isArray(files) || files.length > 5)
     throw Error('消息过长或附件过多')
   const elements = text.trim() ? [h.text(text)] : []
@@ -33,9 +36,16 @@ export function composeGroupMessage(text: unknown, files: unknown) {
   return elements
 }
 
+export interface FeedAddress {
+  channelId: string
+  guildId?: string
+  replyTo?: string
+  messageId?: string
+}
+
 export function registerFeedActions(http: ReturnType<typeof createHttp>, ctx,
   locate: (epoch: string, seq: number) => FeedMessage | undefined, resolve: ResolveBot,
-  messageId: (row: FeedMessage) => string | undefined) {
+  address: (row: FeedMessage) => FeedAddress | undefined) {
   const denied = res => {
     res.statusCode = 403
     return { ok: false, message: '仅 DSH 所有者可操作消息' }
@@ -56,35 +66,51 @@ export function registerFeedActions(http: ReturnType<typeof createHttp>, ctx,
       return { ok: false, message: '请求无效或附件过大' }
     }
     const row = locate(body?.epoch, body?.seq)
-    if (!row || row.type !== 'group' || row.room !== body.room || !row.room || row.room.includes('***') || row.room.endsWith('…'))
-      return { ok: false, message: '群聊已变更或过期，请刷新后重新选择' }
+    // Client fields are assertions, never routing instructions. Older group
+    // composers only sent room, epoch and seq.
+    const destination = row && address(row)
+    if (!row || !destination || row.room !== body.room ||
+        (body.type !== undefined && body.type !== row.type) ||
+        (body.guildId !== undefined && body.guildId !== (destination.guildId || '')))
+      return { ok: false, message: '会话已变更、过期或目标不明确，请刷新后重新选择' }
     const bot = account(row)
     if (!bot) return { ok: false, message: '机器人已离线或已切换账号' }
-    let content
+    let content: ReturnType<typeof composeFeedMessage>
+    let replyTo = destination.replyTo
     try {
-      content = composeGroupMessage(body.text, body.files ?? [])
+      content = composeFeedMessage(body.text, body.files ?? [])
       if (body.quoteSeq !== undefined) {
         // Accept a feed reference, never client-provided XML or a raw platform ID.
         const original = locate(body.epoch, body.quoteSeq)
-        const id = original?.quotable && messageId(original)
-        if (!id || original.type !== row.type || original.room !== row.room || original.guildId !== row.guildId ||
+        const source = original?.quotable && address(original)
+        if (!source?.messageId || original.type !== row.type || original.room !== row.room || source.guildId !== destination.guildId ||
             original.platform !== row.platform || original.botId !== row.botId || original.selfId !== row.selfId)
-          return { ok: false, message: '引用消息已过期或不属于当前群聊，请重新选择或取消引用' }
-        content.unshift(h.quote(id))
+          return { ok: false, message: '引用消息已过期或不属于当前会话，请重新选择或取消引用' }
+        replyTo = source.messageId
+        content.unshift(h.quote(replyTo))
       }
     } catch (error) {
       return { ok: false, message: error.message }
     }
+    // Some adapters render unsupported elements as plain placeholders. Avoid
+    // delivering a partial message while telling the operator it was sent.
+    for (const [capability, label] of mediaCapabilities) {
+      if (content.some(node => node.type === capability) && bot.supports?.(capability, row.type) === false)
+        return { ok: false, message: '当前适配器在此会话不支持' + label + '，请移除后再发送' }
+    }
     const target = { platform: row.platform, botId: row.botId, type: row.type, id: row.room } as const
     if (!isHostOwner(ctx, req)) return denied(res)
     try {
-      const result = await withSendTarget(bot, target, () =>
-        bot.sendMessage(row.room, content, { signal: AbortSignal.timeout(60000) }))
-      const accepted = acknowledged(result)
-      return accepted ? { ok: true } : { ok: false, message: '未确认发送成功，请先核对群内消息和适配器日志' }
+      const result = await sendToTarget(bot, target, content, {
+        signal: AbortSignal.timeout(60000),
+        ...(destination.guildId && { guildId: destination.guildId }),
+        ...(replyTo && { replyTo }),
+      })
+      if (acknowledged(result)) return { ok: true }
     } catch {
-      return { ok: false, message: '未确认发送成功，请先核对群内消息和适配器日志' }
+      // The adapter may have delivered part of the message. Never retry here.
     }
+    return { ok: false, message: '未确认发送成功，请先核对会话记录和适配器日志' }
   })
 
   http.route('/panel/messages/detail', async (req, res) => {
@@ -96,8 +122,10 @@ export function registerFeedActions(http: ReturnType<typeof createHttp>, ctx,
     if (!bot || !part || typeof part === 'string' || !part.id) return { ok: false }
     try {
       if (part.kind === 'quote') {
-        const message = await bot.getMessage(row.room, part.id)
-        if (!message || message.channelId !== row.room || message.id !== part.id ||
+        const channel = address(row)?.channelId
+        if (!channel) return { ok: false }
+        const message = await bot.getMessage(channel, part.id)
+        if (!message || message.channelId !== channel || message.id !== part.id ||
           message.channelType && message.channelType !== row.type) return { ok: false }
         if (!isHostOwner(ctx, req) || account(row) !== bot) return { ok: false }
         return { ok: true, name: clean(message.userName || message.userId),

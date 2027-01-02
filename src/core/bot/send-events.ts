@@ -6,7 +6,7 @@ import { isOwnerVerification } from './owner-pairing.ts'
 import { adapterMessage, messageEvent } from '../message/satori/event.ts'
 import type { MessageEvent } from '../../types/core/session.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { BotLike } from '../../types/adapter/bot.ts'
+import type { BotLike, SendOptions } from '../../types/adapter/bot.ts'
 import type { Target } from '../../types/core/target.ts'
 import type { SessionLike } from '../../types/core/session.ts'
 import type { Element } from '../../types/core/element.ts'
@@ -70,7 +70,7 @@ export async function captureSentContent<T>(bot: BotLike, id: string, send: () =
 }
 
 const current = new AsyncLocalStorage<SendContext>()
-export function withSendTarget<T>(bot: BotLike, target: Target, send: () => T): T {
+export function withSendTarget<T>(bot: BotLike, target: Target, send: () => T, guildId?: string): T {
   return current.run(
     {
       bot,
@@ -78,11 +78,22 @@ export function withSendTarget<T>(bot: BotLike, target: Target, send: () => T): 
       target,
       type: target.type,
       channelId: target.type === 'private' ? undefined : target.id,
+      guildId,
       isPrivate: target.type === 'private',
     },
     send,
   )
 }
+
+// Private targets address a person. A platform can map that person to a
+// different direct channel, so never pass the observed DM channel as a user.
+export function sendToTarget(bot: BotLike, target: Target, content: unknown, options?: SendOptions) {
+  const send = () => target.type === 'private'
+    ? bot.sendPrivateMessage(target.id, content, options)
+    : bot.sendMessage(target.id, content, options)
+  return withSendTarget(bot, target, send, options?.guildId)
+}
+
 export const currentSendSession = () => current.getStore()
 export const withSendSession = <T>(session: SessionLike, send: () => T): T =>
   current.run(session, send)
@@ -98,7 +109,7 @@ export function createSendEvents(
     elements: Element[],
     send: (elements: Element[], changed: boolean) => Promise<unknown>,
     prepare?: (data: SendEvent) => Promise<Element[][]>,
-    options?: import('../../types/adapter/bot.ts').SendOptions,
+    options?: SendOptions,
   ) {
     const context = current.getStore()
     const same =

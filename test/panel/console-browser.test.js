@@ -75,7 +75,7 @@ async function consolePage(t, reply) {
   page.setDefaultTimeout(8000)
   page.on('pageerror', error => errors.push(error.message))
   await page.setRequestInterception(true)
-  page.on('request', request => {
+  page.on('request', async request => {
     const url = new URL(request.url())
     if (url.origin !== 'https://console.test') return request.abort()
     if (request.isNavigationRequest()) return request.respond({
@@ -83,7 +83,7 @@ async function consolePage(t, reply) {
     })
     const path = url.pathname.replace(/^\/aurabot\/api/, '') + url.search
     calls.push([request.method(), path])
-    const result = reply(path, request)
+    const result = await reply(path, request)
     if (Buffer.isBuffer(result)) return request.respond({ status: 200, contentType: 'image/gif', body: result })
     return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(result ?? {}) })
   })

@@ -8,6 +8,7 @@ import { normalize } from '../../src/core/config/state/normalize.ts'
 import { LEGACY_SATORI_PLATFORMS } from '../../src/core/config/state/satori-platform.ts'
 import { satoriAdapter } from '../../packages/adapters/satori/src/index.ts'
 import { messageIds } from '../../src/core/bot/receipts.ts'
+import { feedDelivery } from '../helpers/feed-delivery.js'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
@@ -214,6 +215,45 @@ async function waitFor(check, timeoutMs = 2000) {
   }
   throw new Error('等待超时')
 }
+
+test('实时消息经 Satori 向私聊和频道发出一条带有前置引用、文字和图片的请求', async t => {
+  const server = await startSatoriServer()
+  const route = feedDelivery()
+  let handle
+  t.after(async () => {
+    await handle?.dispose().catch(() => {})
+    await server.close()
+  })
+  handle = await startAdapter(
+    new BotRegistry(), satoriAdapter(), { endpoint: server.endpoint, platform: 'discord' },
+    { platform: 'discord', log() {}, emitMessage: route.receive },
+    { wrapBot: raw => route.wrap(raw) },
+  )
+  server.pushEvent({
+    sn: 1, type: 'message-created', message: { id: 'dm-source', content: '私聊' },
+    channel: { id: 'dm-9', type: 1 }, user: { id: 'u9', name: '小红' },
+  })
+  const dm = await waitFor(() => route.feed.read('', 0).rows[0])
+  assert.equal(dm.type, 'private')
+  assert.equal(dm.room, 'u9')
+  const channel = route.receive({
+    type: 'channel', channelId: 'pub', guildId: 'g', userId: 'u9', messageId: 'ch-source', content: '频道',
+  })
+  const data = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  for (const row of [dm, channel]) {
+    assert.deepEqual(await route.send(row, {
+      text: 'A <&>', quoteSeq: row.seq, guildId: row.guildId || '', files: [{ name: 'dot.png', data }],
+    }), { ok: true })
+  }
+  assert.deepEqual(server.state.directs, [])
+  assert.deepEqual(server.state.posts.map(p => p.body.channel_id), ['dm-9', 'pub'])
+  assert.deepEqual(server.state.posts.map(p => p.body.content), ['dm-source', 'ch-source'].map(id =>
+    `<quote id="${id}"/>A &lt;&amp;&gt;<img src="${data}" name="dot.png" mime="image/png"/>`))
+  assert.deepEqual(route.events.map(e => [e.type, e.isProactive, e.sourceMessageId, e.guildId]),
+    [['private', true, undefined, undefined], ['channel', true, undefined, 'g']])
+  assert.deepEqual(route.feed.read('', 0).rows.filter(r => r.outgoing).map(r => [r.type, r.room, r.quotable]),
+    [['private', 'u9', true], ['channel', 'pub', true]])
+})
 
 test('Satori 适配器：真连服务端、收事件、发消息、断开', async (t) => {
   const server = await startSatoriServer()

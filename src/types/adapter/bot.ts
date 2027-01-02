@@ -34,6 +34,8 @@ export type Capability =
   | 'reaction'
 
 export interface SendOptions {
+  /** 目标频道所属的服务器。平台的频道 ID 仅在服务器内唯一时用于定位。 */
+  guildId?: string
   /** 被动回复对应的原始平台消息。与引用目标 replyTo、发送回执相互独立。 */
   messageId?: string
   sourceUserId?: string

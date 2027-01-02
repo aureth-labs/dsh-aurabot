@@ -1,4 +1,6 @@
 import { beginReceipt, readReceipt } from '../../../src/core/message/receipt.ts'
+import { indexFeedGuilds } from '../../../src/core/message/feed-scope.ts'
+import { sourceMessageId } from '../../../src/core/message/source-id.ts'
 import { randomUUID } from 'node:crypto'
 import { messageFeedLimit, type FeedMessage } from '../../../src/types/core/feed-message.ts'
 import type { BotLike } from '../../../src/types/adapter/bot.ts'
@@ -7,7 +9,7 @@ import type { SendEvent } from '../../../src/core/bot/send-events.ts'
 import { isSandboxBot } from '../../../src/core/config/owners.ts'
 import { isHostOwner } from '../../../src/core/runtime/host-owner.ts'
 import { clean, preview } from './feed-preview.ts'
-import { registerFeedActions } from './feed-actions.ts'
+import { registerFeedActions, type FeedAddress } from './feed-actions.ts'
 import type { createHttp } from '../http.ts'
 import { createFeedMedia, type ResolveBot } from './feed-media.ts'
 
@@ -42,6 +44,7 @@ export function createMessageFeed(ffmpegPath?: () => string) {
   let seq = 0
   const rows: FeedMessage[] = []
   const details = new WeakMap<FeedMessage, ReturnType<typeof elementSnapshot>>()
+  const addresses = new WeakMap<FeedMessage, FeedAddress>()
   const media = createFeedMedia(ffmpegPath)
   const seen = new Map<string, FeedMessage>()
   const keys: string[] = []
@@ -68,12 +71,28 @@ export function createMessageFeed(ffmpegPath?: () => string) {
         userId: clean(outgoing ? bot.selfId : msg.userId, 512),
       }
       if (!outgoing) beginReceipt(msg, row)
+      else if (!row.guildId) {
+        // Keep an old receipt from moving to another server when the original
+        // inbound row drops out of the rolling feed.
+        const hint = indexFeedGuilds(rows)(row)
+        if (hint || hint === null) row.guildHint = hint
+      }
       try {
         const detail = elementSnapshot(msg)
-        if (row.type === 'group' && detail.messageId.trim() && detail.messageId === String(msg.messageId) &&
+        if (sourceMessageId(msg.messageId) === detail.messageId && detail.messageId === String(msg.messageId) &&
             !/[\x00-\x1f]/.test(detail.messageId)) row.quotable = true
         details.set(row, detail)
       } catch {}
+      // A DM is addressed by peer for sending, by native channel for lookups.
+      // Keep routing metadata server-side and never send to a redacted label.
+      if (['group', 'channel', 'private'].includes(row.type) &&
+          row.platform === bot.platform && row.botId === bot.id && row.selfId === bot.selfId &&
+          row.room === room && row.guildId === (msg.guildId || undefined) &&
+          !/[\x00-\x1f]|\*{3}|…$/.test(room) && !/[\x00-\x1f]|\*{3}|…$/.test(row.guildId || '')) {
+        addresses.set(row, { channelId: msg.channelId || room, guildId: row.guildId,
+          messageId: row.quotable ? details.get(row)?.messageId : undefined,
+          replyTo: outgoing ? undefined : sourceMessageId(msg.replyTo) })
+      } else delete row.quotable
       rows.push(row)
       seq = row.seq
       keys.push(key)
@@ -95,7 +114,7 @@ export function createMessageFeed(ffmpegPath?: () => string) {
     },
     sent(event: SendEvent) {
       record(event.bot, {
-        type: event.type, userId: event.userId || event.target.id,
+        type: event.type, userId: event.type === 'private' ? event.target.id : event.userId || event.target.id,
         channelId: event.channelId || event.target.id, elements: event.elements,
         messageId: event.messageId, guildId: event.guildId || event.event?.guild?.id,
       }, true)
@@ -105,6 +124,21 @@ export function createMessageFeed(ffmpegPath?: () => string) {
       return rows[number - (seq - rows.length) - 1]
     },
     elements: (row: FeedMessage) => details.get(row),
+    address(row: FeedMessage) {
+      const stored = addresses.get(row)
+      if (!stored || !row.outgoing) return stored
+      const guildId = row.guildId || indexFeedGuilds(rows)(row)
+      if (guildId === null) return
+      // Keep the adapter's thread hint across our own receipts, e.g. when
+      // writing a second message in a comment channel that requires a parent.
+      const previous = rows.findLast(m => !m.outgoing && m.seq < row.seq &&
+        m.platform === row.platform && m.botId === row.botId && m.selfId === row.selfId &&
+        m.type === row.type && m.room === row.room && m.guildId === (guildId || undefined))
+      const incoming = previous && addresses.get(previous)
+      return { ...stored, guildId: guildId || undefined, replyTo: incoming?.replyTo,
+        channelId: row.type === 'private' && stored.channelId === row.room && incoming
+          ? incoming.channelId : stored.channelId }
+    },
     attachment: media.get,
     clear() {
       media.clear()
@@ -128,7 +162,7 @@ export function registerMessageFeed(
   resolve: ResolveBot = () => undefined,
   liveWork: () => any[] = () => [],
 ) {
-  registerFeedActions(http, ctx, feed.locate, resolve, row => feed.elements(row)?.messageId)
+  registerFeedActions(http, ctx, feed.locate, resolve, feed.address)
   http.route('/panel/messages/elements', (req, res) => {
     if (!isHostOwner(ctx, req)) {
       res.statusCode = 403

@@ -4,7 +4,7 @@ import { activeCapture, failStore } from '../context/context.ts'
 import { renderInlineTags } from '../../../../src/chat/reply/format/inline-html.ts'
 import { roomOf } from '../../../../src/core/bot/room.ts'
 import { confirmedActions, messageIds, partialIds, sentIds as receiptIds } from '../../../../src/core/bot/receipts.ts'
-import { captureSentContent, withSendTarget } from '../../../../src/core/bot/send-events.ts'
+import { captureSentContent, sendToTarget } from '../../../../src/core/bot/send-events.ts'
 import { voiceReasons } from '../../../../src/core/bot/voice-feedback.ts'
 import { DeliveryError, isDefiniteFailure } from '../../../../src/core/bot/delivery.ts'
 
@@ -48,9 +48,7 @@ export function createTransport({
         throw Object.assign(new Error('原发送账号已离线或切换'), {
           code: 'AURABOT_DELIVERY', outcome: 'rejected', transport: true,
         })
-      return withSendTarget(bot, target, () => tgt.kind === 'private'
-        ? bot.sendPrivateMessage(tgt.id, message, options)
-        : bot.sendMessage(tgt.id, message, options))
+      return sendToTarget(bot, target, message, options)
     }
     return hooks?.transmit ? hooks.transmit(send) : send()
   }

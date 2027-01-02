@@ -5,11 +5,11 @@ import { IconButton } from '../../affectui/IconButton.tsx'
 import { Button } from '../../openaffectui/ui/Button.tsx'
 import { post } from '../../core/api/api.ts'
 import { upload } from '../overview/CompanionMedia.tsx'
-import type { FeedBot, FeedRoom } from './feed-model.ts'
+import { roomType, type FeedBot, type FeedRoom } from './feed-model.ts'
 import type { FeedMessage } from '../../../src/types/core/feed-message.ts'
 
-export function FeedComposer({ bot, room, epoch, onSent, quote, clearQuote }: {
-  bot: FeedBot; room: FeedRoom; epoch: string; onSent: () => void
+export function FeedComposer({ bot, room, compact, epoch, onSent, quote, clearQuote }: {
+  bot: FeedBot; room: FeedRoom; compact: boolean; epoch: string; onSent: () => void
   quote: FeedMessage | null; clearQuote: (seq: number) => void
 }) {
   const [text, setText] = useState('')
@@ -21,7 +21,10 @@ export function FeedComposer({ bot, room, epoch, onSent, quote, clearQuote }: {
   const active = useRef(false)
   const pending = useRef(false)
   const sequence = useRef(0)
-  const disabled = busy || !bot.online
+  const unavailable = !bot.online ? '机器人已离线' : room.unresolvedGuild ? '无法确定所属服务器，请选择对应的会话' : ''
+  const label = roomType[room.type] + '消息'
+  const prompt = compact ? '输入' + label : '以' + bot.name + '的身份发到「' + room.name + '」'
+  const disabled = busy || !!unavailable
   useEffect(() => {
     if (quote && !disabled) field.current?.focus()
   }, [quote, disabled])
@@ -40,9 +43,10 @@ export function FeedComposer({ bot, room, epoch, onSent, quote, clearQuote }: {
       const data = await Promise.all(files.map(upload))
       if (!active.current) return
       const result = await post('/panel/messages/send',
-        { epoch, seq: room.last.seq, room: room.id, text, files: data, quoteSeq: quote?.seq }, AbortSignal.timeout(65000))
+        { epoch, seq: room.last.seq, room: room.id, type: room.type, guildId: room.guildId || '',
+          text, files: data, quoteSeq: quote?.seq }, AbortSignal.timeout(65000))
       if (!active.current) return
-      if (!result?.ok) return setError(result?.message || '发送失败，请核对群内记录')
+      if (!result?.ok) return setError(result?.message || '发送失败，请核对会话记录')
       setText('')
       setFiles([])
       if (quote) clearQuote(quote.seq)
@@ -76,8 +80,8 @@ export function FeedComposer({ bot, room, epoch, onSent, quote, clearQuote }: {
     {!!files.length && <div className="companion-files">{files.map((f, i) =>
       <Button variant="plain" type="button" key={i} disabled={busy} aria-label={'移除附件 ' + f.name}
         onClick={() => setFiles(files.filter((_, n) => n !== i))}>{f.name} ×</Button>)}</div>}
-    <ChatBar label="群聊消息" field={field} value={text} onValue={v => { setError(''); setText(v) }}
-      disabled={disabled} placeholder={bot.online ? '以' + bot.name + '的身份发到「' + room.name + '」' : '机器人已离线'}
+    <ChatBar label={label} field={field} value={text} onValue={v => { setError(''); setText(v) }}
+      disabled={disabled} placeholder={unavailable || prompt}
       onSend={() => { void send() }} leading={
         <IconButton data-glide label="添加附件" disabled={disabled} onClick={() => picker.current.click()}
           icon={<svg viewBox="0 0 24 24" width="21" height="21" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 3v18M3 12h18" /></svg>} />}>

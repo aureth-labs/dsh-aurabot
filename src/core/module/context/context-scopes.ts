@@ -3,7 +3,7 @@ import { availability, serviceKey, dependencyKeys, matchResponse } from './appli
 import { Context as RuntimeContext } from './runtime.ts'
 import { stringify } from '../../message/element/element.ts'
 import type { ElementSource } from '../../../types/core/element.ts'
-import { knownChannel, withSendTarget } from '../../bot/send-events.ts'
+import { knownChannel, sendToTarget } from '../../bot/send-events.ts'
 import { broadcastMessages } from '../../bot/instance/protocol.ts'
 import { assertTarget } from '../../pipeline/target.ts'
 import type { BotsAccessor, BotLike } from '../../../types/adapter/bot.ts'
@@ -202,12 +202,7 @@ export function installScopes(
         replyTo: options.replyTo,
         timeoutMs: options.timeoutMs,
       }
-      const transmit = () => runHere(() =>
-        withSendTarget(bot, target, () =>
-          target.type === 'private'
-            ? bot.sendPrivateMessage(target.id, content, sendOptions)
-            : bot.sendMessage(target.id, content, sendOptions),
-        ))
+      const transmit = () => runHere(() => sendToTarget(bot, target, content, sendOptions))
       return sentIds(await (api.deliver ? api.deliver(target, content, transmit, options) : transmit()))
     }
     const thoughtTarget = async (bot: BotLike, channel: string | Pick<Target, 'id' | 'type'>) => {

@@ -10,7 +10,7 @@ import { platformLabel } from '../../core/ui/bot-account.ts'
 import { Btn, Pending } from '../../core/ui/ui.ts'
 import { platformSearch } from '../../core/canvas.ts'
 import { messageFeedLimit, type FeedMessage, type FeedAttachment, type FeedWork } from '../../../src/types/core/feed-message.ts'
-import { groupMessages, isPlatformConnection, matchingMessages, type FeedBot, type FeedRoom } from './feed-model.ts'
+import { groupMessages, isPlatformConnection, matchingMessages, roomType, type FeedBot, type FeedRoom } from './feed-model.ts'
 import { showOriginal } from '../../../packages/adapters/sandbox/web/preview.ts'
 import { FeedComposer } from './FeedComposer.tsx'
 import { Quote, Mention, observeMedia } from './FeedParts.tsx'
@@ -72,7 +72,6 @@ function useFeed(paused: boolean) {
   return { rows, work, error, loaded, refreshNow, ...cursor.current }
 }
 
-const roomType = { group: '群聊', private: '私聊', channel: '频道' }
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' })
 
 function Avatar({ bot, room, message }: { bot: FeedBot; room?: FeedRoom; message?: FeedMessage }) {
@@ -212,7 +211,7 @@ function WorkStatus({ item, refreshNow, label = '' }) {
   )
 }
 
-function Conversation({ st, canvas, go, bot, room, matches, paused, pause, back, epoch, refreshNow, work, toast }) {
+function Conversation({ st, canvas, go, bot, room, compact, matches, paused, pause, back, epoch, refreshNow, work, toast }) {
   const [settings, showSettings] = useState(false)
   const [view, inspect] = useState(null)
   const [quote, setQuote] = useState(null as FeedMessage | null)
@@ -254,19 +253,19 @@ function Conversation({ st, canvas, go, bot, room, matches, paused, pause, back,
     </div>
     {settings && <EffectiveScope st={st} canvas={canvas} go={go} room={room} close={() => showSettings(false)} />}
     {view && <FeedInspector key={view.kind + view.message.seq} view={view} setView={inspect} epoch={epoch}
-      onQuote={setQuote} toast={toast} />}
+      onQuote={room.unresolvedGuild ? undefined : setQuote} toast={toast} />}
     <footer>
-      <span>{paused ? '已暂停' : '实时'}{room.type !== 'group' && ' · 只读'}</span>
+      <span>{paused ? '已暂停' : '实时'}</span>
       <Button variant="plain" disabled={start === 0} onClick={() => { pause(true); setPage(page + 1) }}>更早</Button>
       <span><FlowNumber value={start + 1} />–<FlowNumber value={end} /> / <FlowNumber value={matches.length} /></span>
       <Button variant="plain" disabled={!page} onClick={() => setPage(page - 1)}>较新</Button>
     </footer>
-    {room.type === 'group' && <FeedComposer bot={bot} room={room} epoch={epoch} quote={quote}
+    <FeedComposer bot={bot} room={room} compact={compact} epoch={epoch} quote={quote}
       clearQuote={seq => setQuote(current => current?.seq === seq ? null : current)} onSent={() => {
       setPage(0)
       pause(false)
       refreshNow.current?.()
-    }} />}
+    }} />
   </section>
 }
 
@@ -426,7 +425,7 @@ export function MessageFeed({ st, onAddBot, go, canvas = undefined, toast }) {
       </aside>
       {showing && current && active ?
         <Conversation st={st} canvas={canvas} go={go} key={JSON.stringify([epoch, active.key, query])} bot={current} room={active} epoch={epoch} refreshNow={refreshNow}
-          work={work.filter(local)} toast={toast}
+          work={work.filter(local)} toast={toast} compact={compact}
           matches={filtered.get(active.key)} paused={paused} pause={setPaused} back={() => setInChat(false)} /> :
         <div className="feed-empty">{query ? '没有匹配的消息' : current && !rooms.length ? (
           <div className="feed-wait">

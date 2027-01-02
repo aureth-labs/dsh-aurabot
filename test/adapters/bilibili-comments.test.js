@@ -12,6 +12,7 @@ import { apply } from '../../packages/adapters/bilibili/src/plugin.ts'
 import { accountFile, writeSession } from '../../packages/modules/bilibili/session.ts'
 import { createBilibiliService } from '../../packages/modules/bilibili/service.ts'
 import { createFakeDsh } from '../helpers/fake-dsh.js'
+import { feedDelivery } from '../helpers/feed-delivery.js'
 import { createHub } from '../../packages/modules/chat/index.ts'
 import { normalize } from '../../src/core/config/index.ts'
 import { createTurnQueue } from '../../packages/modules/chat/turn/queue.ts'
@@ -75,7 +76,7 @@ function platform() {
   return state
 }
 
-async function connect(t, p) {
+async function connect(t, p, feed) {
   const dir = tempV2Dir(join(tmpdir(), 'aurabot-bili-comments-'))
   writeSession(accountFile('42', dir), 'bili_jct=test')
   const ctrl = new AbortController(),
@@ -100,7 +101,7 @@ async function connect(t, p) {
           { signal: ctrl.signal, emitMessage: (event) => events.push(event) },
         )
         disconnect = () => spec.disconnect(raw)
-        bot = wrapAdapterBot(raw, { allowed: () => true, log() {} })
+        bot = feed ? feed.wrap(raw) : wrapAdapterBot(raw, { allowed: () => true, log() {} })
       },
     },
     { selfId: '42', requestTimeout: 3000, pollInterval: 60000, ignoreOfflineMessages: false },
@@ -108,6 +109,26 @@ async function connect(t, p) {
   await until(() => events.length >= 4)
   return { bot, events, disconnect, service }
 }
+
+test('实时消息向视频频道回复评论，保留直接父楼层且不把不支持的附件发成占位文字', async t => {
+  const p = platform(), feed = feedDelivery()
+  const { events } = await connect(t, p, feed)
+  const first = feed.receive(events.find(e => e.messageId === '205'))
+  const last = feed.receive(events.find(e => e.messageId === '206'))
+  assert.deepEqual(await feed.send(last, { text: '直接发送' }), { ok: true })
+  const receipt = feed.feed.read('', 0).rows.at(-1)
+  assert.equal(receipt.outgoing, true)
+  assert.deepEqual(await feed.send(receipt, { text: '再发一条' }), { ok: true })
+  assert.deepEqual(await feed.send(receipt, { text: '引用较早一条', quoteSeq: first.seq }), { ok: true })
+  const unsupported = await feed.send(last, {
+    text: '不应发送', files: [{ name: 'notes.txt', data: 'data:text/plain;base64,YWJj' }],
+  })
+  assert.equal(unsupported.ok, false)
+  assert.match(unsupported.message, /不支持文件/)
+  assert.deepEqual(p.posts.map(row => row.slice(2)), [
+    ['206', '直接发送'], ['206', '再发一条'], ['205', '引用较早一条'],
+  ])
+})
 
 test('适配器断开后同一账号仍可发一级评论和回复未接收的楼层', async t => {
   const p = platform()

@@ -1,4 +1,5 @@
 import { sandboxAdapterId } from '../../../src/core/bot/sandbox.ts'
+import { indexFeedGuilds } from '../../../src/core/message/feed-scope.ts'
 import type { FeedMessage } from '../../../src/types/core/feed-message.ts'
 import { accountName } from '../../core/ui/account-identity.ts'
 
@@ -13,12 +14,14 @@ interface Connection {
 }
 
 export const isPlatformConnection = (row: Connection) => row.instanceId !== sandboxAdapterId
+export const roomType = { group: '群聊', private: '私聊', channel: '频道' }
 
 export interface FeedRoom {
   key: string
   id: string
   type: FeedMessage['type']
   guildId?: string
+  unresolvedGuild?: boolean
   name: string
   messages: FeedMessage[]
   last: FeedMessage
@@ -57,22 +60,17 @@ export function groupMessages(connections: Connection[], rows: FeedMessage[], co
     if (row.status === 'online')
       account(row.platform, row.id, row.selfId, row)
   }
-  // Some transports omit the guild on outbound acknowledgements. Associate them
-  // with the only known guild for this room, never guess between two servers.
-  const guilds = new Map<string, string | null>()
-  const roomKey = (m: FeedMessage) => JSON.stringify([m.platform, m.botId, m.selfId, m.type, m.room])
-  for (const m of rows) if (m.guildId) {
-    const key = roomKey(m)
-    guilds.set(key, guilds.has(key) && guilds.get(key) !== m.guildId ? null : m.guildId)
-  }
+  const guildOf = indexFeedGuilds(rows)
   for (const m of rows) {
     const bot = account(m.platform, m.botId, m.selfId)
-    const guild = guilds.get(roomKey(m))
-    const key = JSON.stringify([bot.key, m.type, m.room, ...(guild === null ? [m.guildId || ''] : [])])
+    const guild = guildOf(m)
+    const guildId = m.guildId || guild || undefined
+    const unresolvedGuild = guild === null && !m.guildId && m.outgoing
+    const key = JSON.stringify([bot.key, m.type, m.room, unresolvedGuild ? null : guildId || ''])
     let room = bot.rooms.get(key)
     if (!room) {
       room = { key, id: m.room, type: m.type, name: m.room, messages: [], last: m, received: 0,
-        guildId: m.guildId || guild || undefined }
+        guildId, unresolvedGuild }
     }
     if (!room.messages.length || m.name && m.name !== m.room)
       room.name = (m.name || m.room) + (guild === null ? ' · ' + (m.guildId || '服务器未知') : '')

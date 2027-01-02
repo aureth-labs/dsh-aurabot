@@ -72,8 +72,8 @@ export function FeedMenu({ view, setView, onQuote, toast }) {
       {icon('M8 8h13v13H8zM16 5V3H3v13h2')}复制</button>
     <button type="button" role="menuitem" onClick={() => setView({ kind: 'raw', message: m })}>
       {icon('m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16')}查看原始消息元素</button>
-    <button type="button" role="menuitem" disabled={!m.quotable}
-      title={m.type !== 'group' ? '该会话只读' : !m.quotable ? '缺少平台消息 ID，无法引用' : undefined}
+    <button type="button" role="menuitem" disabled={!onQuote || !m.quotable}
+      title={!onQuote ? '无法确定所属服务器' : !m.quotable ? '缺少可用的平台消息 ID，无法引用' : undefined}
       onClick={() => { setView(null); onQuote(m) }}>
       {icon('m10 5-7 6 7 6v-4c5 0 8 1 11 6 0-8-3-10-11-10z')}引用</button>
   </div>

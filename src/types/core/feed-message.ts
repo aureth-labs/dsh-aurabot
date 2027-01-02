@@ -34,6 +34,8 @@ export interface FeedMessage {
   type: TargetType
   room: string
   guildId?: string
+  /** Server inferred when the receipt arrived. Null marks an ambiguous destination. */
+  guildHint?: string | null
   name: string
   sender: string
   userId: string
