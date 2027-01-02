@@ -67,7 +67,7 @@ test('旧安装沿用原库，拒绝接管无关目录或将 V1 子目录设为�
   assert.equal(needsStorageSetup(), false)
 })
 
-test('正式版、Echo、Dive 和 Canvas 独立定位，不嵌套也不继承旧数据', t => {
+test('正式版、Echo、Dive 和 Canvas 独立定位，不嵌套也不接管父目录或 Canvas 档案', t => {
   const base = fixture(t)
   const canvas = join(base, 'canvas')
   const dive = join(base, 'dive')

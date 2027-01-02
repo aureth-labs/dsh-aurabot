@@ -1,4 +1,4 @@
-import { v2ReleaseKind } from '../../../src/core/runtime/release-policy.ts'
+import { compareVersions, v2ReleaseKind } from '../../../src/core/runtime/release-policy.ts'
 import { FlowNumber, VersionText } from './CountText.tsx'
 import React, { useEffect, useRef, useState } from './react.ts'
 import { panelGet, post } from '../api/api.ts'
@@ -12,8 +12,13 @@ export function versionDataNotice(from: string, to: string) {
     const kind = v2ReleaseKind('v' + v.split('+')[0])
     return kind === 'candy' ? 'stable' : kind
   }
-  return series(from) === series(to) ? '' :
-    '跨系列安装会切换到独立的数据目录，原数据保留。请先在「备份」导出完整 ZIP，切换后按需导入。'
+  const source = series(from), target = series(to)
+  if (source === target) return ''
+  if (target === 'echo' && compareVersions(to, '2.0.0-echo.2') >= 0)
+    return '首次启动时，如果 Echo 目录为空，系统会自动复制同一位置的 Dive 配置和数据。已有 Echo 数据不会被覆盖，原 Dive 数据保留。'
+  if (source === 'echo' && target === 'dive')
+    return '回退后会使用原来的 Dive 数据。Echo 数据保留，两个版本的改动不会互相同步。'
+  return '跨系列安装会切换到独立的数据目录，原数据保留。请先在「备份」导出完整 ZIP，切换后按需导入。'
 }
 
 export function SourceUpgrade({ toast }) {

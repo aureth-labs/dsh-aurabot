@@ -11,12 +11,12 @@ AuraBot is a chatbot framework for DeepSeek Harness. Give your bot a personality
 In DeepSeek Harness, open **Plugins → Add plugin** and enter the npm package and exact version below. Select **Install**, then **Enable now**.
 
 ```text
-dsh-aurabot-qq@2.0.0-echo.1
+dsh-aurabot-qq@2.0.0-echo.2
 ```
 
 Use an exact version for a new release. The host can resolve a tag to an older package. V2 previews have separate npm tags and `latest` still points to V1.
 
-Check for updates in **Overview** or **About**, or select a published V2 version in **Backup**. DSH manages the installation. Export a full backup ZIP before switching release series, as each series has its own data directory.
+Check for updates in **Overview** or **About**, or select a published V2 version in **Backup**. DSH manages the installation. Starting with Echo.2, the first launch with an empty Echo directory copies settings, plugins, memory and session mappings from Dive in the same storage location. No ZIP is needed. Existing Echo data, including Echo.1 data, is preserved. Each series then saves changes independently. Rolling back opens the original Dive data and switching back to Echo resumes where you left off. Use a full backup ZIP when moving to another computer or storage location.
 
 Open **Overview** in AuraBot and send `inspect`. When the reply shows your platform, channel, and user ID, you’re ready to configure a model and try a conversation.
 

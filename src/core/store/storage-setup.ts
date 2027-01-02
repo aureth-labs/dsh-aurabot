@@ -3,13 +3,15 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, unlinkSync
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { ROOT } from '../support/util/root.ts'
 import { validateStorageRoot } from './layout.ts'
+import { diveSourceForEcho } from './import-version.ts'
 import { defaultStorageBase, savedDirectory, storageFolder, storageRoot } from './version-root.ts'
 
 export function needsStorageSetup() {
   if (process.env.AURABOT_DATA_DIR || savedDirectory()) return false
   const root = storageRoot()
   // 旧安装没有位置文件。保留尚未整理的旧布局，避免误开一个空库。
-  return !existsSync(root) || !readdirSync(root).length
+  if (existsSync(root) && readdirSync(root).length) return false
+  return !diveSourceForEcho(root)
 }
 
 function inside(parent: string, path: string) {

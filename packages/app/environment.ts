@@ -47,6 +47,7 @@ export function createEnvironment(ctx, {
   let previousData: string | undefined
   let rolledBack: { snapshotId: string; archivedCurrent: string } | undefined
   let resetError = ''
+  let inheritedDive = false
   try {
     previousData = applyPendingReset()
     rolledBack = applyPendingRollback()
@@ -54,12 +55,13 @@ export function createEnvironment(ctx, {
     resetError = error instanceof Error ? error.message : String(error)
   }
   if (!resetError) {
-    prepareStorage()
+    inheritedDive = prepareStorage() === 'dive'
     resumeSessionOpening(ctx)
   }
   const debugSwitch = { on: false }
   const logger = createLogger({ dsh: ctx, debugEnabled: () => debugSwitch.on })
   const log = logger.child('core')
+  if (inheritedDive) log.info('首次启动 Echo，已从 Dive 复制配置和数据。原 Dive 目录保留，后续两边独立保存。')
   if (resetError) log.error('数据重置未完成：' + resetError)
   if (previousData) log.info('数据已重置，原目录已归档：' + previousData)
   if (rolledBack)

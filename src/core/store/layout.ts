@@ -138,7 +138,7 @@ export function validateStorageRoot(root: string) {
 export function prepareStorage() {
   const root = storageRoot()
   validateStorageRoot(root)
-  importPreviousV2(root)
+  const imported = importPreviousV2(root, { inheritDive: true })
   directory(root)
   const marker = join(root, 'config/.layout-v2')
   active.delete(root)
@@ -220,4 +220,5 @@ export function prepareStorage() {
   } finally {
     lock.close()
   }
+  return imported
 }

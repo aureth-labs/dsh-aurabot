@@ -27,6 +27,7 @@ before(async () => {
       import { CSS } from './client/core/ui/base-styles.ts'
       import { Logs } from './packages/modules/logger/web/Panel.tsx'
       import { UpdateNotes } from './client/tabs/overview/UpdateNotes.tsx'
+      import { VersionDialog } from './client/core/ui/VersionDialog.tsx'
       import { Activity } from './client/tabs/overview/Activity.tsx'
       import { Mood } from './packages/modules/mood/web/Panel.tsx'
       import { MemoryTab } from './packages/modules/memory/web/Panel.tsx'
@@ -34,7 +35,7 @@ before(async () => {
       import globalStyle from './client/tabs/global/panel.css'
       import companionStyle from './client/tabs/overview/companion.css'
       const root = createRoot(document.getElementById('root'))
-      const pages = { Logs, UpdateNotes, Mood, MemoryTab, DownloadMirrors, Activity }
+      const pages = { Logs, UpdateNotes, VersionDialog, Mood, MemoryTab, DownloadMirrors, Activity }
       function View({ Page, props }) {
         const [draft, setDraft] = React.useState(props.st?.config || {})
         window.draft = draft
@@ -250,9 +251,28 @@ async function clickLabel(page, selector, label) {
   await handle.click()
 }
 
+test('版本选择区分首次继承、旧 Echo、回退与同系列重装，不会自动提交', requirements, async t => {
+  const versions = ['2.0.0-echo.2', '2.0.0-echo.1', '2.0.0-dive.21']
+  const { page, calls, show, refresh } = await consolePage(t, path =>
+    path === '/panel/v2/versions' ? { ok: true, versions } : { ok: true, task: null })
+  const selector = 'select[aria-label="目标版本"]'
+  await show('VersionDialog', { name: 'AuraBot', current: versions[2] })
+  await page.waitForFunction(() => document.body.innerText.includes('自动复制同一位置的 Dive'))
+  await page.select(selector, versions[1])
+  await page.waitForFunction(() => document.body.innerText.includes('导出完整 ZIP'))
+  assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /自动复制/)
+  await refresh()
+  await show('VersionDialog', { name: 'AuraBot', current: versions[0] })
+  await page.waitForFunction(() => document.body.innerText.includes('同版本的发行包'))
+  assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /自动复制|导出完整 ZIP/)
+  await page.select(selector, versions[2])
+  await page.waitForFunction(() => document.body.innerText.includes('回退后会使用原来的 Dive 数据'))
+  assert.equal(calls.filter(([method]) => method === 'POST').length, 0)
+})
+
 test('概览和关于都显示 npm 标签，只在确认后提交已核实的精确版本与摘要', requirements, async t => {
   const st = { version: '2.0.0-dive.21', config: { update: { channel: 'development' } } }
-  const latest = '2.0.0-echo.1'
+  const latest = '2.0.0-echo.2'
   const integrity = 'sha512-' + Buffer.alloc(64, 47).toString('base64')
   const posts = []
   const { page, show } = await consolePage(t, (path, request) => {
@@ -276,7 +296,10 @@ test('概览和关于都显示 npm 标签，只在确认后提交已核实的精
   await show('UpdateNotes', { st })
   await page.waitForFunction(() => document.body.innerText.includes('npm / echo'))
   await clickLabel(page, 'button', '立即更新')
-  await page.waitForFunction(() => document.body.innerText.includes('独立的数据目录'))
+  await page.waitForFunction(() => document.body.innerText.includes('自动复制同一位置的 Dive 配置和数据'))
+  const notice = await page.evaluate(() => document.body.innerText)
+  assert.match(notice, /已有 Echo 数据不会被覆盖，原 Dive 数据保留/)
+  assert.doesNotMatch(notice, /导出完整 ZIP/)
   assert.deepEqual(posts, [])
   await clickLabel(page, 'button', '安装更新')
   await page.waitForFunction(() => document.querySelector('.release-headline strong')?.innerText === '需要重启 DSH')
