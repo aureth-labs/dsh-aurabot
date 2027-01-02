@@ -46,15 +46,31 @@ export function modelProxy(
   }
 }
 
+// DSH 在会话中追加完整人格的替换记录。只在模型请求里用最后一版替换原来的
+// 系统消息，避免已移除的插件正文仍被发送，或让适配器把追加的指令降为用户消息。
+function completePersona(message) {
+  const source = message.source
+  return message.role === 'system' && source?.kind === 'system-prompt' &&
+    source.reset === true && source.complete === true && source.sections?.length === 1 &&
+    source.sections[0]?.name === 'deployment:persona-prefix' && source.sections[0].state === 'active'
+}
+
 function modelRequest(options, visibleTool?: (id: string, name: string) => boolean) {
   if (Array.isArray(options.messages)) {
+    let messages = options.messages
+    const first = messages.findIndex(completePersona)
+    const latest = first < 0 ? -1 : messages.findLastIndex(completePersona)
+    if (latest > first) {
+      messages = messages.filter((m, i) => i <= first || !completePersona(m))
+      messages[first] = options.messages[latest]
+    }
     const snapshot = (m) =>
       m.role === 'user' && m.source?.kind === 'runtime-context' && m.source.form === 'snapshot'
-    const last = options.messages.findLastIndex(snapshot)
-    if (last > 0 && options.messages.some((m, i) => i < last && snapshot(m))) {
-      const messages = options.messages.filter((m, i) => i >= last || !snapshot(m))
+    const last = messages.findLastIndex(snapshot)
+    if (last > 0 && messages.some((m, i) => i < last && snapshot(m)))
+      messages = messages.filter((m, i) => i >= last || !snapshot(m))
+    if (messages !== options.messages)
       options = Object.freeze({ ...options, messages: Object.freeze(messages) })
-    }
   }
   const hidden = new Set<string>()
   const active = new Set<string>()

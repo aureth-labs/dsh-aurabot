@@ -245,6 +245,8 @@ export function createEnvironment(ctx, {
     return typeof r === 'string' ? r : r === null ? '' : text
   }
   variable('aurabot_system', () => rewrite('system', aurabotSystemPrompt()))
+  // 预设可在会话挂载前组装。挂载后由当前 agent 提供同名的会话级变量。
+  variable('aurabot_sections', () => '')
   variable('aurabot_persona', () => {
     const policy = chatPolicy.getStore()
     if (policy ? !policy.personaInstance : !app.mods?.services.get('persona')) return ''

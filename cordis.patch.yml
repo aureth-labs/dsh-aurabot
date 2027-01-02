@@ -5,7 +5,7 @@
 #    - aurabot-social ：群聊 / 其他人私聊，没有任何本地工具（shell / 文件 / 网络），只有插件按会话挂的 QQ 工具
 #    - aurabot-subagent：插件内部委派给子智能体（hub.runSubagentTurn）时用——不带人格，只带本机操作工具，
 #      子级拿它自己的任务书干活（手机逛逛等），不继承 QQ 会话的工具组成
-#    人格通过提示词变量 {{aurabot_persona}} 放在系统提示词最前面（由插件注册，面板切换人格即时生效）。
+#    complete 只保留人格模板。会话说明和插件注册的固定段落由 {{aurabot_sections}} 带入。
 - insert:
     - id: aurabot
       name: dsh-aurabot-qq
@@ -20,7 +20,7 @@
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: "{{aurabot_system}}\n\n{{aurabot_persona}}\n\n{{aurabot_rules_private}}"
+              prefix: "{{aurabot_system}}\n\n{{aurabot_persona}}\n\n{{aurabot_rules_private}}\n\n{{aurabot_sections}}"
               # 人格独占系统提示词：不带 DSH 那一大段编程助手身份和工具指南（实测私聊从 1~4 分钟一轮降下来）。
               # 工具照样挂着，模型靠工具定义本身就会用。
               complete: true
@@ -77,7 +77,7 @@
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: "{{aurabot_system}}\n\n{{aurabot_persona}}\n\n{{aurabot_rules_private}}"
+              prefix: "{{aurabot_system}}\n\n{{aurabot_persona}}\n\n{{aurabot_rules_private}}\n\n{{aurabot_sections}}"
               # 人格独占系统提示词：不带 DSH 那一大段编程助手身份和工具指南（实测私聊从 1~4 分钟一轮降下来）。
               # 工具照样挂着，模型靠工具定义本身就会用。
               complete: true
@@ -187,7 +187,7 @@
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: "{{aurabot_system}}\n\n{{aurabot_persona}}\n\n{{aurabot_rules_social}}"
+              prefix: "{{aurabot_system}}\n\n{{aurabot_persona}}\n\n{{aurabot_rules_social}}\n\n{{aurabot_sections}}"
               complete: true
           - id: time-context
             name: '@deepseek-ai/dsh-time-context'
@@ -219,7 +219,7 @@
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: "{{aurabot_system}}\n\n{{aurabot_persona}}\n\n{{aurabot_rules_group_owner}}"
+              prefix: "{{aurabot_system}}\n\n{{aurabot_persona}}\n\n{{aurabot_rules_group_owner}}\n\n{{aurabot_sections}}"
               complete: true
           - id: time-context
             name: '@deepseek-ai/dsh-time-context'
@@ -278,7 +278,7 @@
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: "{{aurabot_persona}}\n\n{{aurabot_rules_social}}"
+              prefix: "{{aurabot_persona}}\n\n{{aurabot_rules_social}}\n\n{{aurabot_sections}}"
               complete: true
           - id: time-context
             name: '@deepseek-ai/dsh-time-context'

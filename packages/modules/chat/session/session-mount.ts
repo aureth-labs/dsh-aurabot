@@ -22,6 +22,9 @@ const groupReadingGuide = readFileSync(
   'utf8',
 ).trim()
 
+const completePresets = new Set([
+  'aurabot-private', 'aurabot-private-long', 'aurabot-social', 'aurabot-group-owner', 'aurabot-autotelic',
+])
 
 export function createSessionMount({
   assertActive, turnState, buildTools, sessionFor, getConfig, hooks, knownGlobalNames,
@@ -242,10 +245,20 @@ export function createSessionMount({
       outputSources.set(chat.chatId, sources)
       return text
     }
+    // DSH 的 complete 人格会丢弃独立 section。仅在使用内置完整模板时，
+    // 按原顺序把段落放入当前 agent 的变量，其他预设仍用宿主的 section。
+    const prompt = agent.ctx.systemPrompt
+    const preset = agent.session?.header?.agentPreset ?? agent.preset
+    const inline = typeof prompt?.variable === 'function' && completePresets.has(preset)
+    const readers: Array<() => string> = []
     const register = (name: string, order: number, read: () => string) => {
-      offs.push(agent.ctx.systemPrompt.section({
-        name, order, interpolate: false,
-        text: () => scope(() => capture(name, read())),
+      const text = () => scope(() => capture(name, read()))
+      if (inline) {
+        readers.push(text)
+        return
+      }
+      offs.push(prompt.section({
+        name, order, interpolate: false, text,
         retirement: '此前该段指令已失效。',
       }))
     }
@@ -261,8 +274,6 @@ export function createSessionMount({
             ? TOOL_FOLDER + '/' : JSON.stringify(tools)
           parts.push('这是后台工具会话。需要读写工作文件时请使用 ' + target + '，不要混用聊天文件。')
         }
-        if (available.has('aura-tool-chat_history') && !denied.includes('aura-tool-chat_history'))
-          parts.push('想翻这个聊天更早的记录，用 chat_records 的 actions=chat_history。')
         if (chat.kind === 'private' || chat.kind === 'group') {
           parts.push(
             '【回复格式】请使用 Satori <message>...</message> XML 块包裹要发送的回复；块外文字不会发送。沉默时不输出或只写 /，不加 XML。',
@@ -282,17 +293,22 @@ export function createSessionMount({
         return parts.join('\n\n')
       })
       for (const block of sections) register(block.name, 901, () => block.read(where))
+      if (inline) offs.push(prompt.variable('aurabot_sections', () =>
+        readers.map(read => read()).filter(Boolean).join('\n\n')))
       for (const block of contexts) {
-        offs.push(agent.ctx.systemPrompt.context({
+        offs.push(prompt.context({
           name: block.name, order: 904,
           text: () => scope(() => capture(block.name, block.read(where))),
         }))
       }
-      if (contextProviders?.length) offs.push(agent.ctx.systemPrompt.context({
+      // 同一会话在普通回复与无工具的主动轮次之间切换时，工具提示不应重发完整人格。
+      const historyAvailable = available.has('aura-tool-chat_history') && !denied.includes('aura-tool-chat_history')
+      if (historyAvailable || contextProviders?.length) offs.push(prompt.context({
         name: 'aurabot-context',
         order: 905,
         text: () => {
           const parts: string[] = []
+          if (historyAvailable) parts.push('想翻这个聊天更早的记录，用 chat_records 的 actions=chat_history。')
           for (const provider of contextProviders || []) {
             try {
               parts.push(provider(where))
