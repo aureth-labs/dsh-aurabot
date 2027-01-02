@@ -27,4 +27,6 @@ async function load() {
   }
 }
 
-export const { name, inject, apply } = await load()
+const app = await load()
+export const { name, inject, apply } = app
+export default app.default

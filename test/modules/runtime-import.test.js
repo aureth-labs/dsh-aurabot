@@ -27,13 +27,15 @@ test('内置插件从源码或构建目录加载时，aurabot 都解析到同一
   }
 })
 
-test('AuraBot startup imports only the Cordis 4 runtime', (t) => {
+test('开发和安装入口仅加载 Cordis 4，并以类组件启动和卸载首次设置', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'aurabot-startup-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   for (const entry of ['./dev.mjs', './index.mjs']) {
     const script = `
+      import assert from 'node:assert/strict'
       import { registerHooks } from 'node:module'
       import { readFileSync } from 'node:fs'
+      import { createFakeDsh } from './test/helpers/fake-dsh.js'
       registerHooks({ resolve(name, context, next) {
         if (name === '@koishijs/core' || name === '@cordisjs/plugin-http') throw Error('Unexpected legacy runtime: ' + name)
         const result = next(name, context)
@@ -43,7 +45,23 @@ test('AuraBot startup imports only the Cordis 4 runtime', (t) => {
         }
         return result
       } })
-      if (typeof (await import(process.argv[1])).apply !== 'function') throw Error('Missing plugin entry')
+      const { default: Plugin, name, inject, apply } = await import(process.argv[1])
+      assert.equal(typeof apply, 'function')
+      assert.equal(typeof Plugin, 'function')
+      // DSH 0.4.1 用只读 prototype 区分类组件和返回 effect 的函数插件。
+      assert.equal(Object.getOwnPropertyDescriptor(Plugin, 'prototype')?.writable, false)
+      assert.equal(Plugin.name, name)
+      assert.equal(Plugin.inject, inject)
+      const fake = createFakeDsh({})
+      try {
+        const app = new Plugin(fake.ctx)
+        assert.ok(app.ready instanceof Promise)
+        await app.ready
+        assert.ok((await fake.call('/panel/bootstrap')).json().storageSetup)
+      } finally {
+        await fake.dispose()
+      }
+      assert.equal(fake.routes.size, 0)
     `
     const child = spawnSync(
       process.execPath,
@@ -55,7 +73,7 @@ test('AuraBot startup imports only the Cordis 4 runtime', (t) => {
         entry,
       ],
       {
-        env: { ...process.env, DSH_HOME: home, AURABOT_DATA_DIR: join(home, 'v2') },
+        env: { ...process.env, DSH_HOME: home, AURABOT_DATA_DIR: '' },
         encoding: 'utf8',
         timeout: 30000,
       },
