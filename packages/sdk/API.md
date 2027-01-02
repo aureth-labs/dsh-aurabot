@@ -138,7 +138,7 @@ export function apply(ctx: Ctx, config: { reply: string }) {
 
 Echo、Dive、Canvas 和正式版默认分别使用数据文件夹下的 `echo`、`dive`、`canvas` 和 `harbor`。环境变量 `AURABOT_DATA_DIR` 优先，`src/core/store/version-root.ts` 统一解析目录。跨系列安装不会自动复制已有数据，请提前导出完整备份 ZIP。
 
-在 DSH「插件 → 添加插件」输入 `dsh-aurabot-qq@echo` 可安装 Echo。「概览」和「关于」按 npm 发布标签检查 V2 更新，「备份 → V2 框架版本」列出可用的 npm 历史版本。源码检出仍通过 `pnpm run upgrade` 升级。旧版仍可用 [v2-latest 安装入口](https://github.com/aureth-labs/dsh-aurabot/releases/download/v2-latest/aurabot.tgz)。Canvas.7 及之前的用户应先安装 Canvas.8 并完全重启 Harness。
+在 DSH「插件 → 添加插件」输入 `dsh-aurabot-qq@2.0.0-echo.1` 可安装 Echo.1。新发布的版本建议指定精确版本号，避免宿主按标签选到旧版。「概览」和「关于」按 npm 发布标签检查 V2 更新，「备份 → V2 框架版本」列出可用的 npm 历史版本。源码检出仍通过 `pnpm run upgrade` 升级。旧版仍可用 [v2-latest 安装入口](https://github.com/aureth-labs/dsh-aurabot/releases/download/v2-latest/aurabot.tgz)。Canvas.7 及之前的用户应先安装 Canvas.8 并完全重启 Harness。
 
 换机时导出 ZIP，导入后重启 DSH。请保护备份中的凭据、聊天记录和工作区数据。恢复保留分组、实例 UUID 与业务数据。与实例绑定的插件仍须在目标端可用。市场插件按包名重新安装，本地源码留在 .backup/zips/imported-时间戳/modules，确认来源后再手动接入。浏览器登录可能需要重新扫码。
 
