@@ -5,7 +5,7 @@ import { feedGif } from '../helpers/feed-gif.js'
 import { createMessageFeed } from '../../packages/app/runtime/message-feed.ts'
 
 export function registerFeedCases(consolePage, requirements) {
-  test('实时消息气泡随媒体缩放，GIF 自动播放，复制、原始元素和引用使用右键选中的记录', requirements, async t => {
+  async function openFeed(t) {
     const feed = createMessageFeed()
     const bot = { platform: 'qq', id: 'adapter-onebot', instanceId: 'adapter-onebot', selfId: '101',
       nickname: '演示机器人', status: 'online' }
@@ -35,6 +35,11 @@ export function registerFeedCases(consolePage, requirements) {
     await show('MessageFeed', { st: { connections: [bot], config: {} } })
     const image = await page.waitForSelector('.feed-image img', { visible: true })
     await page.waitForFunction(() => document.querySelector('.feed-image img')?.naturalWidth === 16)
+    return { page, image, sent, feed, bot, group }
+  }
+
+  test('实时消息气泡随媒体缩放，GIF 自动播放', requirements, async t => {
+    const { page, image } = await openFeed(t)
     const sizes = await image.evaluate(img => {
       const bubble = img.closest('.feed-bubble')
       return [bubble.offsetWidth - img.offsetWidth, bubble.offsetHeight - img.offsetHeight]
@@ -77,12 +82,17 @@ export function registerFeedCases(consolePage, requirements) {
         assert.equal(result.overflow, 0, details)
       }
     }
-    await page.setViewport({ width: 1280, height: 860 })
+  })
+
+  // A viewport change intentionally dismisses popovers. Exercise actions
+  // on a fresh page, independent of the responsive layout case above.
+  test('实时消息右键菜单按顺序展示复制、原始元素和引用，收到新消息也不改变引用目标', requirements, async t => {
+    const { page, sent, feed, bot, group } = await openFeed(t)
     const text = '.feed-history .message:nth-child(2) .feed-bubble'
     const choose = async n => {
       await page.click(text, { button: 'right' })
-      const menu = await page.waitForSelector('.feed-context', { visible: true })
-      assert.deepEqual(await menu.evaluate(el => [...el.querySelectorAll('button')].map(x => x.textContent)),
+      const menu = await page.waitForSelector('.feed-context[role="menu"]:popover-open', { visible: true })
+      assert.deepEqual(await menu.evaluate(el => [...el.querySelectorAll('button[role="menuitem"]')].map(x => x.textContent)),
         ['复制', '查看原始消息元素', '引用'])
       await page.click('.feed-context button:nth-child(' + n + ')')
     }
@@ -99,10 +109,13 @@ export function registerFeedCases(consolePage, requirements) {
     assert.equal(await page.$('.feed-reply'), null)
     await choose(3)
     await page.type('.feed-compose textarea', 'reply')
+    feed.receive(bot, { ...group, messageId: '5', content: '引用后新到的消息' })
+    await page.waitForFunction(() => document.querySelector('.feed-history')?.innerText.includes('引用后新到的消息'))
+    assert.match(await page.$eval('.feed-reply', el => el.textContent), /选中这条/)
     await page.click('.feed-compose button[type="submit"]')
     await page.waitForSelector('.feed-compose [role="alert"]')
     assert.equal(sent[0].quoteSeq, 3)
-    assert.equal(sent[0].seq, 4)
+    assert.equal(sent[0].seq, 5)
     assert.equal(sent[0].text, 'reply')
     assert.ok(await page.$('.feed-reply'))
     await page.click('.feed-compose button[type="submit"]')
