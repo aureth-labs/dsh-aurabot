@@ -428,7 +428,7 @@ registerGroupsTests({ BOT, grp, text, until, groupTurnsSince, sleep, sentTo, OWN
 
 registerVoiceTests({ BOT, grp, until, OWNER, priv, text, fakePng, sleep }, fixture)
 
-registerPersonasTests({ fakePng, BOT, sentTo, OWNER, priv, text, until, sleep }, fixture)
+registerPersonasTests({ fakePng, BOT, sentTo, OWNER, priv, text, until, sleep, wavFixture }, fixture)
 
 registerImagesTests({ fakePng, priv, OWNER, text, until, stickerQuery, sentTo, BOT }, fixture)
 

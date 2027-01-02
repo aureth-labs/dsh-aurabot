@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-export function registerPersonasTests({ fakePng, BOT, sentTo, OWNER, priv, text, until, sleep }, fixture) {
+export function registerPersonasTests({ fakePng, BOT, sentTo, OWNER, priv, text, until, sleep, wavFixture }, fixture) {
   test('人格外貌：管理接口、视觉解析、切换注入及方法和访问门禁', async () => {
     const id = 'look-e2e'
     const png = Buffer.from(
@@ -245,8 +245,36 @@ export function registerPersonasTests({ fakePng, BOT, sentTo, OWNER, priv, text,
   })
 
   test('语音发不出去时退回成发文字', async t => {
+    // 让合成跨平台成功，故障只发生在 OneBot 接收语音时。
+    const http = await import('node:http')
+    const spoken = []
+    const server = http.createServer((req, res) => {
+      spoken.push(new URL(req.url, 'http://127.0.0.1').searchParams.get('text'))
+      res.setHeader('content-type', 'audio/wav')
+      res.end(wavFixture())
+    })
+    await new Promise((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    const { engine, http: previousHttp } = fixture.api.getConfig().voice
+    const previousFailRecord = fixture.mock.state.failRecord
+    t.after(async () => {
+      fixture.mock.state.failRecord = previousFailRecord
+      try {
+        await fixture.fake.call('/save', { voice: { engine, http: previousHttp } })
+      } finally {
+        await new Promise(resolve => server.close(resolve))
+      }
+    })
+    const saved = (await fixture.fake.call('/save', {
+      voice: {
+        engine: 'http',
+        http: { urlTemplate: `http://127.0.0.1:${server.address().port}/tts?text={text}` },
+      },
+    })).json()
+    assert.equal(saved.ok, true, saved.message)
     fixture.mock.state.failRecord = true
-    t.after(() => { fixture.mock.state.failRecord = false })
     const n = sentTo('private', OWNER).length
     fixture.mock.push(priv(OWNER, text('晚安')))
     await until(
@@ -260,7 +288,10 @@ export function registerPersonasTests({ fakePng, BOT, sentTo, OWNER, priv, text,
       20000,
     )
     const attempts = sentTo('private', OWNER).slice(n).map(c => c.params.message[0])
+    assert.deepEqual(spoken, ['晚安啦 做个好梦'])
+    assert.equal(attempts.length, 2, '语音失败只回退一次，不能重复发')
     assert.equal(attempts[0].type, 'record', '先向真实的 OneBot 测试端发语音，才能验证失败回退')
+    assert.ok(attempts[0].data.file)
     assert.equal(attempts.at(-1).type, 'text')
     assert.match(attempts.at(-1).data.text, /晚安啦 做个好梦/)
   })

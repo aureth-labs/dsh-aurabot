@@ -134,15 +134,13 @@ function setup(
 }
 
 test('工作中并行接话使用独立的无工具 Harness 会话，静默不追加普通轮次', { timeout: 30000 }, async t => {
-  const started = Promise.withResolvers()
   const finish = Promise.withResolvers()
   const requests = []
   const s = setup(t, {
-    patch: { merge: { enabled: false } },
+    patch: { chat: { inputWait: { mode: 'off' } } },
     async brain(q) {
       requests.push(q)
       if (requests.length === 1) {
-        started.resolve(q.sessionId)
         await finish.promise
         return '<message>工作完成</message>'
       }
@@ -151,7 +149,8 @@ test('工作中并行接话使用独立的无工具 Harness 会话，静默不�
   })
   t.after(() => finish.resolve())
   await s.hub.onMessage(event('private', '帮我整理今天的记录'))
-  const sid = await started.promise
+  await t.waitFor(() => assert.ok(requests[0]?.sessionId, JSON.stringify(s.fake.logs.slice(-4))), { timeout: 10000 })
+  const sid = requests[0].sessionId
   const agent = s.fake.agents.get(sid)
   s.fake.emit('session/event', agent.session, {
     type: 'assistant/message',
