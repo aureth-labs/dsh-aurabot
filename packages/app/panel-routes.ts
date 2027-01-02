@@ -9,6 +9,7 @@ import { faceService } from '../../src/core/message/media/sticker.ts'
 import { connectionRows } from './panel/system/bootstrap.ts'
 import { registerNoticeHandling } from './panel/platform/notifications.ts'
 import { registerActivityRoutes } from './panel/agent/activity.ts'
+import { isHostOwner } from '../../src/core/runtime/host-owner.ts'
 import { registerOutboundPolicyRoutes } from './panel/agent/outbound-policy.ts'
 import { registerConfigRoutes } from './panel/system/config.ts'
 import { registerPermissionRoutes } from './panel/system/permissions.ts'
@@ -201,6 +202,22 @@ export function registerPanel(
   route('/panel/state', () => overview(false))
 
   route('/logs/tasks', () => ({ ok: true, tasks: mods.tasks() }))
+  const { requests } = environment
+  const deniedLog = { ok: false, message: '仅控制台所有者可以查看和清空请求日志。' }
+  route('/logs/requests', req => {
+    if (!isHostOwner(ctx, req)) return deniedLog
+    const { id, revision } = query(req)
+    if (!id) return { ok: true, ...requests.list(revision) }
+    const detail = requests.detail(id)
+    return detail ? { ok: true, detail } : { ok: false, message: '该请求已过期或已清空。' }
+  })
+  route('/logs/requests/clear', async req => {
+    if (!isHostOwner(ctx, req)) return deniedLog
+    if (req.method !== 'POST' || (await readBody(req))?.confirm !== true)
+      return { ok: false, message: '请确认清空请求日志。' }
+    requests.clear()
+    return { ok: true }
+  })
   route('/usage', async (req) => {
     const { range, from, to } = query(req)
     try {

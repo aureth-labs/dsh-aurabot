@@ -4,7 +4,7 @@ const unavailable = '当前模型服务暂不可用，请在 DeepSeek Harness �
 const discoveryFailed = '暂时无法读取 DeepSeek Harness 模型列表，请稍后刷新。'
 
 interface Catalog {
-  rows: { provider: string; model: string; name: string }[]
+  rows: { provider: string; model: string; name: string; contextWindow?: number }[]
   failed: Set<string>
   empty: Set<string>
   error?: string
@@ -52,7 +52,9 @@ async function discover(llm): Promise<Catalog> {
         ])
         const rows = (models || []).flatMap((item) => {
           const model = item?.id || item?.model
-          return model ? [{ provider, model, name: item.name || model }] : []
+          return model ? [{ provider, model, name: item.name || model,
+            ...(Number.isSafeInteger(item.contextWindow) && item.contextWindow > 0 && { contextWindow: item.contextWindow }),
+          }] : []
         })
         if (!rows.length) result.empty.add(provider)
         return rows

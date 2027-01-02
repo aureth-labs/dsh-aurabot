@@ -241,6 +241,8 @@ export function createSessionMount({
       snapshot.update(name, text)
       const active = currentPromptSources()
       const sources = active?.chatId === chat.chatId ? active : sourcesFor(chat.chatId)
+      if (name === 'aurabot:chat' || name.includes(':section:'))
+        (sources.sections ??= new Map()).set(name, text)
       sources.context = snapshot.text()
       outputSources.set(chat.chatId, sources)
       return text

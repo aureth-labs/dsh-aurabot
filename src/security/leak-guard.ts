@@ -9,6 +9,7 @@ export interface PromptSources {
   chatId: string
 
   system: Map<string, string>
+  sections?: Map<string, string>
 
   context: string
 

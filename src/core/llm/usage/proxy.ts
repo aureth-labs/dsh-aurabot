@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { AURA_TOOL_PREFIX } from '../../../tools/index.ts'
 import type { ChatRequest, ChatParts } from './context.ts'
 import { moduleLabel, recordUsage, type RecordUsageOptions } from './usage.ts'
+import { traceProvider, traceStream } from './request-trace.ts'
 
 const directDispatch = new AsyncLocalStorage<boolean>()
 type Usage = RecordUsageOptions['usage']
@@ -39,7 +40,7 @@ export function modelProxy(
     stream: (params) => {
       const parts = observeChat?.(params)
       return meter<any>(
-        directDispatch.run(true, () => llm.stream(params)),
+        traceStream(params, source, () => directDispatch.run(true, () => llm.stream(params))),
         parts ? { ...source, parts } : source,
       )
     },
@@ -145,8 +146,9 @@ export function sessionStreamProxy(
         if (!chat) chat = owningChat(parentOf?.(options.sessionId))
       } catch {}
     }
-    const run = () =>
+    const dispatch = () =>
       stream && request !== options ? directDispatch.run(true, () => stream(request)) : next()
+    const run = () => chat ? traceStream(request, { chat, module: moduleLabel(chat) }, dispatch) : dispatch()
     const upstream = chat && prepare ? prepare(chat, request, run) : run()
     return chat
       ? meter(
@@ -173,32 +175,44 @@ export function providerFetch(
 ): typeof fetch {
   return async (input, init) => {
     const owner = caller.getStore()
-    const response = await transport(input, init)
+    const module = owner ? moduleLabel(owner) : source.module
+    const { response, record } = await traceProvider({ ...source, module }, input, init, () => transport(input, init))
     let settled = false
     function account(payload) {
       const u = payload?.usage ?? payload?.usageMetadata
-      if (settled || !u || typeof u !== 'object') return
-      const output = u.output_tokens ?? u.completion_tokens ?? u.candidatesTokenCount ?? 0
-      const input =
-        u.input_tokens ??
-        u.prompt_tokens ??
-        u.promptTokenCount ??
-        (Number.isSafeInteger(u.total_tokens) ? Math.max(0, u.total_tokens - output) : 0)
+      if (settled) return
+      if (!u || typeof u !== 'object') {
+        record?.(undefined, payload)
+        return
+      }
+      const output = u.output_tokens ?? u.completion_tokens ?? u.candidatesTokenCount
+      const total = u.total_tokens ?? u.totalTokenCount
+      const input = u.input_tokens ?? u.prompt_tokens ?? u.promptTokenCount ??
+        (Number.isSafeInteger(total) && Number.isSafeInteger(output) ? Math.max(0, total - output) : undefined)
       const cached =
         u.input_tokens_details?.cached_tokens ??
         u.prompt_tokens_details?.cached_tokens ??
-        u.cachedContentTokenCount ??
-        0
-      if (input || output || cached) {
-        recordUsage({
-          ...source,
-          module: owner ? moduleLabel(owner) : source.module,
-          usage: {
-            inputTokens: Math.max(0, input - cached),
-            outputTokens: output,
-            cacheReadTokens: cached,
-          },
-        })
+        u.cachedContentTokenCount ?? u.prompt_cache_hit_tokens ?? u.cache_read_input_tokens
+      // Anthropic reports cache reads/writes outside input_tokens. On OpenAI-style
+      // and Gemini responses cache hits are already part of the input count.
+      const separate = u.cache_read_input_tokens != null || u.cache_creation_input_tokens != null
+      const usage = {
+        inputTokens: input == null || separate ? input : Math.max(0, input - (cached ?? 0)),
+        outputTokens: output,
+        cacheReadTokens: cached,
+        cacheWriteTokens: u.cache_creation_input_tokens,
+      }
+      record?.({
+        ...usage, totalTokens: total,
+        reasoningTokens: u.output_tokens_details?.reasoning_tokens ?? u.completion_tokens_details?.reasoning_tokens ??
+          u.thoughtsTokenCount,
+      }, payload)
+      if (input || output || cached || usage.cacheWriteTokens || total) {
+        // Keep the historical aggregate for total-only providers without inventing
+        // an input/output split for the request inspector.
+        const aggregate = input == null && output == null && Number.isSafeInteger(total)
+          ? { ...usage, inputTokens: Math.max(0, total - (cached ?? 0) - (usage.cacheWriteTokens ?? 0)) } : usage
+        recordUsage({ ...source, module, usage: aggregate })
         settled = true
       }
     }
@@ -213,10 +227,10 @@ export function providerFetch(
         if (key === 'text')
           return async () => {
             const raw = await target.text()
-            if (raw.includes('"usage"') || raw.includes('"usageMetadata"')) {
+            if (record || raw.includes('"usage"') || raw.includes('"usageMetadata"')) {
               try {
                 account(JSON.parse(raw))
-              } catch {}
+              } catch { record?.(undefined, raw) }
             }
             return raw
           }

@@ -1,6 +1,10 @@
 name: PR Check
 
 on:
+  # v2 的版本更新也可以直接推送。复用 PR 的完整检查，普通源码提交无需重复跑。
+  push:
+    branches: [v2]
+    paths: ['package.json']
   pull_request:
     branches:
       - main

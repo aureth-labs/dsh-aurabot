@@ -7,6 +7,7 @@ import { LogLine } from '../../../../client/core/log.ts'
 import { Btn, Empty, Seg, Select, Switch } from '../../../../client/core/ui/ui.ts'
 import { LoadSkeleton } from '../../../../client/core/ui/Pending.tsx'
 import styles from './panel.css'
+import { RequestLogPanel } from './Requests.tsx'
 
 const taskHeadings = ['插件实例', '任务', '调度', '下次执行', '状态', '上次结果', '执行/失败']
 
@@ -89,6 +90,7 @@ function Logs() {
           onChange={next => { followLatest(); setView(next) }}
           options={[
             { value: 'live', label: '实时日志' },
+            { value: 'requests', label: '请求日志' },
             { value: 'files', label: '日志文件' },
             { value: 'tasks', label: '后台任务' },
           ]}
@@ -136,14 +138,14 @@ function Logs() {
             </span>
           </div>
         )}
-        {failure.error && (
+        {view !== 'requests' && failure.error && (
           <p role="alert">
             {'日志读取失败：' + failure.error}
             {failure.at && `（上次成功读取 ${failure.at}）`}
             <Btn onClick={failure.retry}>重试</Btn>
           </p>
         )}
-        {view === 'tasks' ? (
+        {view === 'requests' ? <RequestLogPanel /> : view === 'tasks' ? (
           <div className="ab-log-tasks" tabIndex={0} aria-label="后台任务列表">
             {tasks.error && !tasks.rows ? null :
               (!tasks.rows ? (

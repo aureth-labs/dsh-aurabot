@@ -14,6 +14,8 @@ import { admitsLevelZero } from '../../src/core/config/permissions.ts'
 import { createInboundFilter } from '../../src/chat/inbound/filter/global-access.ts'
 import { prepareStorage } from '../../src/core/store/layout.ts'
 import { initUsage } from '../../src/core/llm/usage/usage.ts'
+import { RequestLog } from '../../src/core/llm/usage/request-log.ts'
+import { installRequestLog } from '../../src/core/llm/usage/request-trace.ts'
 import {
   aurabotSystemPrompt,
   currentPersonaText,
@@ -116,6 +118,9 @@ export function createEnvironment(ctx, {
 
   const servicesRuntime = lifecycle((message, error) => log.warn(message, String(error)))
   const onRunning = servicesRuntime.register
+  const requests = new RequestLog((provider, model) =>
+    app.modelCache?.find(row => row.provider === provider && row.model === model)?.contextWindow)
+  onRunning(() => installRequestLog(requests, () => cfg.modules?.logger?.enabled !== false), '模型请求日志')
   let switchRevision = 0
   const personaMemoryRuntime = createPersonaMemoryRuntime({
     getConfig,
@@ -282,7 +287,7 @@ export function createEnvironment(ctx, {
 
   return {
     ctx, resetError, logger, log, bootId, serverTimeZone, app, getConfig, filter, servicesRuntime,
-    onRunning, personaMemoryRuntime, setConfig,
+    onRunning, personaMemoryRuntime, setConfig, requests,
   }
 }
 

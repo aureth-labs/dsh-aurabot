@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { build } from 'esbuild'
 import { findBrowser } from '../../src/core/runtime/browser.ts'
+import { RequestLog } from '../../src/core/llm/usage/request-log.ts'
 import { ROOT, baseOptions } from '../../scripts/client-options.mjs'
 
 const executablePath = findBrowser()
@@ -105,11 +106,16 @@ test('日志三页能滚到底，向下阅读时实时轮询不会重置位置�
   await show('Logs')
   const scroll = async selector => {
     const list = await page.waitForSelector(selector, { visible: true })
+    await list.focus()
+    await list.evaluate(el => {
+      el.addEventListener('scrollend', () => { el.dataset.wheelDone = 'true' }, { once: true })
+    })
     const box = await list.boundingBox()
     assert.equal(await list.evaluate(el => el.scrollTop), 0)
     await page.mouse.move(box.x + 24, box.y + 45)
     await page.mouse.wheel({ deltaY: 460 })
-    await page.waitForFunction(el => el.scrollTop > 100, {}, list)
+    // Do not race End against a wheel scroll still in progress on the compositor.
+    await page.waitForFunction(el => el.dataset.wheelDone === 'true' && el.scrollTop > 100, {}, list)
     return list
   }
   const live = await scroll('.ab-logs')
@@ -125,14 +131,107 @@ test('日志三页能滚到底，向下阅读时实时轮询不会重置位置�
   assert.equal((await read())[0], 0)
   for (const [tab, selector] of [['files', '.ab-log-file-lines'], ['tasks', '.ab-log-tasks']]) {
     await page.click('#ab-logger-tab-' + tab)
+    // The tasks container mounts with a skeleton before the rows arrive.
+    if (tab === 'tasks') await page.waitForFunction(() =>
+      document.querySelectorAll('.ab-log-tasks tbody tr').length === 100)
     const list = await scroll(selector)
-    await list.focus()
+    assert.equal(await list.evaluate(el => document.activeElement === el), true, tab)
     await page.keyboard.press('End')
     await page.waitForFunction(el => el.scrollHeight - el.clientHeight - el.scrollTop < 3, {}, list)
   }
   await page.click('#ab-logger-tab-live')
   const renewed = await page.waitForSelector('.ab-log')
   assert.equal(await renewed.evaluate(el => el.parentElement.scrollTop), 0)
+})
+
+test('请求日志可检索真实字段，固定查看中的记录，窄屏能看回复并确认清空', requirements, async t => {
+  const log = new RequestLog(() => 32768)
+  function add(model, n) {
+    const body = {
+      model,
+      messages: [
+        { role: 'system', content: '这是本地测试用的系统提示词。\n用自然的中文表达，回答前先看上下文。' },
+        { role: 'user', content: '帮我查一下明天的天气。' },
+        { role: 'assistant', content: null, tool_calls: [{ function: { name: 'weather', arguments: '{}' } }] },
+        { role: 'tool', name: 'weather', content: '本地天气样例，气温 15°C，午后会下小雨。' },
+        { role: 'user', content: '那明天下午出门需要带伞吗？' },
+      ],
+      tools: [{ type: 'function', function: { name: 'weather', description: '查询城市天气和降水概率' } }],
+      api_key: 'sensitive-test-value',
+    }
+    const at = Date.now() - 3600 - n * 7000
+    const id = log.open(log.token(), { module: '私聊', provider: '本地模型', model, chat: 'private:demo' }, at,
+      'http', body, { sections: new Map([['demo:section:human.md', '用自然的中文表达，回答前先看上下文。']]) })
+    log.headers(id, 200)
+    log.finish(id, 'success', { reply: '午后有小雨，记得带伞。', calls: [{ name: 'weather', args: '{}' }] },
+      { inputTokens: 2400, cacheReadTokens: 18000, outputTokens: 96 }, at + 400)
+    return id
+  }
+  for (let i = 22; i > 0; i--) add('model-' + i, i)
+  const id = add('sample-model', 0)
+  const { page, show, calls } = await consolePage(t, path => {
+    const url = new URL(path, 'https://console.test')
+    if (url.pathname === '/logs/requests/clear') { log.clear(); return { ok: true } }
+    if (url.pathname === '/logs/requests') {
+      const key = url.searchParams.get('id')
+      return { ok: true, ...(key ? { detail: log.detail(key) } : log.list(url.searchParams.get('revision'))) }
+    }
+    if (url.pathname === '/logs') return { entries: [] }
+  })
+  await show('Logs')
+  await clickLabel(page, '[role=tab]', '请求日志')
+  await page.waitForSelector('.rq-tile[data-kind=system]')
+  assert.ok(calls.some(([method, path]) => method === 'GET' && path === '/logs/requests?id=' + id))
+  assert.equal(await page.$$eval('.rq-entry', els => els.length), 23)
+  assert.deepEqual(await page.$$eval('.rq-totals b', els => els.map(el => el.textContent)), ['20,400', '88.24%'])
+  await clickLabel(page, '.rq-zoom button', '只看输入')
+  await page.waitForSelector('.rq-tile[data-kind=space]', { hidden: true })
+  await clickLabel(page, '.rq-zoom button', '显示整个窗口')
+  await page.waitForSelector('.rq-tile[data-kind=space]')
+  await page.hover('.rq-tile[data-kind=system]')
+  await page.waitForSelector('.rq-tip')
+  await clickLabel(page, '.rq-legend button', '系统提示词')
+  await clickLabel(page, '.rq-group', 'human.md')
+  await page.waitForSelector('.rq-dialog[open] pre')
+  assert.equal(await page.$eval('.rq-dialog pre', el => el.textContent), '用自然的中文表达，回答前先看上下文。')
+  assert.equal(await page.$eval('.rq-dialog code', el => el.textContent), 'messages[0].content')
+  await clickLabel(page, '.rq-dialog button', '请求体')
+  await page.waitForFunction(() => document.querySelector('.rq-dialog pre')?.textContent.includes('api_key'))
+  const raw = await page.$eval('.rq-dialog pre', el => el.textContent)
+  assert.equal(JSON.parse(raw).api_key, '***')
+  assert.ok(!raw.includes('sensitive-test-value'))
+  await page.type('.rq-dialog input', 'weather')
+  await page.waitForFunction(() => document.querySelector('.rq-dialog mark')?.textContent === 'weather')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.rq-dialog', { hidden: true })
+  add('new-arrival', 0)
+  await clickLabel(page, '.rq-toolbar button', '刷新')
+  await page.waitForFunction(() => document.querySelector('.rq-entry strong')?.textContent === 'new-arrival')
+  assert.equal(await page.$eval('.rq-detail header strong', el => el.textContent), 'sample-model')
+  await clickLabel(page, '.rq-sidebar button', '跟随最新')
+  await page.waitForFunction(() => document.querySelector('.rq-detail header strong')?.textContent === 'new-arrival')
+  await page.$eval('.rq-list', el => { el.scrollTop = el.scrollHeight })
+  assert.ok(await page.$eval('.rq-list', el => el.scrollTop > 200))
+  await page.type('input[aria-label="搜索请求"]', 'model-22')
+  await page.waitForFunction(() => document.querySelectorAll('.rq-entry').length === 1)
+  await page.waitForFunction(() => document.querySelector('.rq-detail header strong')?.textContent === 'model-22')
+  for (const width of [1280, 830, 390]) {
+    await page.setViewport({ width, height: 844 })
+    const overflow = await page.$$eval('.rq-panel,.rq-layout,.rq-main,.rq-list,.ab-content,.rq-detail,.ab-log-toolbar',
+      els => els.filter(el => el.scrollWidth > el.clientWidth + 2).map(el => el.className))
+    assert.deepEqual(overflow, [], '横向溢出 ' + width + ' ' + overflow)
+  }
+  await clickLabel(page, '.rq-detail header button', '回复')
+  await page.waitForSelector('.rq-dialog[open] pre')
+  assert.deepEqual(await page.$$eval('.rq-dialog pre', els => els.map(el => el.textContent)), ['午后有小雨，记得带伞。', '{}'])
+  assert.ok(await page.$eval('.rq-dialog', el => el.getBoundingClientRect().right <= innerWidth))
+  await clickLabel(page, '.rq-dialog button', '关闭')
+  await clickLabel(page, '.rq-toolbar button', '清空')
+  assert.equal(log.list().rows.length, 24)
+  await clickLabel(page, '.rq-toolbar button', '确认清空')
+  await page.waitForFunction(() => document.querySelector('.rq-panel')?.textContent.includes('暂无请求'))
+  assert.deepEqual(calls.filter(([method]) => method === 'POST'), [['POST', '/logs/requests/clear']])
+  assert.equal(log.list().rows.length, 0)
 })
 
 async function clickLabel(page, selector, label) {

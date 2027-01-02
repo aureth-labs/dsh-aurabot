@@ -7,6 +7,9 @@
   min-width: 0;
 }
 .ab-root .v2-log-page .ab-log-toolbar { flex: none; margin: 0 0 12px; }
+@container logs (max-width: 260px) {
+  .ab-root .v2-log-page > .ab-log-toolbar > .ab-seg { grid-template-columns: repeat(2, 1fr); }
+}
 .ab-root .ab-log-filters > .ab-input { flex: 1 1 11rem; min-width: 0; }
 .ab-root .ab-log-filters > .ab-switch-row { margin-inline-start: auto; white-space: nowrap; }
 .ab-root .ab-log-filters > .ab-sel { min-width: 0; }
