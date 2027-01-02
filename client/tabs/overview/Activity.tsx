@@ -1,5 +1,5 @@
 import { Btn } from '../../core/ui/ui.ts'
-import { activityScale, activityWindow } from './activity-scale.ts'
+import { activityHour, activityPath, activityScale, activityWindow, startsActivityDay } from './activity-scale.ts'
 import React, { useEffect, useState } from '../../core/ui/react.ts'
 import { watchTokenTotal } from './token-total.ts'
 import { FlowNumber } from '../../core/ui/CountText.tsx'
@@ -43,7 +43,7 @@ export function CompanionStatus({ st, go, add }) {
   </div>
 }
 
-const dauHint = '截至该小时，当天累计的去重活跃用户数'
+const dauHint = '截至该小时的当日去重活跃用户数，按服务器时间每天零点重新计数'
 const series = [
   ['received', '收到', 'var(--acc)'],
   ['sent', '发出', 'var(--plot-secondary,var(--ok))'],
@@ -52,29 +52,21 @@ const series = [
 
 function ActivityLine({ samples, labels: marks, x }) {
   const [focus, setFocus] = useState(null as number | null)
-  const labels = samples.map(row => new Date(row.at).toTimeString().slice(0, 5))
-  const { min, max, ticks, step } = React.useMemo(() =>
-    activityScale(series.flatMap(([id]) => samples.map(row => row[id]))), [samples])
+  const labels = samples.map(row => String(activityHour(row)).padStart(2, '0') + ':00')
+  const { min, max, ticks, step } = React.useMemo(() => {
+    const values = series.flatMap(([id]) => samples.map(row => row[id]))
+    if (samples.some((row, i) => row.dau != null && startsActivityDay(row, samples[i - 1]))) values.push(0)
+    return activityScale(values)
+  }, [samples])
   const y = value => 110 - (value - min) / (max - min) * 100
-  const curves = React.useMemo(() => series.map(([id]) => {
-    let path = ''
-    for (let i = 0; i < samples.length; i++) {
-      if (samples[i][id] == null) continue
-      if (samples[i - 1]?.[id] == null) path += 'M' + x(i) + ' ' + y(samples[i][id])
-      else {
-        const mid = (x(i - 1) + x(i)) / 2
-        path += ' C' + [mid, y(samples[i - 1][id]), mid, y(samples[i][id]), x(i), y(samples[i][id])].join(' ')
-      }
-    }
-    return path
-  }), [samples, min, max])
+  const curves = series.map(([id]) => activityPath(samples, id, x, y))
   const point = i => labels[i] + ' · ' + series.map(([id, label]) =>
     label + ' ' + (samples[i][id]?.toLocaleString() ?? '—')).join('   ')
   const hover = e => {
     const box = e.currentTarget.getBoundingClientRect()
     const ratio = Math.max(0, Math.min(1, (e.clientX - box.left) / Math.max(box.width, 1)))
     e.currentTarget.style.setProperty('--cursor-x', samples.length === 1 ? '50%' : ratio * 100 + '%')
-    setFocus(Math.round(ratio * (samples.length - 1)))
+    setFocus(samples.length === 1 ? 0 : Math.max(0, Math.round((ratio * 600 - x(0)) / (x(1) - x(0)))))
   }
   const reset = event => {
     event.currentTarget.style.removeProperty('--cursor-x')
@@ -107,6 +99,14 @@ function ActivityLine({ samples, labels: marks, x }) {
       {series.map(([id,,color]) => {
         const i = focus ?? samples.length - 1
         return samples[i][id] != null && <i key={id} style={{ background: color, left: x(i) / 6 + '%', top: y(samples[i][id]) / 1.2 + '%' }}/>
+      })}
+      {samples.map((row, i) => {
+        if (row.dau == null || !startsActivityDay(row, samples[i - 1])) return null
+        const dot = (at, value) => <i aria-hidden style={{ background: series[2][2], left: at / 6 + '%', top: y(value) / 1.2 + '%' }} />
+        return <React.Fragment key={row.at}>
+          {i > 0 && samples[i - 1].dau != null && dot(x(i - 1), samples[i - 1].dau)}
+          {dot(i === 0 ? 0 : x(i - 0.5), 0)}
+        </React.Fragment>
       })}
       <div className="ab-activity-axis">{marks.map(i => <span key={i} style={{ left: x(i) / 6 + '%' }}>{labels[i]}</span>)}</div>
     </div>

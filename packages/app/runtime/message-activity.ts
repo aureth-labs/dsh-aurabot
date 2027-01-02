@@ -53,7 +53,9 @@ export function messageActivity(file: string, log, now = Date.now) {
         const start = at - (23 - i) * HOUR
         const row = hours.get(start)
         const dau = start === at ? seen.size : Number.isSafeInteger(row?.dau) ? row.dau : null
-        return { at: start, received: row?.received ?? 0, sent: row?.sent ?? 0, dau }
+        // DAU resets in the host's time zone, which can differ from the browser's.
+        const date = new Date(start)
+        return { at: start, day: dayKey(date), hour: date.getHours(), received: row?.received ?? 0, sent: row?.sent ?? 0, dau }
       }),
       days: Array.from({ length: 24 }, (_, i) => {
         const d = new Date(date)

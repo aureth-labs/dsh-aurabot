@@ -8,9 +8,9 @@ import { ModOff, modOn } from '../../../../client/core/nav.ts'
 import { AccountFace } from '../../../../client/core/ui/AccountFace.tsx'
 import { Btn, Card, Row, Seg, useField } from '../../../../client/core/ui/ui.ts'
 import {
-  buildBotMoodRows,
-  readStoredMoodBotKey,
-  writeStoredMoodBotKey,
+  onlineBotRows,
+  readStoredBotKey,
+  writeStoredBotKey,
 } from '../../../../client/core/ui/bot-mood.ts'
 
 import {
@@ -160,7 +160,7 @@ function Mood({ st, draft, setDraft }) {
 
   const moodEnabled = modOn(st, 'mood')
   const [fetchedMoodBots, setFetchedMoodBots] = useState(null)
-  const [selectedBotKey, setSelectedBotKey] = useState(readStoredMoodBotKey)
+  const [selectedBotKey, setSelectedBotKey] = useState(readStoredBotKey)
 
   useEffect(() => {
     if (!moodEnabled) return
@@ -176,36 +176,38 @@ function Mood({ st, draft, setDraft }) {
   }, [moodEnabled, st.connections, st.mood, st.moodBots])
 
   if (!moodEnabled) return <ModOff name="心情" />
-  const botRows = buildBotMoodRows(st, draft, fetchedMoodBots)
-  const selectedBot = botRows.find((row) => row.key === selectedBotKey) || botRows[0] || null
+  const botRows = onlineBotRows(st, draft, fetchedMoodBots)
+  const selectedBot = botRows.find((row) => row.key === selectedBotKey)
   const chooseBot = (key: string) => {
     setSelectedBotKey(key)
-    writeStoredMoodBotKey(key)
+    writeStoredBotKey(key)
   }
 
-  const botSelectorCard =
-    !botRows.length || !selectedBot ? null : (
-      <Card title="查看机器人心情" className="ab-mood-bot-card">
-        <Seg
-          tabs={{ label: '选择要查看心情的机器人' }}
-          value={selectedBot.key}
-          onChange={chooseBot}
-          options={botRows.map(row => ({
-            value: row.key,
-            label: [row.displayName, row.platformText, row.displayId, row.statusText, '心情值 ' + row.mood.value].join(' · '),
-          }))}
-          cards={(_, index) => {
-            const row = botRows[index]
-            return <>
-              <AccountFace row={row} />
-              <span className="ab-mood-bot-chip-text">
-                <b title={row.displayName}>{row.displayName}</b>
-                <small title={row.platformText + ' · ' + row.displayId}>{row.platformText + ' · ' + row.displayId}</small>
-              </span>
-              <span className="ab-mood-bot-score">{row.mood.value}</span>
-            </>
-          }}
-        />
+  const botSelectorCard = (
+    <Card title="查看机器人心情" className="ab-mood-bot-card">
+      {botRows.length > 0 && <Seg
+        tabs={{ label: '选择要查看心情的机器人' }}
+        value={selectedBot?.key || ''}
+        onChange={chooseBot}
+        options={botRows.map(row => ({
+          value: row.key,
+          label: [row.displayName, row.platformText, row.displayId, row.statusText, '心情值 ' + row.mood.value].join(' · '),
+        }))}
+        cards={(_, index) => {
+          const row = botRows[index]
+          return <>
+            <AccountFace row={row} />
+            <span className="ab-mood-bot-chip-text">
+              <b title={row.displayName}>{row.displayName}</b>
+              <small title={row.platformText + ' · ' + row.displayId}>{row.platformText + ' · ' + row.displayId}</small>
+            </span>
+            <span className="ab-mood-bot-score">{row.mood.value}</span>
+          </>
+        }}
+      />}
+      {!selectedBot ? (
+        <div className="ab-muted ab-small">{botRows.length ? '请选择在线机器人' : '暂无在线机器人'}</div>
+      ) : <>
         <div className="ab-mood-bot-context">
           <span>
             当前机器人：<b>{selectedBot.displayName}</b>
@@ -227,13 +229,14 @@ function Mood({ st, draft, setDraft }) {
               '」。心情随人格共享，原因和历史仅在各自账号保留。'}
           </div>
         ) : null}
-      </Card>
-    )
+      </>}
+    </Card>
+  )
 
-  const emotionSource = selectedBot ? selectedBot.mood : st.mood?.affect || st.mood || {}
-  const affect = selectedBot ? selectedBot.mood.affect : st.mood?.affect
-  const emotionItems = Array.isArray(emotionSource.emotionsItems) ? emotionSource.emotionsItems : []
-  const topEmotion = emotionSource.emotionTop || null
+  const emotionSource = selectedBot?.mood
+  const affect = emotionSource?.affect
+  const emotionItems = emotionSource?.emotionsItems || []
+  const topEmotion = emotionSource?.emotionTop || null
   const active = emotionItems.filter((item) => item.value >= 0.02).sort((a, b) => b.value - a.value)
   const indicators = [
     ['精力', affect?.energy],
@@ -242,15 +245,15 @@ function Mood({ st, draft, setDraft }) {
     ['满足感', affect?.satisfaction],
   ].filter(([, value]) => Number.isFinite(value))
   const emotionCard = (
-    <Card title="此刻的情绪" desc="只显示当前有明显感受的情绪。每种强度独立计算，可以同时出现。">
-      {topEmotion ? (
+    <Card title={selectedBot ? "此刻的情绪" : "情绪设置"} desc={selectedBot ? "只显示当前有明显感受的情绪。每种强度独立计算，可以同时出现。" : undefined}>
+      {selectedBot && (topEmotion ? (
         <div className="ab-small summary">
           <b>{(topEmotion.icon || '💭') + ' ' + topEmotion.label}</b>
           <span className="ab-muted">{' · 现在最明显'}</span>
         </div>
       ) : (
         <div className="ab-small ab-muted summary">现在没什么明显的情绪（平平常常）。</div>
-      )}
+      ))}
       {active.map((item) => (
         <div
           key={item.key}
@@ -287,32 +290,34 @@ function Mood({ st, draft, setDraft }) {
   )
   const moodCard = (
     <Card
-      title="心情状态"
+      title={selectedBot ? '心情状态' : '心情设置'}
       desc="聊天会影响心情，工作会消耗精力。休息后各项状态会逐渐恢复。"
     >
-      <div className="ab-flex summary">
-        <b>{emotionSource.label || '平平常常'}</b>
-        <span className="ab-muted">{(emotionSource.value ?? 60) + ' / 100'}</span>
-        {emotionSource.reason ? (
-          <span className="ab-muted ab-small">
-            {selectedBot?.sharedPersonaPeers.length ? '· 本账号最近的感受 ' : '· 因为'}
-            {emotionSource.reason}
-          </span>
-        ) : null}
-      </div>
-      <div className="ab-mood">
-        <i style={{ width: Math.max(4, emotionSource.value ?? 60) + '%' }} />
-      </div>
-      {indicators.length > 0 && (
-        <dl className="affect-stats">
-          {indicators.map(([label, value]) => (
-            <div key={label}>
-              <dt className="ab-muted ab-small">{label}</dt>
-              <dd>{Math.round(Number(value))}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      {emotionSource && <>
+        <div className="ab-flex summary">
+          <b>{emotionSource.label || '平平常常'}</b>
+          <span className="ab-muted">{(emotionSource.value ?? 60) + ' / 100'}</span>
+          {emotionSource.reason ? (
+            <span className="ab-muted ab-small">
+              {selectedBot?.sharedPersonaPeers.length ? '· 本账号最近的感受 ' : '· 因为'}
+              {emotionSource.reason}
+            </span>
+          ) : null}
+        </div>
+        <div className="ab-mood">
+          <i style={{ width: Math.max(4, emotionSource.value ?? 60) + '%' }} />
+        </div>
+        {indicators.length > 0 && (
+          <dl className="affect-stats">
+            {indicators.map(([label, value]) => (
+              <div key={label}>
+                <dt className="ab-muted ab-small">{label}</dt>
+                <dd>{Math.round(Number(value))}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </>}
       <div className="ab-mood-options">
         <Row label="多久回到平常" hint="每过这段时间，心情与平常值的差距缩小一半。情绪强度也会减半。">
           {f.range('mood.halfLifeHours', 0.5, 24, 0.5, (v) => v + ' 小时')}
@@ -321,7 +326,7 @@ function Mood({ st, draft, setDraft }) {
           {f.range('mood.base', 10, 90, 1, (v) => v + ' / 100')}
         </Row>
       </div>
-      <MoodHistory bot={selectedBot} />
+      {selectedBot && <MoodHistory key={selectedBot.key} bot={selectedBot} />}
     </Card>
   )
 

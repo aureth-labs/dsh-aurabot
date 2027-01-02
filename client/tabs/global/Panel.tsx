@@ -9,6 +9,7 @@ import { confirmAction } from '../../core/ui/dialog.ts'
 import { accountName, platformLabel } from '../../core/ui/account-identity.ts'
 import { Btn, Card, Row, cx, useField } from '../../core/ui/ui.ts'
 import styles from './panel.css'
+import { DownloadMirrors } from './DownloadMirrors.tsx'
 
 const prefixField = schemaToField(
   Schema.array(Schema.object({ prefix: Schema.string().title('指令前缀（空白为无前缀）') }))
@@ -129,6 +130,7 @@ function GlobalAccess({ st, draft, setDraft, toast, go }) {
           {f.sw('middlewareAfterCommand')}
         </Row>
       </Card>
+      <DownloadMirrors draft={draft} setDraft={setDraft} />
       <Card title="待办通知">
         <Row label="上报给主人" hint="会话等待授权或选择时，私聊提醒主人。">
           {f.sw('notice.enabled')}

@@ -23,7 +23,7 @@ test('宿主加载 debug 冲突时，浏览器服务复用独立驱动并能启�
     assert.ok(status.found, status.message)
     assert.equal(status.path, process.env.AURABOT_BROWSER)
   }
-  if (!status.found) return
+  if (!status.found) return t.skip('本机未检测到可用浏览器')
   let dispose
   const api = apply({
     root: { config: { browser: {} } },

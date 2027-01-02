@@ -27,8 +27,7 @@ export function registerDeletionTests({ fixture, oldState, row, A, B, privateCha
       ['gb'],
     )
     assert.equal(s.gistParts, undefined)
-    assert.ok(f.rows.filter((r) => r.uid === A).every((r) => r.forgottenAt))
-    assert.ok(f.rows.filter((r) => r.uid === B).every((r) => !r.forgottenAt))
+    assert.deepEqual(f.rows.map(r => [r.uid, !!r.forgottenAt]), [[A, true], [B, false], [A, true]])
     assert.equal(
       f.memory.personaOverview().some((p) => p.qq === A),
       false,

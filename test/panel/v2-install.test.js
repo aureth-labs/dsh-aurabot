@@ -17,6 +17,7 @@ import { cleanupDir } from '../helpers/cleanup.js'
 import { find, findAll, loadPanel, text } from '../helpers/panel-render.js'
 import { registerV2Install } from '../../packages/app/panel/system/v2-install.ts'
 import { runningInstallation } from '../../packages/app/panel/system/v1-rollback.ts'
+import { registerUpdateRoutes } from '../../packages/app/panel/system/update.ts'
 import { installError } from '../../packages/app/panel/system/install-error.ts'
 
 function setup(t, version = '2.0.0-beta.36', currentVersion = version) {
@@ -95,7 +96,7 @@ function setup(t, version = '2.0.0-beta.36', currentVersion = version) {
       ? Response.json(listing)
       : fetcher.download(init.signal),
   )
-  const busy = registerV2Install({
+  const mount = () => registerV2Install({
     currentVersion,
     http: {
       route: (url, fn) => {
@@ -118,6 +119,14 @@ function setup(t, version = '2.0.0-beta.36', currentVersion = version) {
       download: url,
     }),
   })
+  const busy = mount()
+  const reconnect = async () => {
+    const previous = await call('install')
+    assert.equal(previous.task.pendingReload, true)
+    assert.equal(runningInstallation(ctx, root)?.id, previous.task.id)
+    mount()
+    assert.equal((await call('install')).task, null)
+  }
   const call = (route, body, owner = true) =>
     handlers['/panel/v2/' + route]({ owner, method: body ? 'POST' : 'GET', body })
   const start = (options = {}) =>
@@ -133,7 +142,7 @@ function setup(t, version = '2.0.0-beta.36', currentVersion = version) {
   const finish = () => poll((t) => !t.busy)
   return {
     settings, dir, manager, controls, fetcher, call, start, poll, finish, commit, busy,
-    root, write, clients, version, apply, profile, ctx,
+    root, write, clients, version, apply, profile, ctx, reconnect,
   }
 }
 
@@ -263,7 +272,7 @@ test('宿主正在应用或无取消能力时禁止打断，失败能定位安�
 })
 
 test('同版重装直接使用发行包前端，缺少有效文件时不通知宿主', async (t) => {
-  const { root, write, clients, manager, call, version, apply } = setup(t)
+  const { root, write, clients, manager, call, version, apply, reconnect } = setup(t)
   mkdirSync(join(root, 'scripts'))
   write('scripts/source-runtime.mjs', 'throw Error("不应重新编译")')
   const install = () => call('install', { version, confirm: true })
@@ -273,6 +282,7 @@ test('同版重装直接使用发行包前端，缺少有效文件时不通知�
   assert.equal((await install()).ok, true)
   assert.equal(read(), 'fresh')
   assert.deepEqual(clients.rebuilt.mock.calls[0].arguments, ['dsh-aurabot-qq'])
+  await reconnect()
   write('dist/client.js', '')
   const failed = await install()
   assert.equal(failed.ok, false)
@@ -289,7 +299,7 @@ test('同版重装直接使用发行包前端，缺少有效文件时不通知�
 })
 
 test('同版重装复用校验过的下载内容，每次交给 DSH 新路径，只回收已替换的安装包', async (t) => {
-  const { manager, call, version, apply, fetcher, clients } = setup(t)
+  const { manager, call, version, apply, fetcher, clients, reconnect } = setup(t)
   const files = []
   const install = () => call('install', { version, confirm: true })
   manager.installBundle = (file) => {
@@ -298,11 +308,13 @@ test('同版重装复用校验过的下载内容，每次交给 DSH 新路径，
     return apply(file, 'applied')
   }
   assert.ok((await install()).ok)
+  await reconnect()
   fetcher.download = () => assert.fail('已校验缓存不应重复下载')
   assert.ok((await install()).ok)
   assert.notEqual(files[0], files[1])
   assert.equal(existsSync(files[0]), false)
   assert.ok(existsSync(files[1]))
+  await reconnect()
   manager.installBundle = (file) => {
     files.push(file)
     return { application: 'restart-required', changed: false }
@@ -348,16 +360,32 @@ test('同版本安装不能只看宿主 applied，旧后台提示重启，重连
   const task = await finish()
   assert.equal(task.restart, false)
   assert.equal(task.pendingReload, true)
-  assert.equal(busy(), false)
+  assert.equal(busy(), true)
+  await assert.rejects(start(), /确认新后台/)
+  assert.throws(() => busy.startRollback(), /版本切换/)
+  assert.ok(task.reloadStartedAt >= task.startedAt)
+  const now = t.mock.method(Date, 'now', () => task.reloadStartedAt + 29_999)
+  assert.equal((await call('install')).task.pendingReload, true)
+  now.mock.mockImplementation(() => task.reloadStartedAt + 30_000)
+  const expired = (await call('install')).task
+  assert.equal(expired.busy, false)
+  assert.equal(expired.pendingReload, false)
+  assert.equal(expired.restart, true)
+  assert.match(expired.message, /当前后台仍报告.*重启/)
+  assert.deepEqual((await call('install')).task, expired)
+  now.mock.restore()
   assert.match(task.message, /尚未确认后台/)
   assert.match(task.message, /aaaaaaaa/)
   assert.equal((await call('install')).active, undefined)
-  const active = runningInstallation(ctx, root)
-  assert.deepEqual(active, { id: task.id, version, commit })
+  const disk = runningInstallation(ctx, root)
+  assert.deepEqual(disk, { id: task.id, version, commit })
+  const active = { ...disk, runtimeVersion: version }
   assert.equal(runningInstallation(ctx, ROOT), undefined)
   const { panelTest } = loadPanel(['reconnectedInstall'])
   const check = panelTest.reconnectedInstall
   assert.equal(check(task, active).phase, 'done')
+  assert.equal(check(task, disk).phase, 'failed')
+  assert.equal(check(task, { ...active, runtimeVersion: '2.0.0-beta.48' }).restart, true)
   assert.equal(check(task, { ...active, runtimeVersion: '2.0.0-beta.48' }).phase, 'failed')
   assert.equal(check(task, { ...active, booting: true }).phase, 'reload')
   const broken = check(task, { ...active, sdkError: 'BV 号解析' })
@@ -390,7 +418,43 @@ test('概览检查更新使用不定进度，恢复安装任务时优先展示�
   assert.equal(bars(draw(null, 0)).length, 0)
 })
 
-test('桌面配置档拥有热重载服务时，核验通过后重新加载，明确要求重启时保留原因', async (t) => {
+test('DSH 已应用安装时不二次重载，等待实际运行版本确认', async t => {
+  const { manager, ctx, apply, start, finish, clients } = setup(t)
+  const reconcileProfile = t.mock.fn()
+  const get = ctx.get
+  ctx.get = key => key === 'hmr' ? { runExclusive: fn => fn(), reconcileProfile } : get(key)
+  manager.installBundle = async file => apply(file, 'applied')
+  await start()
+  const task = await finish()
+  assert.equal(task.pendingReload, true)
+  assert.equal(reconcileProfile.mock.callCount(), 0)
+  assert.deepEqual(clients.rebuilt.mock.calls.map(row => row.arguments), [['dsh-aurabot-qq']])
+})
+
+test('宿主热重载没有返回时也按首次发起时间退出等待，不允许重入写盘', async t => {
+  const { manager, ctx, apply, start, finish, call, poll } = setup(t)
+  const ready = Promise.withResolvers()
+  const get = ctx.get
+  ctx.get = key => key === 'hmr' ? { runExclusive: fn => fn(), reconcileProfile: () => ready.promise } : get(key)
+  manager.installBundle = async file => ({ ...apply(file), restartReason: 'no-hmr' })
+  await start()
+  const task = await poll(task => task.phase === 'reload' && task.busy)
+  const clock = t.mock.method(Date, 'now', () => task.reloadStartedAt + 30_001)
+  try {
+    const timeout = await finish()
+    assert.equal(timeout.restart, true)
+    assert.equal(timeout.pendingReload, false)
+    await assert.rejects(start(), /正在执行/)
+  } finally {
+    ready.resolve({ pending: [] })
+    clock.mock.restore()
+  }
+  const done = await poll(task => task.pendingReload)
+  assert.equal(done.reloadStartedAt, task.reloadStartedAt)
+  assert.equal((await call('install')).task.id, task.id)
+})
+
+test('桌面端报告 no-hmr 且有热重载服务时，核验通过后加载一次', async (t) => {
   const { manager, ctx, apply, start, finish } = setup(t)
   const reconcileProfile = t.mock.fn(() => ({ pending: [] }))
   const get = ctx.get
@@ -399,12 +463,48 @@ test('桌面配置档拥有热重载服务时，核验通过后重新加载，�
   await start()
   assert.equal((await finish()).pendingReload, true)
   assert.deepEqual(reconcileProfile.mock.calls[0].arguments, [['aurabot']])
+  assert.equal(reconcileProfile.mock.callCount(), 1)
+})
+
+test('宿主明确要求重启时保留原因，不强行重载', async t => {
+  const { manager, ctx, apply, start, finish } = setup(t)
+  const reconcileProfile = t.mock.fn()
+  const get = ctx.get
+  ctx.get = key => key === 'hmr' ? { runExclusive: fn => fn(), reconcileProfile } : get(key)
   manager.installBundle = async (file) => ({ ...apply(file), restartReason: 'module-comparison' })
   await start()
   const task = await finish()
   assert.equal(task.restart, true)
   assert.match(task.message, /module-comparison/)
-  assert.equal(reconcileProfile.mock.callCount(), 1)
+  assert.equal(reconcileProfile.mock.callCount(), 0)
+})
+
+test('配置档已切换到新目录时即使旧后台仍持有旧包，也能离线指出磁盘与实际运行版本', async t => {
+  const { ctx, manager, apply, start, finish, version, write, commit, dir } = setup(t, '2.0.0-dive.17')
+  const oldRoot = join(dir, 'old-store')
+  const oldPkg = { name: 'dsh-aurabot-qq', version: '2.0.0-dive.13' }
+  mkdirSync(oldRoot)
+  writeFileSync(join(oldRoot, 'package.json'), JSON.stringify(oldPkg))
+  const routes = new Map()
+  const check = registerUpdateRoutes({
+    PKG: oldPkg, VERSION: oldPkg.version, ROOT: oldRoot, ctx,
+    getConfig: () => ({}), log: {}, http: { route: (name, fn) => routes.set(name, fn), query: () => ({}) },
+  })
+  assert.equal(check.runtimeMismatch(), undefined)
+  write('lib/revision.txt', commit)
+  manager.installBundle = async file => apply(file, 'applied')
+  await start()
+  assert.equal((await finish()).pendingReload, true)
+  const network = t.mock.method(globalThis, 'fetch', async () => { throw Error('不应访问网络') })
+  const result = await routes.get('/update/check')({})
+  assert.equal(network.mock.callCount(), 0)
+  assert.equal(result.current, oldPkg.version)
+  assert.equal(result.installedVersion, version)
+  assert.equal(result.installedCommit, commit)
+  assert.equal(result.restartRequired, true)
+  assert.equal(result.newer, false)
+  assert.equal(result.download, undefined)
+  assert.match(result.message, /dive\.13.*磁盘.*dive\.17.*重启/)
 })
 
 test('安装失败展示镜像下载入口，进度和取消界面复用', () => {
@@ -421,18 +521,25 @@ test('概览忽略当前提交，刷新后仍隐藏，手动检查或新提交�
   const renderUpdate = async (commit, ignored) => {
     const ui = loadPanel(['useUpdateNotes'])
     ui.env.AbortController = AbortController
-    ui.env.fetch = async () => Response.json({
-      ok: true, newer: true, channel: 'source', latest: '2.0.0-beta.48', commit,
-    })
+    let checks = 0
+    ui.env.fetch = async () => {
+      checks++
+      return Response.json({ ok: true, newer: true, channel: 'source', latest: '2.0.0-beta.48', commit })
+    }
     if (ignored) ui.store.set('aurabot.ignoredUpdate', ignored)
     const draw = (visible = true) => {
       ui.React.reset()
       ui.React.beginRender()
       return ui.panelTest.useUpdateNotes({ st, toast() {} }, visible)
     }
-    assert.equal(draw(false), null, '普通概览页预先检查更新，详情内容仍保持隐藏')
+    assert.equal(draw(false), null)
     ui.React.commit()
     await delay(0)
+    assert.equal(checks, 0, '简约仪表盘不应主动发起检查')
+    draw(true)
+    ui.React.commit()
+    await delay(0)
+    assert.equal(checks, 1, '首次打开详情才获取更新信息')
     return { draw, store: ui.store }
   }
   const button = (node, name) => find(node, n => n.props.onClick && text(n) === name)

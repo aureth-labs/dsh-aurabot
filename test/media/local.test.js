@@ -133,14 +133,14 @@ test('翻唱报错翻译成人话；本地换声接管时不需要内置音色',
   assert.match(denied, /杀毒/)
 })
 
-test('模型文件能读就放行，不存在的跳过', async () => {
+test('模型文件能读就放行，不存在的跳过，存在但无法读取则报错', async (t) => {
   const studio = await import('../../packages/modules/song/studio/index.ts')
-  const { mkdtempSync, writeFileSync } = await import('node:fs')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
+  const { cleanupDir } = await import('../helpers/cleanup.js')
   const d = mkdtempSync(join(tmpdir(), 'ab-read-'))
+  t.after(() => cleanupDir(d))
   writeFileSync(join(d, 'a.ckpt'), 'x'.repeat(32))
-  await studio.ensureReadable([join(d, 'a.ckpt'), join(d, 'missing.ckpt')], 1, 1)
+  await assert.doesNotReject(studio.ensureReadable([join(d, 'a.ckpt'), join(d, 'missing.ckpt')], 1, 1))
+  await assert.rejects(studio.ensureReadable([d], 1, 1), /Permission denied/)
 })
 
 test('五种脚本仅在明确选择后接管，可替换模板，修改后的文件不会被旧删除请求移除', async () => {

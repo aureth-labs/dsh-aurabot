@@ -61,19 +61,27 @@ test('skillId 链路：resolveMethod 命中既有技能 → 记账落条目；�
   assert.ok(after.meta.score > before.meta.score, 'done 加分（D9：真实复用终态锚定）')
 
   const r2 = await store.recordOutcome({ tag: '好奇', status: 'done', ownerResponse: '' })
-  if (!r2.ok && String(r2.why || '').includes('落不到任何条目')) {
-    const ing = await store.ingestReflection({
-      topic: '好奇',
-      text: '行动「试着弄懂 X」真实复用终态 done（立为候选经验）',
-      finalStatus: 'done',
-    })
-    assert.equal(ing.ok, true)
-  } else {
-    assert.equal(r2.ok, true, r2.why)
-  }
+  assert.equal(r2.ok, false, '陌生主题不能让已有技能代记')
+  assert.match(r2.why, /落不到任何条目/)
+  const ing = await store.ingestReflection({
+    topic: '好奇',
+    text: '行动「试着弄懂 X」真实复用终态 done（立为候选经验）',
+    finalStatus: 'done',
+  })
+  assert.equal(ing.ok, true)
+  assert.ok(ing.id)
+  assert.equal(store.get(ing.id).layer, 'memory')
 
   const r3 = await store.recordOutcome({ tag: '好奇', status: 'done', ownerResponse: '' })
   assert.equal(r3.ok, true, r3.why || JSON.stringify(r3))
+  assert.deepEqual(r3.promoted, ['memory→skills:' + ing.id])
+  const skill = store.get(ing.id)
+  assert.equal(skill.layer, 'skills')
+  assert.equal(skill.meta.kind, '好奇')
+  const reuse = await store.recordOutcome({ tag: '好奇', status: 'done', ownerResponse: '' })
+  assert.equal(reuse.ok, true)
+  assert.equal(store.get(ing.id).meta.uses, skill.meta.uses + 1)
+  assert.equal(store.get(hit.doc.meta.id).meta.uses, after.meta.uses)
 })
 
 test('前缀缓存：同输入不重拼（缓存命中同串）、version 稳定、约束变更才换版本（必修③）', () => {

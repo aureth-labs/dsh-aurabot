@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { find, loadPanel, text } from '../helpers/panel-render.js'
 import assert from 'node:assert/strict'
 import { serviceNotice } from '../../client/core/ui/service-notice.ts'
-import { activityScale, activityWindow } from '../../client/tabs/overview/activity-scale.ts'
+import { activityPath, activityScale, activityWindow } from '../../client/tabs/overview/activity-scale.ts'
 
 test('概览无消息时提供接入入口，单小时数据绘图位置有效', () => {
   let added = 0
@@ -65,6 +65,43 @@ test('权限矩阵只在双击、长按或键盘激活时修改，滚动与只�
   assert.deepEqual([...saved.level0], [])
   cell(true).onClick({ detail: 0 })
   assert.deepEqual([...saved.level0], ['chat'])
+})
+
+test('DAU 以服务器的自然日分段，零点从零开始，保留第一小时真实累计值，收发量不分段', () => {
+  const hours = [8, 10, 1, 20].map((dau, i) => ({
+    at: Date.UTC(2027, 0, 1, 14 + i), day: i < 2 ? '2027-01-01' : '2027-01-02',
+    hour: (22 + i) % 24, dau, received: 22, sent: 8,
+  }))
+  const { x } = activityWindow(hours)
+  const y = value => 100 - value
+  const path = activityPath(hours, 'dau', x, y)
+  assert.equal(path, 'M0 92 C100 92 100 90 200 90M300 100 C350 100 350 99 400 99 C500 99 500 80 600 80')
+  for (const name of ['sent', 'received']) {
+    assert.equal(activityPath(hours, name, x, y).split('M').length, 2)
+  }
+  const { render } = loadPanel(['Activity'])
+  const graph = () => find(render('Activity', { stats: { activity: { hours } } }).tree, n => n.props.role === 'slider')
+  const line = find(graph(), n => !!n.props.strokeDasharray)
+  assert.match(line.props.d, /M300 110 C350 110 /)
+  const currentTarget = { style: { removeProperty() {} } }
+  graph().props.onKeyDown({ key: 'ArrowLeft', currentTarget, preventDefault() {} })
+  assert.match(graph().props['aria-valuetext'], /00:00.*DAU 1/)
+  assert.deepEqual(hours.map(row => row.dau), [8, 10, 1, 20])
+})
+
+test('DAU 不补画未知时段或跨日降幅，窗口开始于零点也留出上升空间', () => {
+  const first = { at: 0, day: 'a', hour: 0, dau: 4 }
+  const rows = [first, { ...first, hour: 1, dau: null }, { ...first, hour: 2, dau: 9 },
+    { ...first, day: 'b', hour: 1, dau: 2 }, { ...first, day: 'c', dau: 5 }]
+  const { x } = activityWindow(rows)
+  assert.ok(x(0) > 0)
+  const segments = activityPath(rows, 'dau', x, n => n).split('M').slice(1)
+  assert.equal(segments.length, 4)
+  assert.ok(segments[0].startsWith('0 0 C') && segments[0].endsWith(' 4'))
+  assert.equal(segments[1], x(2) + ' 9')
+  assert.equal(segments[2], x(3) + ' 2')
+  assert.ok(segments[3].startsWith(x(3.5) + ' 0 C'))
+  assert.equal(activityPath([first], 'dau', activityWindow([first]).x, n => n), 'M0 0 C150 0 150 4 300 4')
 })
 
 test('概览仅略去开头的空时段，单小时居中并保留中间空档', () => {

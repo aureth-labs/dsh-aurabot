@@ -5,30 +5,45 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { cleanupDir } from '../helpers/cleanup.js'
 
-export function registerFilesTests({ fileMessages, priv, OWNER, text, until, sentTo, fileUploadCount, lastCall, stickerQuery, fakePng, grp, mention, sleep }, fixture) {
+export function registerFilesTests({ fileMessages, priv, OWNER, text, until, sentTo, fileUploadCount, stickerQuery, fakePng, grp, mention, sleep }, fixture) {
+  // A gateway upload can finish before the model's reply. Await both boundaries
+  // and never let a previous turn with identical wording satisfy this request.
+  async function requestFile(prompt, expected) {
+    const input = priv(OWNER, text(prompt))
+    const start = fixture.fake.turns.length
+    const sent = sentTo('private', OWNER).length
+    fixture.mock.push(input)
+    const turn = await until(() => fixture.fake.turns.slice(start).find(t =>
+      t.userText.includes('id="' + input.message_id + '"') && t.userText.includes(prompt)))
+    const calls = turn.toolCalls.filter(c => c.name === 'aura-tool-send_file')
+    assert.equal(calls.length, 1, prompt)
+    if (typeof expected === 'string') assert.equal(turn.reply, '<message>' + expected + '</message>')
+    else assert.match(turn.reply, expected)
+    await until(() => sentTo('private', OWNER).slice(sent).some(c =>
+      c.params.message.some(s => s.type === 'text' &&
+        (typeof expected === 'string' ? s.data.text === expected : expected.test(s.data.text)))))
+    return calls[0]
+  }
+
   test('#52 发文件：主人私聊让她发本机文件，使用 OneBot 私聊文件段', async () => {
     const before = fileMessages('private').length
-    fixture.mock.push(priv(OWNER, text('发文件测试一')))
-    await until(() => fileMessages('private').length > before)
+    const { result } = await requestFile('发文件测试一', '文件发出去啦')
+    assert.equal(result.ok, true)
+    assert.equal(fileMessages('private').length, before + 1)
     const call = fileMessages('private').at(-1)
     assert.equal(String(call.params.user_id), OWNER)
     assert.equal(call.params.file, pathToFileURL(fixture.sendFilePath).href)
     assert.equal(call.params.name, '发个文件.txt')
-    await until(() =>
-      sentTo('private', OWNER).some((c) =>
-        c.params.message.some((s) => s.type === 'text' && s.data.text === '文件发出去啦'),
-      ),
-    )
-    assert.equal(fixture.fake.turns.at(-1).toolCalls.at(-1).result.ok, true)
   })
 
   test('#52 发文件：网关看不到本机路径时，小文件自动改走 base64', async () => {
     fixture.mock.state.failUploadPath = true
     try {
       const before = fileMessages('private').length
-      fixture.mock.push(priv(OWNER, text('发文件测试二')))
-      await until(() => fileMessages('private').length >= before + 2)
+      const { result } = await requestFile('发文件测试二', '文件发出去啦')
+      assert.equal(result.ok, true)
       const tried = fileMessages('private').slice(before)
+      assert.equal(tried.length, 2)
       assert.equal(tried[0].params.file, pathToFileURL(fixture.sendFilePath).href, '先按本机路径发')
       assert.match(String(tried[1].params.file), /^base64:\/\//)
       assert.equal(
@@ -36,11 +51,6 @@ export function registerFilesTests({ fileMessages, priv, OWNER, text, until, sen
           'utf8',
         ),
         '这是一个测试文件',
-      )
-      await until(() =>
-        sentTo('private', OWNER).some((c) =>
-          c.params.message.some((s) => s.type === 'text' && s.data.text === '文件发出去啦'),
-        ),
       )
     } finally {
       fixture.mock.state.failUploadPath = false
@@ -65,8 +75,7 @@ export function registerFilesTests({ fileMessages, priv, OWNER, text, until, sen
 
   test('#52 发文件：只允许发 QQ 工作区 / 面板加过的目录里的文件', async () => {
     const before = fileUploadCount()
-    fixture.mock.push(priv(OWNER, text('发文件越界一')))
-    const { result } = await lastCall('发文件越界一')
+    const { result } = await requestFile('发文件越界一', /目录|工作区/)
     assert.equal(result.ok, false)
     assert.match(result.message, /目录|工作区/)
     assert.equal(fileUploadCount(), before, '越界的文件没有上传')
@@ -74,19 +83,18 @@ export function registerFilesTests({ fileMessages, priv, OWNER, text, until, sen
 
   test('#52 发文件：超过大小上限不发，并说明上限', async () => {
     const before = fileUploadCount()
-    fixture.mock.push(priv(OWNER, text('发文件超限一')))
-    await until(() =>
-      sentTo('private', OWNER).some((c) =>
-        c.params.message.some((s) => s.type === 'text' && String(s.data.text).includes('文件太大')),
-      ),
-    )
+    const { result } = await requestFile('发文件超限一', /文件太大/)
+    assert.equal(result.ok, false)
+    assert.match(result.message, /文件太大/)
     assert.equal(fileUploadCount(), before, '超限的文件没有上传')
   })
 
   test('#52 发文件：主人让她发给白名单里的群（使用群文件段）', async () => {
     const before = fileMessages('group').length
-    fixture.mock.push(priv(OWNER, text('发文件发给群一')))
-    await until(() => fileMessages('group').length > before)
+    const { args, result } = await requestFile('发文件发给群一', '发到群里啦')
+    assert.equal(args.target, 'group:555')
+    assert.equal(result.ok, true)
+    assert.equal(fileMessages('group').length, before + 1)
     const call = fileMessages('group').at(-1)
     assert.equal(String(call.params.group_id), '555')
     assert.equal(call.params.file, pathToFileURL(fixture.sendFilePath).href)
@@ -95,14 +103,10 @@ export function registerFilesTests({ fileMessages, priv, OWNER, text, until, sen
 
   test('#52 发文件：target 不在白名单里就拒绝', async () => {
     const before = fileUploadCount()
-    fixture.mock.push(priv(OWNER, text('发文件目标越界一')))
-    await until(() =>
-      sentTo('private', OWNER).some((c) =>
-        c.params.message.some(
-          (s) => s.type === 'text' && String(s.data.text).includes('不在白名单里'),
-        ),
-      ),
-    )
+    const { args, result } = await requestFile('发文件目标越界一', /不在白名单里/)
+    assert.equal(args.target, 'group:999')
+    assert.equal(result.ok, false)
+    assert.match(result.message, /不在白名单里/)
     assert.equal(fileUploadCount(), before)
   })
 
@@ -110,14 +114,9 @@ export function registerFilesTests({ fileMessages, priv, OWNER, text, until, sen
     await fixture.fake.call('/save', { files: { enabled: false } })
     try {
       const before = fileUploadCount()
-      fixture.mock.push(priv(OWNER, text('发文件测试三')))
-      await until(() =>
-        sentTo('private', OWNER).some((c) =>
-          c.params.message.some(
-            (s) => s.type === 'text' && String(s.data.text).includes('没有这个工具'),
-          ),
-        ),
-      )
+      const { result } = await requestFile('发文件测试三', /没有这个工具/)
+      assert.equal(result.ok, false)
+      assert.equal(result.message, 'no such tool')
       assert.equal(fileUploadCount(), before, '关掉后不会上传')
     } finally {
       await fixture.fake.call('/save', { files: { enabled: true } })

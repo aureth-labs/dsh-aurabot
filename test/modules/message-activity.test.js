@@ -24,6 +24,7 @@ test('消息逐小时统计，日活按平台与用户去重，重启与跨日�
   assert.equal(hours.length, 24)
   assert.equal(days.length, 24)
   assert.deepEqual(hours.slice(-3).map(h => h.dau), [null, 2, 1])
+  assert.deepEqual(hours.slice(-2).map(h => [h.day, h.hour]), [['2026-12-25', 23], ['2026-12-26', 0]])
   clock += 3600000
   stats.record('received', 'qq', 'account-123456')
   stats.record('received', 'qq', 'second')

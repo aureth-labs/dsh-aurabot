@@ -1,8 +1,9 @@
+import { FACT_TIERS } from '../../../../src/persona/memory-tiers.ts'
 import React from '../../../../client/core/ui/react.ts'
 import { setPath } from '../../../../client/core/ui/format.ts'
 import { Btn, Fold, Row } from '../../../../client/core/ui/ui.ts'
 
-export function MemoryTuning({ more, stats, f, draft, toast, setDraft, post, load }) {
+export function MemoryTuning({ more, stats, f, draft, toast, setDraft, post, load, scoped }) {
   return more('高级调优', [
     <Fold
       key="vec"
@@ -115,6 +116,7 @@ export function MemoryTuning({ more, stats, f, draft, toast, setDraft, post, loa
             <div className="ab-flex" style={{ marginTop: 6 }}>
               <Btn
                 small
+                disabled={!scoped}
                 onClick={async () => {
                   const r = await post('/memory/vector/test', { text: '今天想吃白米饭' })
                   toast(r.ok ? `向量正常：${r.dims} 维，用时 ${r.ms}ms` : r.message)
@@ -126,6 +128,7 @@ export function MemoryTuning({ more, stats, f, draft, toast, setDraft, post, loa
               <Btn
                 small
                 kind="ghost"
+                disabled={!scoped}
                 onClick={async () => {
                   toast('正在按已保存的设置重建，条数多会分批…')
                   const r = await post('/memory/vector/rebuild', {})
@@ -245,6 +248,7 @@ export function MemoryTuning({ more, stats, f, draft, toast, setDraft, post, loa
       <div className="ab-flex" style={{ marginTop: 6 }}>
         <Btn
           small
+          disabled={!scoped}
           onClick={async () => {
             const r = await post('/memory/rerank/test', { text: '主人喜欢吃什么' })
             if (r.moduleOff) toast('重排接口还没生效：把 DSH 完全退出再打开，不是刷新页面')
@@ -309,7 +313,7 @@ export function MemoryTuning({ more, stats, f, draft, toast, setDraft, post, loa
       <Row label="每天整理和压缩共用批次">
         {f.num('memory.extractDailyBatches', { min: 0 })}
       </Row>
-      {(stats?.factTiers || [])
+      {(stats?.factTiers ?? FACT_TIERS)
         .filter((t) => t.days !== null)
         .map((t) => (
           <Row key={t.id} label={t.label + '事实保留多少天'}>

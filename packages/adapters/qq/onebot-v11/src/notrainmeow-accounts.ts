@@ -197,11 +197,42 @@ export function buildOneBotWsConfig(
   }
 }
 
+interface ConfigResult {
+  success?: boolean
+  saved?: boolean
+  online?: boolean
+  applied?: boolean
+  errors?: Array<{ name?: string; kind?: string; code?: string; error?: string; message?: string }>
+}
+
+// applied is the aggregate result for every network node. The WS login below,
+// not a successful save or another node's status, establishes readiness.
+function wsResult(res: ConfigResult, port: number) {
+  if (!res || res.success === false || res.saved === false)
+    throw new AdapterSetupError('内置协议端未保存 OneBot 配置，请检查配置和写入权限')
+  const errors = Array.isArray(res.errors) ? res.errors : []
+  const own = errors.find(e => e?.name === NOTRAINMEOW_DEFAULT_WS_NAME && (!e.kind || e.kind === 'wsServer'))
+  if (own) {
+    const detail = [own.code, own.message, own.error].join(' ')
+    const address = detail.match(/:(\d{1,5})\b/)
+    if (/\bEADDRINUSE\b|address already in use|端口.*已被占用/i.test(detail) &&
+        (!address || Number(address[1]) === port)) return 'conflict'
+    throw new AdapterSetupError(`内置协议端未能启动 OneBot WebSocket（端口 ${port}），请检查该节点配置`)
+  }
+  if (res.applied === true) return 'ready'
+  if (res.saved && res.applied === false) {
+    if (!errors.length && res.online !== true) return 'waiting'
+    if (errors.length && errors.every(e => e?.name && e.name !== 'network-manager' &&
+      e.name !== NOTRAINMEOW_DEFAULT_WS_NAME)) return 'verify'
+  }
+  throw new AdapterSetupError('内置协议端未能应用 OneBot 配置，请检查协议端网络节点后重新连接')
+}
+
 export async function provisionNotRainMeowOneBotWs(
   daemon: ActiveDaemon,
   uin: string,
   preferred?: { wsUrl?: string; wsToken?: string; baseDir?: string; signal?: AbortSignal },
-): Promise<{ wsUrl: string; wsToken: string }> {
+): Promise<{ wsUrl: string; wsToken: string; waiting?: boolean }> {
   let existing: Record<string, any> | undefined
   try {
     const res = await daemonApi<{ config?: Record<string, any> }>(
@@ -210,9 +241,10 @@ export async function provisionNotRainMeowOneBotWs(
       { method: 'GET', signal: preferred?.signal },
     )
     existing = res?.config
-  } catch (error) {
+    if (!existing || typeof existing !== 'object' || Array.isArray(existing)) throw new Error()
+  } catch {
     preferred?.signal?.throwIfAborted()
-    if (error instanceof Error && error.name === 'TimeoutError') throw error
+    throw new AdapterSetupError('无法读取内置协议端原有配置，已停止写入，请检查协议端后重试')
   }
 
   const meta = readMeta(preferred?.baseDir)
@@ -242,26 +274,25 @@ export async function provisionNotRainMeowOneBotWs(
       accessToken,
       disableDefaultEndpoints: isFirstInit,
     })
-    return daemonApi<{
-      applied?: boolean
-      errors?: Array<{ name?: string; kind?: string; error?: string; message?: string }>
-    }>(daemon, `/api/config/${encodeURIComponent(uin)}`, {
+    return daemonApi<ConfigResult>(daemon, `/api/config/${encodeURIComponent(uin)}`, {
       method: 'POST',
       signal: preferred?.signal,
       body: JSON.stringify(nextConfig),
+    }).catch(() => {
+      preferred?.signal?.throwIfAborted()
+      throw new AdapterSetupError('内置协议端配置请求失败，请检查协议端连接和配置后重试')
     })
   }
 
-  const failed = (res: Awaited<ReturnType<typeof applyConfig>>) =>
-    res?.applied === false || (Array.isArray(res?.errors) && res.errors.some(
-      (item) =>
-        item?.name === NOTRAINMEOW_DEFAULT_WS_NAME ||
-        String(item?.error || item?.message || '').includes(`:${port}`),
-    ))
-  if (failed(await applyConfig(port))) {
+  let result = wsResult(await applyConfig(port), port)
+  preferred?.signal?.throwIfAborted()
+  if (result === 'conflict') {
     port = await findFreeLocalPort()
-    if (failed(await applyConfig(port)))
-      throw new Error('内置协议端未能启用 OneBot WebSocket，换用空闲端口后仍失败，请检查内置协议端日志')
+    preferred?.signal?.throwIfAborted()
+    result = wsResult(await applyConfig(port), port)
+    preferred?.signal?.throwIfAborted()
+    if (result === 'conflict')
+      throw new AdapterSetupError('内置协议端 OneBot WebSocket 端口被占用，换用空闲端口后仍失败')
   }
 
   if (isFirstInit) {
@@ -270,6 +301,7 @@ export async function provisionNotRainMeowOneBotWs(
   return {
     wsUrl: `ws://127.0.0.1:${port}`,
     wsToken: accessToken,
+    ...(result === 'waiting' && { waiting: true }),
   }
 }
 
@@ -343,7 +375,7 @@ export async function ensureNotRainMeowAccountReady(opts: {
   log?: NotRainMeowLogger
   apifox?: typeof fetch
   getGithubOptions?: () => GithubMirrorOptions | undefined
-}): Promise<{ wsUrl: string; wsToken: string; daemonUrl: string }> {
+}): Promise<{ wsUrl: string; wsToken: string; daemonUrl: string; waiting?: boolean }> {
   const conflicts = detectNotRainMeowConflicts({
     baseDir: opts.baseDir,
     forceRefresh: true,
@@ -431,8 +463,7 @@ export async function ensureNotRainMeowAccountReady(opts: {
     wsToken: opts.wsToken,
   })
   return {
-    wsUrl: ws.wsUrl,
-    wsToken: ws.wsToken,
+    ...ws,
     daemonUrl: notRainMeowWebuiLink(daemon.url, daemon.token),
   }
 }

@@ -127,6 +127,11 @@ async function activate() {
     const file = existsSync(join(root, 'lib/packages/app/index.js')) ? 'lib/revision.txt' : 'src/core/runtime/revision.txt'
     const revision = readFileSync(join(root, file), 'utf8').trim()
     assert.equal(revision, process.env.EXPECTED_AURABOT_COMMIT)
+    if (file === 'lib/revision.txt') {
+      const { buildInfo } = await import(pathToFileURL(join(root, 'lib/packages/app/build-info.js')))
+      assert.equal(buildInfo.version, expected.version, '后台构建版本与安装包不一致')
+      assert.equal(buildInfo.commit, revision, '后台构建提交与磁盘记录不一致')
+    }
     console.log('Installed commit', revision)
   }
   assert.equal(installed('cordis/package.json').version, expected.dependencies.cordis)

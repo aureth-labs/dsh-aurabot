@@ -28,16 +28,34 @@ const labels = {
   download: '正在下载更新包',
   install: '正在安装插件和依赖',
   verify: '正在校验安装结果',
-  reload: '正在重载 AuraBot',
+  reload: '正在确认后台运行版本',
   cancelling: '正在取消更新',
+}
+
+// Older hosts leave pendingReload set forever. They have no server-side deadline,
+// so use the original task timestamp instead of starting another wait on each mount.
+function progress(task) {
+  if (!task?.pendingReload && task?.phase !== 'reload') return task
+  const age = Date.now() - task.startedAt
+  if (!task.reloadStartedAt && !(age >= 0 && age < 30_000)) return {
+    ...task, phase: 'done', restart: true, pendingReload: false, busy: false, cancellable: false,
+    message: '已写入磁盘 v' + task.version + '，尚未确认后台已切换。请完全退出 DSH（包括系统托盘）后重启，再核对版本。',
+  }
+  return { ...task, busy: true, phase: 'reload', cancellable: false }
 }
 
 export function reconnectedInstall(task, active) {
   const commit = task.commit || task.installedCommit
+  if (active?.id === task.id && active.runtimeVersion !== task.version) return {
+    phase: 'failed', restart: true,
+    message: '目标版本 v' + task.version + '，' +
+      (active.runtimeVersion ? '后台仍报告 v' + active.runtimeVersion : '未能确认后台运行版本') +
+      '。请完全退出 DSH（包括系统托盘）后重启，再核对版本。',
+  }
   if (
     active?.id === task.id &&
     active.version === task.version &&
-    (!active.runtimeVersion || active.runtimeVersion === task.version) &&
+    active.runtimeVersion === task.version &&
     (!commit || active.commit === commit)
   ) {
     if (active.booting) return { phase: 'reload', busy: true, message: '正在等待社区插件启动。' }
@@ -54,7 +72,7 @@ export function reconnectedInstall(task, active) {
     }
   }
   return {
-    phase: 'failed',
+    phase: 'failed', restart: true,
     message:
       '更新期间后台连接已切换，未能确认目标版本已加载。请完全退出 DSH（包括系统托盘）后重启，在「概览」核对版本和提交。',
   }
@@ -86,8 +104,9 @@ export function useFrameworkInstall(enabled = true) {
     if (!enabled) return
     let live = true
     void panelGet(path, {}).then((r) => {
-      if (live && !started.current && (r.task?.busy || r.task?.restart || r.task?.pendingReload))
-        setTask({ ...r.task, busy: r.task.busy || r.task.pendingReload })
+      if (!live || started.current) return
+      if (r.task?.busy || r.task?.restart || r.task?.pendingReload) setTask(progress(r.task))
+      else if (r.restartMessage) setTask({ phase: 'done', restart: true, message: r.restartMessage })
     })
     return () => {
       live = false
@@ -100,7 +119,6 @@ export function useFrameworkInstall(enabled = true) {
     let timer
     let live = true
     let lost = 0
-    let appliedAt = 0
     let checkingAt = 0
     let latest = task
     async function poll() {
@@ -135,19 +153,11 @@ export function useFrameworkInstall(enabled = true) {
         if (result.phase === 'done') location.reload()
         return
       } else {
-        latest = data.task
-        if (lost || !data.task.busy) setNotice('')
+        latest = progress(data.task)
+        if (lost || !latest.busy) setNotice('')
         lost = 0
-        if (data.task.pendingReload) {
-          if (!appliedAt) appliedAt = Date.now()
-          if (Date.now() - appliedAt < 30000) {
-            setTask({ ...data.task, busy: true, phase: 'reload' })
-            timer = setTimeout(poll, 500)
-            return
-          }
-        }
-        setTask(data.task)
-        if (!data.task.busy) return
+        setTask(latest)
+        if (!latest.busy) return
       }
       timer = setTimeout(poll, lost ? 1500 : 500)
     }
@@ -168,7 +178,7 @@ export function useFrameworkInstall(enabled = true) {
       background: true,
       ...(commit && { commit }),
     })
-    setTask(r.task || { phase: r.ok ? 'done' : 'failed', message: r.message })
+    setTask(progress(r.task) || { phase: r.ok ? 'done' : 'failed', message: r.message })
   }
 
   return { ...controls, busy: !!task?.busy, start, clear: () => setTask(null) }
@@ -207,7 +217,7 @@ export function FrameworkUpdate({ update, checkingSince = 0 }) {
     return (
       <p className="ab-update-result" role={task.phase === 'failed' ? 'alert' : 'status'}>
         {task.message}
-        {task.phase === 'failed' && <ManualInstall url={task.manualUrl} />}
+        {task.phase === 'failed' && !task.restart && <ManualInstall url={task.manualUrl} />}
       </p>
     )
   const downloading = task.phase === 'download' && !task.retry
@@ -240,8 +250,10 @@ export function FrameworkUpdate({ update, checkingSince = 0 }) {
         <span>
           {downloading && task.total
             ? <><FlowNumber value={size(task.received)} /> / <FlowNumber value={size(task.total)} /></>
-            : locked
-              ? '此阶段无法取消，请等待完成'
+            : task.phase === 'reload'
+              ? '文件已写入，可离开本页。刷新页面不会重启后台。'
+              : locked
+              ? '正在切换和校验文件，请勿中断'
               : <>已用时 <FlowNumber value={elapsed} /> 秒</>}
         </span>
         {downloading && <span>已用时 <FlowNumber value={elapsed} /> 秒</span>}

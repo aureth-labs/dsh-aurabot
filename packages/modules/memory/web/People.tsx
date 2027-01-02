@@ -1,3 +1,4 @@
+import { onlineBotRows, readStoredBotKey, writeStoredBotKey } from '../../../../client/core/ui/bot-mood.ts'
 import { PageEdits } from '../../../../client/core/ui/page-edits.ts'
 import React from '../../../../client/core/ui/react.ts'
 import { FieldControl } from '../../../../client/openaffectui/ui/FieldControl.tsx'
@@ -10,76 +11,67 @@ import { Btn, Card, Empty, Row, Select, cx } from '../../../../client/core/ui/ui
 import { PersonaChats, PersonaTimeline } from './PersonaChats.tsx'
 import { PersonaDetail } from './PersonaDetail.tsx'
 
-function BotPersonaMemory({ toast, children = null, page = 'wall' }) {
+function BotPersonaMemory({ st, toast, children = null, page = 'wall' }) {
   const edits = React.useContext(PageEdits)
-  const [bots, setBots] = useState([])
-  const [selected, setKey] = useState(null as string | null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [version, retry] = useState(0)
-  useEffect(() => {
-    let current = true
-    setLoading(true)
-    get('/memory/bots').then((r) => {
-      if (!current) return
-      if (r.ok && Array.isArray(r.bots)) {
-        setBots(r.bots)
-        setError('')
-      } else setError(r.message || '没有读到机器人档案')
-      setLoading(false)
-    })
-    return () => {
-      current = false
-    }
-  }, [version])
-  // A temporary unscoped sheet can lose edits or target the wrong login
-  // when account discovery finishes. Resolve it before mounting any editors.
+  const [selected, setKey] = useState(readStoredBotKey)
+  const [overview, setOverview] = useState(false)
+  const online = onlineBotRows(st)
+  const [archives, setArchives] = useState(null)
+  const [archiveError, setArchiveError] = useState('')
   const settings = page === 'entries'
-  const scoped = settings || page === 'longTerm'
-  const title = settings ? '记忆设置' : '长期记忆'
-  if (scoped) {
-    if (loading)
-      return (
-        <Card title={title}>
-          <Empty text="正在读取机器人档案…" />
-        </Card>
-      )
-    if (error)
-      return (
-        <Card title={title}>
-          <div className="ab-flex" role="alert">
-            {error}
-            <Btn small onClick={() => retry((n) => n + 1)}>
-              重试
-            </Btn>
-          </div>
-        </Card>
-      )
+  const selectedBot = online.find(row => row.key === selected)
+  const all = overview && !settings && online.length > 1
+  const visible = all ? online : selectedBot ? [selectedBot] : []
+  // Historical accounts are only valid as explicit import sources. Never
+  // mount an unscoped editor while discovering connections or reconnecting.
+  const current = selectedBot?.key
+  useEffect(() => {
+    if (!settings || !current) return
+    let active = true
+    setArchives(null)
+    setArchiveError('')
+    get('/memory/bots').then(r => {
+      if (!active) return
+      if (r.ok && Array.isArray(r.bots)) setArchives(r.bots)
+      else setArchiveError(r.message || '读取可继承的机器人档案失败')
+    })
+    return () => { active = false }
+  }, [settings, current])
+  const choose = async (value: string) => {
+    if (edits && !(await edits.confirmLeave())) return
+    setOverview(value === 'all')
+    if (value !== 'all') {
+      setKey(value)
+      writeStoredBotKey(value)
+    }
   }
-  const defaultKey = scoped ? (bots.find((bot) => bot.isDefault) || bots[0])?.key || '' : ''
-  const key = selected == null || (settings && !selected) || (selected && !bots.some(b => b.key === selected))
-    ? defaultKey : selected
-  const visible = key ? bots.filter((b) => b.key === key) : bots
   return (
     <>
-      {bots.length > 0 && (!scoped || bots.length > 1) && (
-        <Card>
-          <Row label={scoped ? "机器人账号" : "查看机器人档案"}>
+      <Card>
+        <Row label="机器人账号">
+          {online.length ? (
             <Select
-              value={key}
-              onChange={async value => { if (!edits || await edits.confirmLeave()) setKey(value) }}
+              ariaLabel="查看机器人档案"
+              value={all ? 'all' : current || ''}
+              onChange={choose}
               options={[
-                ...(settings ? [] : [{ value: '', label: '全部机器人' }]),
-                ...bots.map((b) => ({ value: b.key, label: b.platform + ' · ' + b.botId })),
+                { value: '', label: '请选择在线机器人' },
+                ...(!settings && online.length > 1 ? [{ value: 'all', label: '全部在线机器人' }] : []),
+                ...online.map(b => ({
+                  value: b.key,
+                  label: [b.displayName, b.platformText, b.displayId || b.botId].filter(Boolean).join(' · '),
+                })),
               ]}
             />
-          </Row>
-        </Card>
-      )}
-      {(bots.length ? visible : [undefined]).map(bot => (
-        <PersonBot.Provider key={bot?.key || 'default'} value={bot}>
-          {!key && bots.length > 1 && <h3>{bot.platform} · {bot.botId}</h3>}
-          <MemoryAccounts.Provider value={{ bots, current: bot?.key || '', overview: !key && bots.length > 1 }}>
+          ) : <span className="ab-muted">暂无在线机器人</span>}
+        </Row>
+      </Card>
+      {settings && !current && children}
+      {settings && current && archiveError && <span role="alert">{archiveError}</span>}
+      {visible.map(bot => (
+        <PersonBot.Provider key={bot.key} value={bot}>
+          {all && <h3>{bot.displayName} · {bot.platformText} · {bot.displayId || bot.botId}</h3>}
+          <MemoryAccounts.Provider value={{ bots: settings ? archives || [] : online, current: bot.key, overview: all }}>
             {children || <PersonaMemory toast={toast} page={page} />}
           </MemoryAccounts.Provider>
         </PersonBot.Provider>

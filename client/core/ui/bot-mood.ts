@@ -11,7 +11,9 @@ import {
   STATUS_TEXT,
 } from './bot-account.ts'
 
-export const MOOD_BOT_STORAGE_KEY = 'aurabot.mood.selectedBot'
+// Reuse the browser's existing preference. Both views identify accounts by
+// platform + adapter instance, never by a possibly shared login number.
+const BOT_STORAGE_KEY = 'aurabot.mood.selectedBot'
 
 export interface BotMoodSummary {
   affect?: { energy: number; activation: number; pressure: number; satisfaction: number; nuance?: string }
@@ -73,18 +75,18 @@ export function botMoodKey(platform: string, botId: string): string {
   return JSON.stringify([String(platform || '').trim(), String(botId || '').trim()])
 }
 
-export function readStoredMoodBotKey(): string {
+export function readStoredBotKey(): string {
   try {
-    return localStorage.getItem(MOOD_BOT_STORAGE_KEY) || ''
+    return localStorage.getItem(BOT_STORAGE_KEY) || ''
   } catch {
     return ''
   }
 }
 
-export function writeStoredMoodBotKey(key: string): void {
+export function writeStoredBotKey(key: string): void {
   try {
-    if (key) localStorage.setItem(MOOD_BOT_STORAGE_KEY, key)
-    else localStorage.removeItem(MOOD_BOT_STORAGE_KEY)
+    if (key) localStorage.setItem(BOT_STORAGE_KEY, key)
+    else localStorage.removeItem(BOT_STORAGE_KEY)
   } catch {}
 }
 
@@ -104,6 +106,13 @@ function normalizeMoodSummary(source: any): BotMoodSummary {
     emotionTop: raw?.emotionTop || null,
     emotionsAt: Number(raw?.emotionsAt ?? raw?.at) || 0,
   }
+}
+
+export function onlineBotRows(st: any, draft?: any, fetchedBots?: any[] | null): BotMoodRow[] {
+  // A cached /mood/bots response can outlive the connection.
+  const rows = buildBotMoodRows(st, draft, fetchedBots).filter(row => row.connection && row.isOnline)
+  const online = new Set(rows.map(row => row.key))
+  return rows.map(row => ({ ...row, sharedPersonaPeers: row.sharedPersonaPeers.filter(peer => online.has(peer.key)) }))
 }
 
 export function buildBotMoodRows(st: any, draft?: any, fetchedBots?: any[] | null): BotMoodRow[] {

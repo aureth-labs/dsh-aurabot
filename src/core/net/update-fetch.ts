@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { Dispatcher1Wrapper, EnvHttpProxyAgent } from 'undici'
-import { GITHUB_MIRRORS, proxyOptions, type GithubMirrorOptions } from '../config/github-mirrors.ts'
+import { GITHUB_MIRRORS, mirrorAddress, mirrorsFor, proxyOptions, type GithubMirrorOptions } from '../config/github-mirrors.ts'
 import { isUpdatePage } from '../runtime/update-index.ts'
-import { githubDownload, type DownloadFetch } from './github-download.ts'
+import { githubDownload, isPublicGithubDownload, type DownloadFetch } from './github-download.ts'
 
 const run = promisify(execFile)
 let cached: { until: number; value: Promise<string> } | undefined
@@ -68,9 +68,14 @@ export function updateTransport(mirrors: GithubMirrorOptions = {}, fetcher: Down
 
 export function manualDownload(mirrors: GithubMirrorOptions, url: string) {
   const selected = proxyOptions(mirrors)
-  if (!selected.proxyEnabled) return url
+  if (!selected.proxyEnabled || !URL.canParse(url)) return url
+  const target = new URL(url)
+  if (!isPublicGithubDownload(target)) return url
+  target.hash = ''
   const mirror = GITHUB_MIRRORS.find((m) => selected.proxies.includes(m.id))
-  return (mirror || GITHUB_MIRRORS[0]).base + url
+  if (mirror) return mirror.base + target.href
+  const custom = mirrorsFor(selected, 'github')[0]
+  return custom ? mirrorAddress(custom, target) : url
 }
 
 export function updateJson(

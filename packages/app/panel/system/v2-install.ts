@@ -40,6 +40,7 @@ type Progress = {
   retry?: number
   restart?: boolean
   pendingReload?: boolean
+  reloadStartedAt?: number
   message?: string
 }
 
@@ -69,6 +70,21 @@ export function registerV2Install({
   type Job = { task: Progress; controller: AbortController; cancel?: CancelInstall }
   let current: Job | undefined
   const active = runningInstallation(ctx)
+  const blocked = () => !!(current?.task.busy || current?.task.restart || current?.task.pendingReload)
+
+  // Keep the deadline with the installation, independent of page mounts and browser clocks.
+  function snapshot(task: Progress): Progress {
+    if ((task.pendingReload || task.phase === 'reload') && task.reloadStartedAt !== undefined &&
+        Date.now() - task.reloadStartedAt >= (task.kind === 'v1' ? 60_000 : 30_000)) {
+      return {
+        ...task, busy: false, cancellable: false, pendingReload: false, restart: true, phase: 'done',
+        message: '磁盘已安装 v' + task.version + '。尚未确认后台已切换。' +
+          (currentVersion ? '当前后台仍报告 v' + currentVersion + '。' : '') +
+          '请完全退出 DSH（包括系统托盘）后重启，再到「概览」核对运行版本。仅刷新页面不会重启后台。',
+      }
+    }
+    return { ...task }
+  }
 
   http.route('/panel/v2/versions', async (req) => {
     if (!owner(req)) throw Error('需要 DSH 所有者权限')
@@ -117,11 +133,12 @@ export function registerV2Install({
   http.route('/panel/v2/install', async (req) => {
     if (!owner(req)) throw Error('需要 DSH 所有者权限')
     if (req.method === 'GET') {
-      const task = current?.task.kind === 'v2' ? { ...current.task } : null
+      const task = current?.task.kind === 'v2' ? snapshot(current.task) : null
       const running = active && !task
         ? { ...active, runtimeVersion: currentVersion, ...pluginCheck() }
         : active
-      return { ok: true, active: running, task }
+      const mismatch = !task && checkUpdate?.runtimeMismatch?.()
+      return { ok: true, active: running, task, ...(mismatch && { restartMessage: mismatch.message }) }
     }
     if (req.method !== 'POST') throw Error('需要所有者提交安装确认')
     if (process.env.AURABOT_DEV === '1')
@@ -130,7 +147,11 @@ export function registerV2Install({
     if (body.confirm !== true || typeof body.version !== 'string') throw Error('请确认所选版本')
     if (!sameFrameworkChannel(currentVersion, body.version))
       throw Error('所选版本不属于当前可用的更新通道')
-    if (current?.task.busy || current?.task.restart || busy())
+    const mismatch = checkUpdate?.runtimeMismatch?.()
+    if (mismatch) throw Error(mismatch.message)
+    if (current?.task.restart || current?.task.pendingReload)
+      throw Error('已安装到磁盘，请先确认新后台已加载或完全退出 DSH 后重启。')
+    if (current?.task.busy || busy())
       throw Error('当前有任务正在执行，请稍后重试')
     const { task, completion } = start(body, false)
     if (body.background === true) return { ok: true, task: { ...task } }
@@ -158,6 +179,7 @@ export function registerV2Install({
     const report = (patch: Partial<Progress>) => {
       signal.throwIfAborted()
       if (patch.phase === 'install') task.cancellable = false
+      if (patch.phase === 'reload') task.reloadStartedAt ??= Date.now()
       if (v1 && patch.version) task.manualUrl = releaseLink(mirrors, patch.version)
       Object.assign(task, patch)
     }
@@ -217,6 +239,7 @@ export function registerV2Install({
       const detail = reason === 'no-hmr' ? '当前宿主未提供热重载服务' : reason
       task.restart = restart
       task.pendingReload = !restart
+      if (!restart) task.reloadStartedAt ??= Date.now()
       task.phase = 'done'
       task.message =
         '已安装到磁盘 v' +
@@ -258,10 +281,11 @@ export function registerV2Install({
     return { task, completion }
   }
 
-  const rollback = () => (current?.task.kind === 'v1' ? { ...current.task } : null)
-  return Object.assign(() => !!(current?.task.busy || current?.task.restart), {
+  const rollback = () => (current?.task.kind === 'v1' ? snapshot(current.task) : null)
+  return Object.assign(blocked, {
     rollback,
     startRollback() {
+      if (blocked()) throw Error('请先确认版本切换已完成。')
       start({ version: '' }, true)
       return { ok: true, rollback: rollback() }
     },

@@ -1,10 +1,26 @@
+import { createHash } from 'node:crypto'
 import { apifoxFetch } from '../../../../../src/core/net/apifox.ts'
-import { proxyOptions, type GithubMirrorOptions } from '../../../../../src/core/config/github-mirrors.ts'
-import { NOTRAINMEOW_RELEASES_API, NOTRAINMEOW_LATEST_API, type NotRainMeowRelease, MAX_ZIP_BYTES } from './notrainmeow-types.ts'
+import { mirrorAddress, mirrorsFor, proxyOptions, type GithubMirrorOptions } from '../../../../../src/core/config/github-mirrors.ts'
+import {
+  NOTRAINMEOW_RELEASES_API, NOTRAINMEOW_LATEST_API, NOTRAINMEOW_REPO_URL,
+  NOTRAINMEOW_FALLBACK_ORIGIN, type NotRainMeowRelease, MAX_ZIP_BYTES,
+} from './notrainmeow-types.ts'
 
 const DIRECT_HEADSTART_MS = 2500
 const DIRECT_STALL_CHECK_MS = 3500
 const DIRECT_MIN_BYTES_PER_SEC = 64 * 1024
+const primary = new URL(NOTRAINMEOW_REPO_URL)
+
+// Both sites serve the same public release paths. Never forward arbitrary
+// API URLs or signed download links to another site or a custom mirror.
+function releaseSites(url: string) {
+  const u = new URL(url)
+  if (u.username || u.password || u.hash ||
+    (u.origin !== primary.origin && u.origin !== NOTRAINMEOW_FALLBACK_ORIGIN)) return [url]
+  if (url !== NOTRAINMEOW_RELEASES_API && url !== NOTRAINMEOW_LATEST_API &&
+    (u.search || !u.pathname.startsWith(primary.pathname + '/releases/download/'))) return [url]
+  return [primary.origin, NOTRAINMEOW_FALLBACK_ORIGIN].map(origin => origin + u.pathname + u.search)
+}
 
 function networkReason(error: unknown): string {
   if (!(error instanceof Error)) return '网络请求失败'
@@ -53,12 +69,14 @@ export function selectNotRainMeowRelease(releases: unknown): NotRainMeowRelease 
           asset.browser_download_url,
       )
     if (lite && lite.browser_download_url && lite.name) {
+      const checksums = assets.find(a => a.name === 'SHA256SUMS.txt')?.browser_download_url
       return {
         tag: String(rel.tag_name || rel.name || 'latest'),
         name: String(rel.name || rel.tag_name || lite.name),
         assetName: lite.name,
         downloadUrl: lite.browser_download_url,
         size: Number(lite.size) || 0,
+        ...(checksums && { checksumsUrl: checksums }),
       }
     }
   }
@@ -75,6 +93,7 @@ export async function fetchWithApifoxFallback<T>(
     fetcher?: typeof fetch
     timeoutMs?: number
     retries?: number
+    standbyMs?: number
   },
 ): Promise<T> {
   const fetcher = opts?.fetcher ?? fetch
@@ -109,18 +128,24 @@ export async function fetchWithApifoxFallback<T>(
       }
     }
 
+    const [main, standby] = releaseSites(url)
     const tasks: Array<Promise<{ result: T; stop: AbortController }>> = []
-    if (useApifox) tasks.push(run(url, {}, true))
-    tasks.push(
-      run(
-        url,
-        {
-          method: 'GET',
-          headers: { accept: '*/*' },
-        },
-        false,
-      ),
-    )
+    const routes = useApifox ? ['Apifox', '直连'] : ['直连']
+    if (useApifox) tasks.push(run(main, {}, true))
+    const direct = run(main, { method: 'GET', headers: { accept: '*/*' } }, false)
+    tasks.push(direct)
+    let standbyTimer: ReturnType<typeof setTimeout> | undefined
+    if (standby) {
+      routes.push('备用站')
+      const start = Promise.withResolvers<void>()
+      standbyTimer = setTimeout(start.resolve, opts?.standbyMs ?? 2000)
+      direct.catch(() => start.resolve())
+      tasks.push(start.promise.then(() => {
+        opts?.signal?.throwIfAborted()
+        if (winner) return direct
+        return run(standby, {}, false)
+      }))
+    }
 
     try {
       const first = await Promise.any(tasks)
@@ -128,8 +153,9 @@ export async function fetchWithApifoxFallback<T>(
       return first.result
     } catch (error) {
       opts?.signal?.throwIfAborted()
-      throw requestError(error, useApifox ? ['Apifox', '直连'] : ['直连'])
+      throw requestError(error, routes)
     } finally {
+      clearTimeout(standbyTimer)
       for (const stop of stops) if (stop !== winner) stop.abort()
     }
   }
@@ -162,6 +188,7 @@ export async function downloadNotRainMeowZip(
     directHeadstartMs?: number
     stallCheckMs?: number
     minBytesPerSec?: number
+    sha256?: string
     onProgress?: (downloadedBytes: number, totalBytes: number) => void
   },
 ): Promise<Buffer> {
@@ -195,8 +222,8 @@ export async function downloadNotRainMeowZip(
     const signal = AbortSignal.any(signals)
     try {
       const response = viaApifox
-          ? await (opts?.apifox ?? apifoxFetch.bind(null, fetcher))(address, { ...init, signal })
-          : await fetcher(address, { ...init, signal })
+        ? await (opts?.apifox ?? apifoxFetch.bind(null, fetcher))(address, { ...init, signal })
+        : await fetcher(address, { ...init, signal })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
 
       const headerLen = Number(response.headers.get('content-length') || 0)
@@ -230,6 +257,8 @@ export async function downloadNotRainMeowZip(
         if (combined.length < 22 || combined.readUInt32LE(0) !== 0x04034b50) {
           throw new Error('下载的压缩包不完整')
         }
+        if (opts?.sha256 && createHash('sha256').update(combined).digest('hex') !== opts.sha256)
+          throw new Error('内置协议端压缩包 SHA-256 校验失败')
         return combined
       } finally {
         signal.removeEventListener('abort', stopReading)
@@ -241,10 +270,21 @@ export async function downloadNotRainMeowZip(
     }
   }
 
+  const [main, standby] = releaseSites(url)
+  const alternatives: Array<{ url: string; name: string; apifox?: boolean }> = []
+  if (standby) {
+    alternatives.push({ url: standby, name: '备用站' })
+    for (const m of mirrorsFor(selected, 'notrainmeow')) {
+      const address = mirrorAddress(m, new URL(main))
+      if (address !== main && !alternatives.some(a => a.url === address))
+        alternatives.push({ url: address, name: '自定义镜像' })
+    }
+  }
+  if (useApifox) alternatives.push({ url: main, name: 'Apifox', apifox: true })
   const directStop = new AbortController()
   let directBytes = 0
   const direct = runCandidate(
-    url,
+    main,
     { method: 'GET', headers: { accept: '*/*' } },
     false,
     directStop,
@@ -252,9 +292,9 @@ export async function downloadNotRainMeowZip(
       directBytes = bytes
     },
   )
-  if (!useApifox) return direct
+  if (!alternatives.length) return direct
 
-  const proxyStop = new AbortController()
+  const stops = alternatives.map(() => new AbortController())
   let startProxy!: () => void
   const fallback = new Promise<void>((resolve) => {
     startProxy = resolve
@@ -275,22 +315,22 @@ export async function downloadNotRainMeowZip(
   }
   sampling = setTimeout(checkSpeed, stallCheckMs)
   direct.catch(startProxy)
-  const proxy = fallback.then(() => {
+  const backups = alternatives.map((candidate, i) => fallback.then(() => {
     clearTimeout(sampling)
-    proxyStop.signal.throwIfAborted()
+    stops[i].signal.throwIfAborted()
     opts?.signal?.throwIfAborted()
-    return runCandidate(url, {}, true, proxyStop)
-  })
+    return runCandidate(candidate.url, {}, !!candidate.apifox, stops[i])
+  }))
   try {
-    return await Promise.any([direct, proxy])
+    return await Promise.any([direct, ...backups])
   } catch (error) {
     opts?.signal?.throwIfAborted()
-    throw requestError(error, ['直连', 'Apifox'])
+    throw requestError(error, ['直连', ...alternatives.map(a => a.name)])
   } finally {
     clearTimeout(headstart)
     clearTimeout(sampling)
     directStop.abort()
-    proxyStop.abort()
+    for (const stop of stops) stop.abort()
     startProxy()
   }
 }
@@ -301,6 +341,7 @@ export async function resolveLatestNotRainMeowRelease(opts?: {
   apifox?: typeof fetch
   fetcher?: typeof fetch
   apiUrl?: string
+  standbyMs?: number
   onRetry?: (reason: string) => void
 }): Promise<NotRainMeowRelease> {
   const query = (url: string) => fetchWithApifoxFallback(url, async response => {
@@ -314,20 +355,43 @@ export async function resolveLatestNotRainMeowRelease(opts?: {
     }
     const picked = selectNotRainMeowRelease(Array.isArray(data) ? data : [data])
     if (!picked) throw new Error('未在 Release 中找到内置协议端压缩包')
+    const [archive, backup] = releaseSites(picked.downloadUrl)
+    if (!opts?.apiUrl) {
+      const expected = NOTRAINMEOW_REPO_URL + '/releases/download/' +
+        encodeURIComponent(picked.tag) + '/' + encodeURIComponent(picked.assetName)
+      if (!backup || archive !== expected) throw new Error('版本信息中的压缩包来源、版本或文件名不匹配')
+    }
+    if (picked.checksumsUrl) {
+      const [checksums] = releaseSites(picked.checksumsUrl)
+      if (!backup || checksums !== new URL('SHA256SUMS.txt', archive).href)
+        throw new Error('版本校验文件与压缩包来源不一致')
+    }
     return picked
   }, { ...opts, timeoutMs: 12000, retries: 0 })
 
+  let release: NotRainMeowRelease
   try {
-    return await query(opts?.apiUrl || NOTRAINMEOW_RELEASES_API)
+    release = await query(opts?.apiUrl || NOTRAINMEOW_RELEASES_API)
   } catch (error) {
     opts?.signal?.throwIfAborted()
     opts?.onRetry?.(networkReason(error))
+    try {
+      release = await query(opts?.apiUrl || NOTRAINMEOW_LATEST_API)
+    } catch (error) {
+      opts?.signal?.throwIfAborted()
+      const host = new URL(opts?.apiUrl || NOTRAINMEOW_LATEST_API).hostname
+      throw new Error(`无法获取 NotRainMeow 版本信息（${networkReason(error)}）。请检查到 ${host} 的网络连接后重试，或改用手动连接。`)
+    }
   }
-  try {
-    return await query(opts?.apiUrl || NOTRAINMEOW_LATEST_API)
-  } catch (error) {
-    opts?.signal?.throwIfAborted()
-    const host = new URL(opts?.apiUrl || NOTRAINMEOW_LATEST_API).hostname
-    throw new Error(`无法获取 NotRainMeow 版本信息（${networkReason(error)}）。请检查到 ${host} 的网络连接后重试，或改用手动连接。`)
+  if (release.checksumsUrl) {
+    release.sha256 = await fetchWithApifoxFallback(release.checksumsUrl, async response => {
+      const sums = await response.text()
+      for (const line of sums.split(/\r?\n/)) {
+        const match = /^([a-fA-F0-9]{64})\s+\*?(.+)$/.exec(line.trim())
+        if (match?.[2] === release.assetName) return match[1].toLowerCase()
+      }
+      throw new Error('发布方校验文件缺少对应压缩包的 SHA-256')
+    }, { ...opts, timeoutMs: 12000, retries: 0 })
   }
+  return release
 }

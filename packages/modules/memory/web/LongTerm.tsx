@@ -25,7 +25,7 @@ const field = (row, name) => row.id + '/' + name
 export function LongTerm({ toast, personas = [] }) {
   const { get, post } = usePersonApi()
   const accounts = React.useContext(MemoryAccounts)
-  const bot = accounts?.bots?.length === 1 ? accounts.bots[0] : undefined
+  const bot = accounts?.bots?.find(row => row.key === accounts.current)
   const [filter, setFilter] = useState({
     kind: 'all',
     similar: '0',

@@ -1,5 +1,5 @@
 import { apifoxFetch } from './apifox.ts'
-import { GITHUB_MIRRORS, proxyOptions, type GithubMirrorOptions } from '../config/github-mirrors.ts'
+import { GITHUB_MIRRORS, mirrorAddress, mirrorsFor, proxyOptions, type GithubMirrorOptions } from '../config/github-mirrors.ts'
 
 export type DownloadFetch = (url: string, init: RequestInit) => Promise<Response>
 export interface DownloadTransport {
@@ -8,7 +8,7 @@ export interface DownloadTransport {
   mirrorOnly?: boolean
 }
 
-function publicFile(url: URL, init: RequestInit) {
+export function isPublicGithubDownload(url: URL, init: RequestInit = {}) {
   if (
     url.protocol !== 'https:' ||
     url.port ||
@@ -63,9 +63,10 @@ export async function githubDownload<T>(
   directUrl = url,
 ): Promise<T> {
   const selected = proxyOptions(mirrors)
+  const custom = mirrorsFor(selected, 'github')
   const target = new URL(url)
   init.signal?.throwIfAborted()
-  if (!selected.proxyEnabled || !selected.proxies.length || !publicFile(target, init)) {
+  if (!selected.proxyEnabled || (!selected.proxies.length && !custom.length) || !isPublicGithubDownload(target, init)) {
     if (mirrorOnly) throw Error('此更新请求没有可用镜像，请检查全局设置中的镜像线路。')
     return accept(await fetcher(directUrl, init), false, false)
   }
@@ -87,9 +88,9 @@ export async function githubDownload<T>(
     }
   }
   const tasks = mirrorOnly ? [] : [attempt(directUrl, init, false)]
-  for (const mirror of GITHUB_MIRRORS.filter((row) => selected.proxies.includes(row.id))) {
-    tasks.push(attempt(mirror.base + target.href, init, true))
-  }
+  const addresses = new Set(GITHUB_MIRRORS.filter(m => selected.proxies.includes(m.id)).map(m => m.base + target.href))
+  for (const mirror of custom) addresses.add(mirrorAddress(mirror, target))
+  for (const address of addresses) tasks.push(attempt(address, init, true))
   if (selected.proxies.includes('apifox')) {
     tasks.push(attempt(target.href, init, true, (url, options) => apifoxFetch(fetcher, url, options)))
   }

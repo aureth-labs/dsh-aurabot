@@ -19,12 +19,13 @@ export function useUpdateNotes({ st, toast }, visible = true, compact = false) {
   const [checkingSince, setCheckingSince] = useState(0)
   const checking = checkingSince > 0
   const checks = useRef(new Set<AbortController>())
-  const update = useFrameworkInstall(!st.sourceCheckout)
+  const update = useFrameworkInstall(visible && !st.sourceCheckout)
   const installing = update.busy
   const source = st.sourceCheckout || upd?.channel === 'source'
-  const installed = update.task?.phase === 'done'
+  const restart = !installing && !!(update.task?.restart || upd?.restartRequired)
+  const installed = !restart && update.task?.phase === 'done'
   const updateKey = JSON.stringify([upd?.channel, upd?.latest, upd?.commit])
-  const showUpdate = (upd?.newer || upd?.switchable) && hidden !== updateKey
+  const showUpdate = !installing && !installed && !restart && (upd?.newer || upd?.switchable) && hidden !== updateKey
   const ignore = () => {
     setHidden(updateKey)
     try {
@@ -44,7 +45,7 @@ export function useUpdateNotes({ st, toast }, visible = true, compact = false) {
   }
   const refresh = async (force = false) => {
     if (installing || installed || checks.current.size) return
-    if (force) update.clear()
+    if (force && !update.task?.restart) update.clear()
     const registry = checks.current
     setCheckingSince(Date.now())
     const result = await panelGet('/update/check' + (force ? '?force=1' : ''), {
@@ -63,12 +64,13 @@ export function useUpdateNotes({ st, toast }, visible = true, compact = false) {
     setCheckingSince(0)
   }
   useEffect(() => {
+    if (!visible) return
     void refresh()
     return () => {
       for (const check of checks.current) check.abort()
       checks.current = new Set()
     }
-  }, [st.version, st.config?.update?.channel])
+  }, [visible, st.version, st.config?.update?.channel])
   useEffect(() => {
     let seen = null
     try {
@@ -88,14 +90,23 @@ export function useUpdateNotes({ st, toast }, visible = true, compact = false) {
     setNotes(null)
   }
   if (!visible) return null
+  function headline() {
+    if (restart) return '需要重启 DSH'
+    if (installed) return '安装完成'
+    if (checking || !upd) return '正在检查更新'
+    if (!upd.ok) return '检查更新失败'
+    if (showUpdate) return upd.switchable ? '可切换开发版' : '检测到新版本'
+    if (upd.newer || upd.switchable) return '已忽略此版本'
+    return '已是最新版本'
+  }
   const details = (
     <Fragment>
       {!!checkingSince && !update.task && <FrameworkUpdate update={update} checkingSince={checkingSince} />}
-      {!checkingSince && <div className="release-headline" role="status" data-new={showUpdate || undefined}>
-        <strong>{checking || !upd ? '正在检查更新' : installed ? '安装完成' : !upd.ok ? '检查更新失败' : showUpdate ? (upd.switchable ? '可切换开发版' : '检测到新版本') : upd.newer ? '已忽略此版本' : '已是最新版本'}</strong>
+      {!installing && (!checking || restart) && <div className="release-headline" role="status" data-new={showUpdate || undefined}>
+        <strong>{headline()}</strong>
         {showUpdate && upd.latest && <VersionText value={upd.latest} from={upd.current || st.version} />}
       </div>}
-      {notes ? (
+      {notes && !restart && !installing ? (
         <div className="ab-note">
           <div className="ab-flex">
             <b>已更新到 v<VersionText value={st.version} /></b>
@@ -124,7 +135,7 @@ export function useUpdateNotes({ st, toast }, visible = true, compact = false) {
             </details>
           ) : null}
           <div className="ab-flex ab-version-actions">
-            {upd.message && <span style={{ visibility: checking ? 'hidden' : undefined }}>{upd.message}</span>}
+            {upd.message && !update.task?.restart && !installing && !installed && <span style={{ visibility: checking ? 'hidden' : undefined }}>{upd.message}</span>}
             {!compact && (
               <Btn small disabled={checking || installing || installed} onClick={() => refresh(true)}>
                 {checking ? '检查中…' : '检查更新'}
@@ -150,7 +161,7 @@ export function useUpdateNotes({ st, toast }, visible = true, compact = false) {
         </div>
       ) : null}
       {update.task && <FrameworkUpdate update={update} />}
-      <small className="current-release">当前版本 <VersionText value={upd?.current || st.version} />{upd?.currentCommit && ' · ' + upd.currentCommit.slice(0, 8)}</small>
+      <small className="current-release">当前版本 <VersionText value={upd?.current || st.version} />{upd?.currentCommit && !restart && ' · ' + upd.currentCommit.slice(0, 8)}</small>
     </Fragment>
   )
   if (!compact) return <><style>{updateStyles}</style>{details}</>
@@ -161,7 +172,7 @@ export function useUpdateNotes({ st, toast }, visible = true, compact = false) {
         setOpen(true)
         if (!showUpdate && !checking) void refresh(true)
       }}>
-        {installing ? '正在安装…' : showUpdate ? '有新版本' : '检查更新'}
+        {installing ? '正在安装…' : restart ? '需要重启 DSH' : showUpdate ? '有新版本' : '检查更新'}
       </Btn>
       {open && <Dialog open title="版本更新" width={520} closeLabel="关闭" onOpenChange={setOpen}>
         <div className="version-summary about-update">{details}</div>

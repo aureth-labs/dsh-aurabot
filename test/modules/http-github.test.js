@@ -93,6 +93,28 @@ test('禁用镜像、私有请求和非文件请求只访问原 URL', async (t) 
   await client.get(url)
   assert.deepEqual(calls, [url, url])
 })
+test('框架下载和分组的镜像开关互相独立，插件只使用适用的公开 GitHub 线路', async t => {
+  const requests = []
+  const { client, github, config } = fixture(t, async address => {
+    requests.push(address)
+    return Response.json({ from: address })
+  }, [])
+  github.custom = [
+    { url: 'https://mirror.example/{path}', scope: 'github' },
+    { url: 'https://bridge.example/', scope: 'notrainmeow' },
+  ]
+  github.proxyEnabled = false
+  config.githubProxy = true
+  await client.get(url)
+  assert.deepEqual(requests.splice(0), [url, 'https://mirror.example/example/repo/main/data.json'])
+  await client.get(url, { headers: { Authorization: 'test' } })
+  assert.deepEqual(requests.splice(0), [url])
+  github.proxyEnabled = true
+  config.githubProxy = false
+  await client.get(url)
+  assert.deepEqual(requests, [url])
+})
+
 test('调用方取消下载会终止包括 Apifox 在内的所有请求', async (t) => {
   const controller = new AbortController()
   const requests = []

@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { cleanupDir } from '../helpers/cleanup.js'
 import { BotRegistry } from '../../src/core/bot/instance/registry.ts'
 import { AdapterRegistry } from '../../src/core/bot/adapter/registry.ts'
 import { AdapterSetupError } from '../../src/core/bot/adapter/setup-error.ts'
 import { buildSync } from 'esbuild'
 import { applyOneBotAdapter } from '../../packages/adapters/qq/onebot-v11/src/runtime.ts'
-import { processRows } from '../../packages/adapters/qq/onebot-v11/src/notrainmeow-accounts.ts'
+import { processRows, provisionNotRainMeowOneBotWs } from '../../packages/adapters/qq/onebot-v11/src/notrainmeow-accounts.ts'
 import { qqNotRunning } from '../../packages/adapters/qq/onebot-v11/src/login-hints.ts'
 import { registerDiagnostics } from '../../packages/app/panel/platform/diagnostics.ts'
 import { startMockOneBot } from '../helpers/mock-onebot.js'
@@ -33,9 +37,69 @@ function adapter(t, prepare, probeOffline) {
     mods: { reload: async key => assert.equal(key, instance) },
     connections, getConfig: () => ({ enabled: true }),
   })
-  return { ready, status: () => routes['/status'](), connection: () => connections()[0],
+  return { ready, abort: () => controller.abort(), status: () => routes['/status'](), connection: () => connections()[0],
     retry: () => routes['/bots/reconnect']({ method: 'POST' }) }
 }
+
+test('#857 冷启动保留旧端口与令牌，第一次握手失败后无需重载即可登录', { timeout: 18000 }, async t => {
+  const baseDir = mkdtempSync(join(tmpdir(), 'aurabot-bridge-'))
+  t.after(() => cleanupDir(baseDir))
+  let available = false
+  let attempts = 0
+  const ws = await startMockOneBot({ acceptUpgrade() { attempts++; return available } })
+  t.after(() => ws.close())
+  const config = { networks: { wsServers: [{ name: 'aurabot', port: ws.port, accessToken: ws.token }] } }
+  const writes = []
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    if (init.method === 'GET') return Response.json({ config })
+    writes.push(JSON.parse(init.body).networks.wsServers[0])
+    return Response.json({ success: true, saved: true, applied: false, online: false, errors: [] })
+  })
+  const a = adapter(t, (_ctx, _cfg, signal) => provisionNotRainMeowOneBotWs(
+    { url: 'http://localhost', token: 'test' }, '20000002', { baseDir, signal },
+  ))
+  for (let i = 0; i < 200 && !attempts; i++) await wait(10)
+  assert.equal(attempts, 1)
+  assert.equal(a.connection().status, 'connecting')
+  assert.equal(a.connection().reason, '正在等待内置协议端就绪')
+  assert.equal(a.status().problem, a.connection().reason)
+  assert.equal(ws.calls.length, 0)
+  available = true
+  await a.ready
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].port, ws.port)
+  assert.equal(writes[0].accessToken, ws.token)
+  assert.ok(attempts >= 2)
+  assert.equal(ws.calls.filter(c => c.action === 'get_login_info').length, 1)
+  assert.equal(a.connection().status, 'online')
+  assert.equal(a.connection().selfId, '20000002')
+  assert.equal(a.status().problem, '')
+})
+
+test('#857 迟迟未就绪时说明原因，终止适配器后不再重连', { timeout: 12000 }, async t => {
+  const ws = await startMockOneBot({ acceptUpgrade: () => false })
+  t.after(() => ws.close())
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const a = adapter(t, async () => ({ wsUrl: ws.wsUrl, wsToken: ws.token, waiting: true }))
+  for (let i = 0; i < 100 && !a.connection()?.reason?.includes('等待'); i++) await wait(10)
+  assert.equal(a.status().problem, '正在等待内置协议端就绪')
+  t.mock.timers.tick(30_001)
+  assert.match(a.connection().reason, /超时.*WebSocket.*重试/)
+  assert.equal(a.status().problem, a.connection().reason)
+  a.abort()
+  await a.ready
+  t.mock.timers.tick(120_000)
+  assert.equal(a.connection(), undefined)
+})
+
+test('#857 等到网关后仍核对真实登录账号，错误账号不能上线', async t => {
+  const ws = await startMockOneBot({ selfId: '20000005' })
+  t.after(() => ws.close())
+  const a = adapter(t, async () => ({ wsUrl: ws.wsUrl, wsToken: ws.token, waiting: true }))
+  await a.ready
+  assert.equal(a.connection().status, 'error')
+  assert.match(a.connection().reason, /账号.*不一致/)
+})
 
 test('只有成功读取空进程列表才等同于本机没有 QQ，异常响应不能误判', () => {
   assert.deepEqual(processRows({ list: [] }), [])

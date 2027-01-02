@@ -12,13 +12,18 @@ const load = () =>
     'pluginTab',
     'pagePlugin',
     'MemoryPage',
+    'MemoryAccounts',
+    'PersonBot',
     'MemoryTuning',
     'MemoryTab',
     'ExtPage',
     'usePanelSubview',
   ])
 const memoryProps = {
-  st: { config: { memory: {} }, modules: [{ id: 'memory', running: 'builtin' }] },
+  st: {
+    config: { memory: {} }, modules: [{ id: 'memory', running: 'builtin' }],
+    connections: [{ id: 'a', platform: 'satori', selfId: 'alpha', status: 'online' }],
+  },
   draft: { memory: { vector: {}, rerank: {} } },
   setDraft() {},
   setMemoryView() {},
@@ -84,28 +89,57 @@ test('内置记忆页绑定 MemoryTab，内容插件通过独立扩展入口进�
 
 test('已保存的 entries 标签指向记忆设置，只读统计且不再重复列出或添加记忆', async () => {
   const p = load()
-  p.setReply({ ok: true, bots: [{ key: 'default', botId: 'a', platform: 'satori' }], styles: {}, stats: {} })
-  p.render('MemoryTab', { ...memoryProps, memoryView: 'entries' })
-  await new Promise(resolve => setImmediate(resolve))
+  const key = JSON.stringify(['satori', 'a'])
+  p.store.set('aurabot.mood.selectedBot', key)
+  p.setReply({ ok: true, bots: [{ key, botId: 'a', platform: 'satori' }], styles: {}, stats: {} })
   const { tree } = p.render('MemoryTab', { ...memoryProps, memoryView: 'entries' })
+  await new Promise(resolve => setImmediate(resolve))
   const tabs = findAll(tree, (n) => n.props?.role === 'tab')
   assert.deepEqual(tabs.map(text), ['人物墙', '群印象', '长期记忆', '时间轴', '记忆设置'])
   assert.equal(tabs[4].props['aria-selected'], true)
   assert.match(text(tree), /记忆提炼模型/)
   assert.ok(p.calls.some((c) => c.url.endsWith('/models')))
-  assert.ok(p.calls.some((c) => c.url.includes('/memories?statsOnly=1')))
+  assert.ok(p.calls.some((c) => c.url.endsWith('/memories?statsOnly=1&platform=satori&botId=a')))
   assert.doesNotMatch(text(tree), /翻一翻|手动加一条|记忆条目/)
   assert.ok(p.calls.every(c => !c.url.includes('/memory/long-term')))
   assert.ok(p.calls.every((c) => !c.url.includes('/persona/')))
 })
 
+test('没有可选账号时仍能编辑公共记忆配置，不能发起无目标的读写', async () => {
+  const p = load()
+  const st = { ...memoryProps.st, connections: [] }
+  const { tree } = p.render('MemoryTab', { ...memoryProps, st, memoryView: 'entries' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.match(text(tree), /暂无在线机器人/)
+  assert.match(text(tree), /记忆提炼模型/)
+  const extract = find(tree, n => n.type === 'button' && text(n).includes('现在整理一次'))
+  assert.equal(extract?.props.disabled, true)
+  assert.ok(!p.calls.some(c => /\/(?:memories|memory|insights|persona)\b/.test(c.url)))
+})
+
 test('人物墙按需加载，不再展示独立共享设置', () => {
   const people = load()
+  people.store.set('aurabot.mood.selectedBot', JSON.stringify(['satori', 'a']))
   const { tree } = people.render('MemoryTab', { ...memoryProps, memoryView: 'person' })
   assert.ok(!text(tree).includes('关系星图'))
   assert.ok(text(tree).includes('人物墙'))
-  assert.ok(people.calls.some((c) => c.url.includes('/persona/overview')))
+  assert.ok(people.calls.some((c) => c.url.endsWith('/persona/overview?platform=satori&botId=a')))
   assert.doesNotMatch(text(tree), /跨会话记忆|共享范围/)
+})
+
+test('记忆页只按浏览器中选择的在线实例读取，离线、删除和空选择均不借用第一台机器人', () => {
+  const s = { ...memoryProps.st, connections: [
+    { id: 'b', platform: 'satori', selfId: 'alpha', status: 'online' },
+    { ...memoryProps.st.connections[0], status: 'offline' },
+  ] }
+  for (const key of ['', '["satori","a"]', '["satori","gone"]', '["qq","b"]']) {
+    const p = load()
+    if (key) p.store.set('aurabot.mood.selectedBot', key)
+    const { tree } = p.render('MemoryTab', { ...memoryProps, st: s, memoryView: 'person' })
+    assert.match(text(tree), /请选择在线机器人/)
+    assert.ok(!p.calls.some(c => c.url.includes('/persona/overview')))
+    assert.equal(p.store.get('aurabot.mood.selectedBot') || '', key)
+  }
 })
 
 test('记忆标签支持点击并记住选择，旧星图值回到人物页', () => {
@@ -208,11 +242,15 @@ test('平台的应用入口只打开本插件注册的页面，停用后不再�
 test('记忆高级调优保留向量错误详情、重排和遗忘参数，条目保留期可编辑', async () => {
   const p = load()
   const failedAt = 1700000000000
+  const bot = { key: JSON.stringify(['satori', 'a']), platform: 'satori', botId: 'a' }
+  p.panelTest.MemoryAccounts.value = { current: bot.key, bots: [bot] }
+  p.panelTest.PersonBot.value = bot
   p.setReply({
     ok: true,
     stats: { vectorLastError: '测试向量服务离线', vectorLastErrorAt: failedAt },
   })
   p.render('MemoryPage', memoryProps)
+  assert.ok(p.calls.some(c => c.url.endsWith('/memories?statsOnly=1&platform=satori&botId=a')))
   await new Promise((resolve) => setImmediate(resolve))
   const { raw, tree } = p.render('MemoryPage', memoryProps)
   assert.match(text(tree), /聊天流水留多久/)

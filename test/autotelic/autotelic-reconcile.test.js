@@ -87,7 +87,10 @@ test('🟡 口径提示：有调用没挂任务 / 有意图没结果，都不算
     chain: OK_CHAIN,
   })
   assert.equal(r.ok, true, '口径提示不算撒谎')
-  assert.ok(r.problems.every((x) => x.level === 'warn'))
+  assert.deepEqual(r.problems.map(x => [x.type, x.level]).sort(), [
+    ['intent-no-result', 'warn'],
+    ['no-task-activity', 'warn'],
+  ])
 })
 
 test('空账空自述：一天什么都没发生 → 通过（什么都不做也是合法自主权）', () => {

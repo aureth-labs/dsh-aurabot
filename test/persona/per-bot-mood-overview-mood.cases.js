@@ -411,6 +411,16 @@ export function registerMoodTests({ withTempDataDir, loadPanelComponents }) {
     await new Promise((resolve) => setImmediate(resolve))
     moodTree = render('Mood', moodProps, { clear: false })
 
+    const tabs = () => findAll(moodTree, (n) => n.type === 'button' && n.props?.role === 'tab')
+    assert.equal(tabs().length, 2)
+    assert.match(text(moodTree), /请选择在线机器人/)
+    assert.doesNotMatch(text(moodTree), /当前机器人|离线小鱼/)
+    assert.equal(fetchCalls.filter(c => c.url.includes('/mood/history')).length, 0)
+    tabs()[0].props.onClick()
+    moodTree = render('Mood', moodProps, { clear: false })
+    React.runEffects()
+    await new Promise(resolve => setImmediate(resolve))
+    moodTree = render('Mood', moodProps, { clear: false })
     const moodTextA = text(moodTree)
     assert.match(moodTextA, /当前机器人：大肥鱼A/)
     assert.match(moodTextA, /当前人格：大肥鱼/)
@@ -420,9 +430,7 @@ export function registerMoodTests({ withTempDataDir, loadPanelComponents }) {
     assert.match(moodTextA, /兴奋/)
     assert.ok(fetchCalls.some((c) => c.url.includes('/mood/history?platform=qq&botId=bot-a')))
 
-    const botTabs = findAll(moodTree, (n) => n.type === 'button' && n.props?.role === 'tab')
-    assert.equal(botTabs.length, 3)
-    botTabs[1].props.onClick()
+    tabs()[1].props.onClick()
     moodTree = render('Mood', moodProps, { clear: false })
     React.runEffects()
     await new Promise((resolve) => setImmediate(resolve))
@@ -438,11 +446,23 @@ export function registerMoodTests({ withTempDataDir, loadPanelComponents }) {
     assert.match(moodTextB, /寂寞/)
     assert.ok(fetchCalls.some((c) => c.url.includes('/mood/history?platform=qq&botId=bot-b')))
 
-    const botTabs2 = findAll(moodTree, (n) => n.type === 'button' && n.props?.role === 'tab')
-    botTabs2[2].props.onClick()
-    moodTree = render('Mood', moodProps, { clear: false })
+    const connections = sharedState.connections.map(row =>
+      row.id === 'bot-b' ? { ...row, status: 'offline', stage: 'offline' } :
+        row.id === 'bot-c' ? { ...row, status: 'online', stage: 'connected' } : row)
+    const reconnect = { ...moodProps, st: { ...sharedState, connections } }
+    fetchCalls.length = 0
+    moodTree = render('Mood', reconnect, { clear: false })
+    React.runEffects()
+    assert.match(text(moodTree), /请选择在线机器人/)
+    assert.doesNotMatch(text(moodTree), /大肥鱼B|当前机器人/)
+    assert.equal(fetchCalls.filter(c => c.url.includes('/mood/history')).length, 0)
+    assert.equal(tabs().length, 2)
+    tabs()[1].props.onClick()
+    moodTree = render('Mood', reconnect, { clear: false })
+    React.runEffects()
     assert.match(text(moodTree), /当前机器人：离线小鱼/)
     assert.match(text(moodTree), /当前人格：小绘精灵/)
     assert.doesNotMatch(text(moodTree), /心情随人格共享/)
+    assert.ok(fetchCalls.some(c => c.url.includes('/mood/history?platform=telegram&botId=bot-c')))
   })
 }

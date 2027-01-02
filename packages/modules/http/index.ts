@@ -31,7 +31,7 @@ export const Config = Schema.object({
     .default(true)
     .title('GitHub 镜像加速')
     .description(
-      '下载 GitHub 公开文件时，并行使用镜像，采用最先通过校验的结果。',
+      '本组下载 GitHub 公开文件时，使用全局设置中的镜像线路，采用最先通过校验的结果。',
     ),
 })
 

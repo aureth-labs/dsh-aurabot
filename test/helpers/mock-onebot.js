@@ -59,6 +59,7 @@ export async function startMockOneBot({
   selfId = '20000002',
   token = 'mock-token-abcdef',
   loginDelayMs = 0,
+  acceptUpgrade = () => true,
 } = {}) {
   const waitLogin = async (action) => {
     if (action === 'get_login_info' && loginDelayMs)
@@ -230,6 +231,10 @@ export async function startMockOneBot({
 
   server.on('upgrade', (req, socket) => {
     const url = new URL(req.url, 'http://x')
+    if (!acceptUpgrade()) {
+      socket.end('HTTP/1.1 503 Service Unavailable\r\n\r\n')
+      return
+    }
     if (url.searchParams.get('access_token') !== token) {
       socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n')
       return

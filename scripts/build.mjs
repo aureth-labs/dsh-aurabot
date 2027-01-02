@@ -87,18 +87,21 @@ process.on('exit', () => rmSync(staging, { recursive: true, force: true, maxRetr
 const STAGE = { lib: join(staging, 'lib'), dist: join(staging, 'dist') }
 mkdirSync(STAGE.lib, { recursive: true })
 mkdirSync(STAGE.dist, { recursive: true })
-if (process.env.GITHUB_ACTIONS && /^[a-f0-9]{40}$/.test(process.env.GITHUB_SHA || ''))
-  writeFileSync(join(STAGE.lib, 'revision.txt'), process.env.GITHUB_SHA)
+const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
+const commit = process.env.GITHUB_ACTIONS && /^[a-f0-9]{40}$/.test(process.env.GITHUB_SHA || '')
+  ? process.env.GITHUB_SHA : ''
+if (commit) writeFileSync(join(STAGE.lib, 'revision.txt'), commit)
 
 const history = join(ROOT, '..', 'dsh-aurabot-qq-docs', 'CHANGELOG.md')
 if (existsSync(history)) {
-  const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
   const notes = changelogSection(readFileSync(history, 'utf8'), version)
   if (notes)
     writeFileSync(join(STAGE.lib, 'release-notes.json'), JSON.stringify({ version, notes }))
 }
 
 tsc('tsconfig.json', STAGE.lib)
+writeFileSync(join(STAGE.lib, 'packages/app/build-info.js'),
+  'export const buildInfo = ' + JSON.stringify({ version, commit }) + '\n')
 function resolveBuiltins(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const file = join(dir, entry.name)

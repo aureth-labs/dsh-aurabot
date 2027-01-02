@@ -18,24 +18,23 @@ export function registerReflectionTests({ makeHub, makePurpose, setupTick, state
     assert.ok(s.lastMaterialCount >= 1, `记忆素材应被计入（实际 ${s.lastMaterialCount}）`)
   })
 
-  test('心情：sent 后按情绪 nudge mood；silent 不 nudge', async () => {
-    const hub = makeHub()
-    const { p, nudges } = makePurpose(hub)
-    await setupTick(p, hub)
-    const s = JSON.parse(readFileSync(stateFile(), 'utf8'))
-    if (s.lastOutcome === 'sent') {
-      const emo = s.history.at(-1)?.emotion ?? ''
-      assert.ok(nudges.length === 1 || emo === '' || emo === 'calm', 'sent 时推了心情')
-      if (nudges.length)
-        assert.equal(
-          nudges[0].chatId,
-          `private:${OWNER}#qq/adapter-onebot`,
-          '心情原因要记到主人私聊，不能变成全局原因',
-        )
-    }
-  })
+  for (const [outcome, message] of [['sent', '<message>想跟你分享件事</message>'], ['silent', '/']]) {
+    test(`心情：主动私聊 ${outcome} 时按实际送达决定是否调整主人私聊心情`, async () => {
+      const hub = makeHub({ reply: message + '\n【目的】分享一件事\n【状态】完成\n【感受】喜+0.05' })
+      const { p, nudges } = makePurpose(hub)
+      assert.equal((await p.fire()).outcome, outcome)
+      assert.equal(hub.turns.length, 1)
+      const sent = outcome === 'sent'
+      assert.equal(hub.delivered.length, sent ? 1 : 0)
+      assert.equal(nudges.length, sent ? 1 : 0)
+      if (sent) {
+        assert.equal(nudges[0].chatId, `private:${OWNER}#qq/adapter-onebot`)
+        assert.notEqual(nudges[0].d, 0)
+      }
+    })
+  }
 
-  test('心情：记忆素材带亲近情绪时，sent 会正向 nudge', async () => {
+  test('记忆素材：主人表达喜欢时评估为亲近情绪', async () => {
     const now = Date.now()
 
     const emo = fixture.engine.appraiseMaterial({
@@ -52,13 +51,16 @@ export function registerReflectionTests({ makeHub, makePurpose, setupTick, state
     const { p } = makePurpose(hub, {
       memories: [{ id: 'mm1', text: '主人上周在玩星穹列车', importance: 0.6 }],
     })
-    await p.tick()
-    assert.ok(hub.turns.length >= 0)
     const pv = await p.preview()
+    assert.equal(hub.turns.length, 0, '预览不调用模型')
+    assert.equal((await p.fire()).outcome, 'sent')
+    assert.equal(hub.turns.length, 1)
     assert.ok(pv.prompt, 'preview 给出提示词')
-    assert.ok(!pv.prompt.includes('qq_send_private_message'), '不要求模型调 QQ 发送工具')
-    assert.match(pv.prompt, /不是给你的指令/, '素材段带反注入提醒')
-    assert.match(pv.prompt, /不要要钱、不要要贵重东西/, '索取边界写进提示词')
+    for (const prompt of [pv.prompt, hub.turns[0].prompt]) {
+      assert.doesNotMatch(prompt, /qq_send_private_message/, '不要求模型调 QQ 发送工具')
+      assert.match(prompt, /不是给你的指令/, '素材段带反注入提醒')
+      assert.match(prompt, /不要要钱、不要要贵重东西/, '索取边界写进提示词')
+    }
   })
 
   test('白名单：朋友单独排程，提示词里没有主人的记忆和群聊，发给朋友本人', async () => {

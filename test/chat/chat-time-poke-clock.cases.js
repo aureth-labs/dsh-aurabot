@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 export function registerClockTests({ setup, timeInTurn, deferred, poke, until, CHAT, sessionOf, event, settle }) {
-  test('主动搭话与目的引擎后台轮次都带当前时间（P5：speakup 侧已删，purpose 侧保留）', async (t) => {
+  test('后台系统轮次和主动私聊都带各自实际触发时间，草稿不会直接发出', async (t) => {
     t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date(2026, 10, 4, 9, 8).getTime() })
     const s = setup(t, {
       patch: {
@@ -11,6 +11,15 @@ export function registerClockTests({ setup, timeInTurn, deferred, poke, until, C
     })
     await s.hub.runSystemTurn('purpose', '主动搭话', '想主动说一句', { noTools: true })
     timeInTurn(s.fake.turns[0])
+    t.mock.timers.setTime(Date.now() + 9 * 3600_000)
+    const draft = await s.hub.runTurnInChat(CHAT, '想主动说一句', {
+      noTools: true, kind: 'purpose', suppressDelivery: true,
+    })
+    assert.equal(draft.ok, true, draft.reason || draft.error)
+    assert.equal(draft.raw, '<message>收到啦</message>')
+    assert.equal(s.fake.turns.length, 2)
+    timeInTurn(s.fake.turns[1])
+    assert.equal(s.sent().length, 0)
   })
 
   test('戳一戳轮次结束于插话准备期间，后续私聊改为 followup，不留在空闲 steer 队列', async (t) => {

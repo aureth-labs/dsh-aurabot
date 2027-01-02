@@ -54,3 +54,13 @@
   .ab-canvas-metrics { grid-template-columns: repeat(2,minmax(0,1fr)) }
   .ab-canvas-reg-line { grid-template-columns: minmax(0,1fr); gap: 3px }
 }
+.ab-download-routes { flex-wrap: wrap; padding: 10px 0; gap: 8px 18px }
+.ab-download-routes label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px }
+.ab-download-routes input { accent-color: var(--acc) }
+.ab-download-mirror { display: grid; grid-template-columns: minmax(0,1fr) minmax(130px,auto) auto; gap: 8px; align-items: center; margin-top: 10px }
+.ab-download-mirror > * { min-width: 0 }
+.ab-download-mirror > small { grid-column: 1 / -1; color: var(--ab-err, var(--ab-ink)) }
+@media (max-width: 760px) {
+  .ab-download-mirror { grid-template-columns: minmax(0,1fr) auto }
+  .ab-download-mirror > :first-child { grid-column: 1 / -1; width: 100% }
+}

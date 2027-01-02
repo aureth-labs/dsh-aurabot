@@ -168,6 +168,7 @@ export async function downloadAndInstallNotRainMeow(opts?: {
     let maxProgress = 10
     let maxBytes = 0
     const zipBuffer = await downloadNotRainMeowZip(release.downloadUrl, release.size, {
+      sha256: release.sha256,
       mirrors: opts?.mirrors,
       signal: opts?.signal,
       apifox: opts?.apifox,

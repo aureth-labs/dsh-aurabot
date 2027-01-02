@@ -37,6 +37,7 @@ interface Release {
   changes?: string[]
   count?: number
   switchable?: boolean
+  restartRequired?: boolean
 }
 
 export function createUpdateChecker({
@@ -141,7 +142,14 @@ export function createUpdateChecker({
         download: installer.url,
         releases: web + '/commit/' + target,
       }
-      if (target === currentCommit) return { ...next, message: '已是最新开发版' }
+      if (target === currentCommit) {
+        if (version !== pkg.version) return {
+          ...result, ok: false, currentCommit: '', restartRequired: true,
+          message: '当前运行 v' + pkg.version + '，提交 ' + target.slice(0, 8) + ' 对应 v' + version +
+            '。请完全退出 DSH（包括系统托盘）后重启，再核对版本。仅刷新页面不会重启后台。',
+        }
+        return { ...next, message: '已是最新开发版' }
+      }
       const switchesPreview = v2ReleaseKind('v' + pkg.version) === 'canvas' && v2ReleaseKind('v' + version) === 'beta' &&
         version.split('-')[0] === pkg.version.split('-')[0]
       if (!switchesPreview && compareVersions(version, pkg.version) < 0)

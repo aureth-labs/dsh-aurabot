@@ -151,7 +151,9 @@ test('预览零副作用：/panel/purpose/preview 收素材拼提示词，但不
   assert.ok(r.result.stats, '预览含素材统计：' + JSON.stringify(r).slice(0, 400))
   assert.ok(Array.isArray(r.result.materials), '预览含素材列表')
 
-  assert.ok(r.result.materials.length >= 0 && r.result.stats, '预览对象不是空 Promise 序列化')
+  assert.equal(r.result.stats.included, r.result.materials.length, '素材统计应与实际返回的列表一致')
+  assert.ok(Number.isInteger(r.result.stats.total) && r.result.stats.total >= r.result.stats.included)
+  assert.equal(typeof r.result.prompt, 'string')
   assert.ok(!JSON.stringify(r).includes('a'.repeat(32)), '预览返回不得出现 32 位令牌明文')
   await sleep(50)
   assert.equal(sentToOwner().length, before, '预览不得向 QQ 发送任何消息')

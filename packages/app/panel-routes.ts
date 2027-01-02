@@ -294,7 +294,7 @@ export function registerPanel(
     setConfig,
     bots: botRegistry,
   })
-  const checkUpdate = registerUpdateRoutes({ PKG, log, getConfig, http, ROOT, VERSION })
+  const checkUpdate = registerUpdateRoutes({ PKG, log, getConfig, http, ROOT, VERSION, ctx })
   const { connectionProblem } = registerDiagnostics({
     resetCounters: async (account) => {
       const single = !configuredConnections().some(

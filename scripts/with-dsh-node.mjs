@@ -20,7 +20,8 @@ function runNode(runtime, args) {
     console.error('[runtime] 启动 Node 失败：', result.error.message)
     process.exit(1)
   }
-  return result.status ?? 0
+  if (result.signal) console.error('[runtime] Node 被信号终止：', result.signal)
+  return result.status ?? 1
 }
 
 const runtime = await resolveHarnessRuntime({ requireHarness: false })
@@ -34,6 +35,7 @@ if (argv[0] === '--check') {
     [tscBin, '-p', 'tsconfig.json', '--noEmit'],
     [tscBin, '-p', 'tsconfig.client.json', '--noEmit'],
     [join(ROOT, 'scripts', 'check-lifecycle.mjs')],
+    [join(ROOT, 'scripts', 'check-test-assertions.mjs')],
   ]) {
     const code = runNode(runtime, args)
     if (code !== 0) process.exit(code)
@@ -43,12 +45,20 @@ if (argv[0] === '--check') {
 
 if (argv[0] === '--test') {
   const extra = argv.slice(1)
-  const hasTargets = extra.some((arg) => !arg.startsWith('-'))
+  const takesValue = /^--(?:test-(?:concurrency|timeout|reporter|reporter-destination|name-pattern|skip-pattern|shard|isolation|coverage-include|coverage-exclude)|import|require)$/
+  const targets = extra.filter((arg, i) => !arg.startsWith('-') && !takesValue.test(extra[i - 1]))
+  // These are registration helpers. Node otherwise marks the file itself as a
+  // successful test even if none of its cases ever registered.
+  const helper = targets.find(arg => arg.endsWith('.cases.js'))
+  if (helper) {
+    console.error('[test] ' + helper + ' 只负责注册用例，请运行引用它的 .test.js 入口。')
+    process.exit(1)
+  }
   const testArgs = [
     '--import',
     './scripts/ts-resolution.mjs',
     '--test',
-    ...(hasTargets ? extra : [...extra, 'test/**/*.test.js']),
+    ...(targets.length ? extra : [...extra, 'test/**/*.test.js']),
   ]
   process.exit(runNode(runtime, testArgs))
 }

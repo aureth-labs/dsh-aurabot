@@ -1,4 +1,5 @@
-import { adapterSetupHint } from '../../../../../src/core/bot/adapter/setup-error.ts'
+import { AdapterSetupError, adapterSetupHint } from '../../../../../src/core/bot/adapter/setup-error.ts'
+import { qqBridgeWaiting, qqBridgeTimeout, qqLoginTimeout, qqWrongAccount } from './login-hints.ts'
 import { emitAdapterMessage } from '../../../../../src/core/message/satori/event.ts'
 import type { PluginContext } from '../../../../../src/types/plugin/ctx.ts'
 import { gatewayAddress } from './endpoint.ts'
@@ -83,7 +84,7 @@ export interface OneBotApplyOptions {
     ctx: PluginContext,
     config: OneBotRuntimeConfig,
     signal?: AbortSignal,
-  ) => Promise<{ wsUrl: string; wsToken: string; daemonUrl?: string }>
+  ) => Promise<{ wsUrl: string; wsToken: string; daemonUrl?: string; waiting?: boolean }>
 }
 
 export function applyOneBotAdapter(
@@ -94,6 +95,7 @@ export function applyOneBotAdapter(
   let connection: ReturnType<typeof createOneBotConnection> | undefined
   let daemonUrl = ''
   let loginHint = ''
+  let bridgeHint = ''
   let released = false
   const release = () => {
     if (released) return
@@ -129,7 +131,7 @@ export function applyOneBotAdapter(
     () => ({
       mode: options.mode,
       webuiUrl: daemonUrl,
-      loginHint,
+      loginHint: loginHint || bridgeHint,
     }),
   )
   if (options.mode === 'external' && !normalizedConfig.wsUrl) {
@@ -157,7 +159,9 @@ export function applyOneBotAdapter(
     async connect(_, runtime) {
       let sn = 0
       let generation = 0
+      let waitExpired = false
       loginHint = ''
+      bridgeHint = ''
       if (options.prepare) {
         runtime.statusChanged?.('正在启动内置协议端并检查本机 QQ 登录状态')
         const prepared = await options.prepare(ctx, normalizedConfig, runtime.signal).catch(error => {
@@ -165,6 +169,10 @@ export function applyOneBotAdapter(
           throw error
         })
         daemonUrl = prepared.daemonUrl || ''
+        if (prepared.waiting) {
+          bridgeHint = qqBridgeWaiting
+          runtime.statusChanged?.(bridgeHint)
+        }
         activeConfig = {
           ...normalizedConfig,
           wsUrl: prepared.wsUrl,
@@ -194,6 +202,7 @@ export function applyOneBotAdapter(
         onOnline(bot) {
           generation++
           loginHint = ''
+          bridgeHint = ''
           runtime.statusChanged?.()
           ready.resolve(bot)
         },
@@ -203,20 +212,26 @@ export function applyOneBotAdapter(
           const attempt = ++generation
           if (state === 'disconnected') {
             const fallback = detail || 'QQ 网关连接中断，正在自动重试'
-            runtime.statusChanged?.(loginHint || fallback)
+            if (bridgeHint) bridgeHint = waitExpired ? qqBridgeTimeout : qqBridgeWaiting
+            runtime.statusChanged?.(loginHint || bridgeHint || fallback)
             if (options.probeOffline && runtime.signal && !runtime.signal.aborted) {
               void options.probeOffline(runtime.signal).catch(() => '').then(hint => {
                 if (attempt !== generation || runtime.signal?.aborted || conn.verified || loginHint === (hint || '')) return
                 loginHint = hint || ''
-                runtime.statusChanged?.(loginHint || fallback)
+                runtime.statusChanged?.(loginHint || bridgeHint || fallback)
               })
             }
           }
-          if (state === 'connected') runtime.statusChanged?.(loginHint || '已连接 QQ 网关，正在核对登录账号')
+          if (state === 'connected') {
+            loginHint = ''
+            const verifying = '已连接 QQ 网关，正在核对登录账号'
+            if (bridgeHint) bridgeHint = verifying
+            runtime.statusChanged?.(verifying)
+          }
           warmup.state(state, detail)
           ctx.emit('onebot/connection', ctx.instanceId, state, detail)
           if (state === 'stopped')
-            ready.reject(new Error(conn.wrongAccount ? '网关登录账号不匹配' : 'OneBot 连接已停止'))
+            ready.reject(conn.wrongAccount ? new AdapterSetupError(qqWrongAccount) : new Error('OneBot 连接已停止'))
         },
         onEvent(event) {
           if (isMessageEvent(event)) {
@@ -296,13 +311,24 @@ export function applyOneBotAdapter(
       }
       runtime.signal?.throwIfAborted()
       runtime.signal?.addEventListener('abort', cancel, { once: true })
+      // Reuse the client's retry/backoff. A slow login only changes the hint,
+      // never tears down a connection that may still become ready.
+      const waiting = bridgeHint ? setTimeout(() => {
+        if (runtime.signal?.aborted || conn.verified) return
+        waitExpired = true
+        bridgeHint = conn.client.state === 'connected' ? qqLoginTimeout : qqBridgeTimeout
+        runtime.statusChanged?.(loginHint || bridgeHint)
+      }, 30_000) : undefined
       try {
         conn.client.start()
         return await ready.promise
       } catch (error) {
+        loginHint = adapterSetupHint(error)
         cancel()
         throw error
       } finally {
+        clearTimeout(waiting)
+        bridgeHint = ''
         runtime.signal?.removeEventListener('abort', cancel)
       }
     },

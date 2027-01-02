@@ -1,7 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { clientBundleText, injectExports, PanelScript } from '../helpers/client-bundle.js'
-import { readClientFile } from '../helpers/client-source.js'
 
 const source = clientBundleText()
 
@@ -29,11 +28,7 @@ function makeReact() {
     },
     useId: () => 'mood-id-' + hook++,
     useLayoutEffect(fn) { fn() },
-    useEffect(fn) {
-      try {
-        fn()
-      } catch (e) {}
-    },
+    useEffect(fn) { fn() },
     useRef: () => ({ current: null }),
     useCallback: (fn) => fn,
     useMemo: (fn) => fn(),
@@ -41,7 +36,7 @@ function makeReact() {
   }
 }
 
-function loadPanel() {
+function loadPanel(selection = '["satori","bot-A"]') {
   const script = new PanelScript(
     injectExports(
       source,
@@ -54,7 +49,11 @@ function loadPanel() {
   const React = makeReact()
   const env = {
     AbortController,
-    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    localStorage: {
+      getItem: key => key === 'aurabot.mood.selectedBot' ? selection : null,
+      setItem(key, value) { if (key === 'aurabot.mood.selectedBot') selection = value },
+      removeItem(key) { if (key === 'aurabot.mood.selectedBot') selection = null },
+    },
     fetch: async (url, opts = {}) => {
       calls.push({
         url,
@@ -132,7 +131,7 @@ const findAll = (node, pred, out = []) => {
   return out
 }
 
-const st = (over = {}) => ({
+const state = (over = {}) => ({
   ok: true,
   modules: [
     { id: 'mood', running: 'builtin' },
@@ -184,6 +183,12 @@ const st = (over = {}) => ({
     },
   },
   ...over,
+})
+
+const st = (over = {}) => ({
+  connections: [{ id: 'bot-A', platform: 'satori', selfId: 'alpha', status: 'online' }],
+  moodBots: [{ platform: 'satori', botId: 'bot-A', ...state().mood }],
+  ...state(over),
 })
 
 const draft = (over = {}) => ({
@@ -276,7 +281,7 @@ test('心情项编辑器：添加一项会生成唯一键，删除至少留一�
   assert.equal(del.props.disabled, true, '只剩一项时删除要禁用')
 })
 
-test('心情页：情绪数据读 st.mood.emotionsItems，不再读目的引擎的 status.moods', () => {
+test('心情页：只显示所选机器人的情绪，不再读目的引擎的 status.moods', () => {
   const { render } = loadPanel()
 
   const tree = render('Mood', {
@@ -293,10 +298,17 @@ test('心情页：情绪数据读 st.mood.emotionsItems，不再读目的引擎�
 })
 
 test('心情页：历史从 /mood/history 拉（/state 已剥掉 history，过去这段渲染不出来）', () => {
-  const moodSrc = readClientFile('../packages/modules/mood/web/Panel.tsx')
-  assert.match(moodSrc, /<MoodHistory bot=\{selectedBot\}/)
-  assert.match(readClientFile('core/ui/MoodHistory.tsx'), /\/mood\/history/, '心情页要主动拉 /mood/history')
-  assert.doesNotMatch(moodSrc, /st\.mood\.history/, '不能再指望 /state 带 history')
+  const { render, calls } = loadPanel()
+  const props = { draft: draft(), setDraft() {}, toast() {} }
+  render('Mood', { ...props, st: st() })
+  assert.ok(calls.some(c => c.url.endsWith('/mood/history?platform=satori&botId=bot-A')))
+  const tree = render('Mood', { ...props, st: st({ connections: [
+    { platform: 'satori', id: 'bot-B', status: 'online', selfId: 'beta' },
+    { platform: 'satori', id: 'bot-A', status: 'offline', selfId: 'alpha' },
+  ] }) })
+  assert.match(text(tree), /请选择在线机器人/)
+  assert.doesNotMatch(text(tree), /主人夸她可爱|好笑/)
+  assert.ok(!calls.some(c => c.url.includes('/mood/history')))
 })
 
 test('目的引擎页：不再画心情进度条，只留「上一轮的情绪」', async () => {

@@ -23,7 +23,11 @@ function makeReact() {
       hook = 0
     },
     createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    createContext: (value) => ({ value }),
+    createContext(value) {
+      const context = { value }
+      context.Provider = { providerFor: context }
+      return context
+    },
     useContext: (context) => context.value,
     useLayoutEffect(fn) {
       if (effects) effects.push(fn)
@@ -67,6 +71,7 @@ export function loadPanel(names) {
   const env = {
     TextDecoder,
     TextEncoder,
+    URLSearchParams,
     AbortController,
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -108,6 +113,16 @@ export function loadPanel(names) {
   const expand = (node, depth = 0) => {
     if (node == null || typeof node !== 'object' || depth > 32) return node
     if (Array.isArray(node)) return node.map((n) => expand(n, depth))
+    if (node.type?.providerFor) {
+      const context = node.type.providerFor
+      const previous = context.value
+      context.value = node.props.value
+      try {
+        return expand(node.children, depth + 1)
+      } finally {
+        context.value = previous
+      }
+    }
     if (typeof node.type === 'function') {
 
       const kids = node.children ?? []

@@ -268,16 +268,18 @@ test('memory page: limit/offset 不重不漏，total/hasMore 正确', () => {
 })
 
 test('persona notes 分页：首屏最多 20，offset 能接着取', () => {
-  const person = mem
-    .personaOverview()
-    .find((p) => mem.personaNotes(p.qq, { limit: 1, offset: 0 })?.total > 1)
-  if (!person) return
-  const first = mem.personaPerson(person.qq)
-  assert.ok(first.notes.length <= 20)
-  assert.equal(first.notesTotal, mem.personaNotes(person.qq, { limit: 100, offset: 0 }).total)
-  const next = mem.personaNotes(person.qq, { limit: 1, offset: 1 })
-  assert.equal(next.list.length, 1)
+  const id = '31007007'
+  const ids = Array.from({ length: 23 }, (_, index) =>
+    mem.add({ text: `旅行记录 ${index} 号地点`, about: id, source: 'tool' }).id)
+  assert.equal(new Set(ids).size, 23)
+  const first = mem.personaPerson(id)
+  assert.equal(first.notes.length, 20)
+  assert.equal(first.notesTotal, 23)
+  const next = mem.personaNotes(id, { limit: 20, offset: 20 })
+  assert.equal(next.list.length, 3)
   assert.equal(next.total, first.notesTotal)
+  assert.deepEqual([...first.notes, ...next.list].map(m => m.id).sort(), ids.sort())
+  assert.deepEqual(mem.personaNotes(id, { offset: 23 }).list, [])
 })
 
 test('提炼：非空但截断时放宽预算重试一次（#346）', async () => {

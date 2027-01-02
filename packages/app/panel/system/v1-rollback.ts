@@ -16,7 +16,7 @@ import { promisify } from 'node:util'
 import { ROOT } from '../../../../src/core/support/util/root.ts'
 import { dshHome } from '../../../../src/core/store/index.ts'
 import { setTimeout as delay } from 'node:timers/promises'
-import { proxyOptions } from '../../../../src/core/config/github-mirrors.ts'
+import { mirrorsFor, proxyOptions } from '../../../../src/core/config/github-mirrors.ts'
 import { compareVersions } from '../../../../src/core/runtime/update.ts'
 import { installedCommit } from '../../../../src/core/runtime/revision.ts'
 import { githubDownload } from '../../../../src/core/net/github-download.ts'
@@ -76,7 +76,11 @@ function readJson(mirrors, url, signal, accept) {
 
 export async function latestV1(mirrors, cancel?: AbortSignal) {
   const selected = proxyOptions(mirrors)
-  if (selected.proxyEnabled && !selected.proxies.length) throw Error('未启用 GitHub 镜像')
+  const routes = selected.proxyEnabled ? [
+    ...selected.proxies.map(id => ({ proxies: [id] })),
+    ...mirrorsFor(selected, 'github').map(mirror => ({ proxies: [], custom: [mirror] })),
+  ] : [selected]
+  if (!routes.length) throw Error('未启用 GitHub 镜像')
   const round = new AbortController()
   const signal = AbortSignal.any([
     round.signal,
@@ -86,8 +90,8 @@ export async function latestV1(mirrors, cancel?: AbortSignal) {
   const versions: string[] = []
   let grace
   const results = await Promise.allSettled(
-    (selected.proxyEnabled ? selected.proxies : ['']).map(async (id) => {
-      const version = await readJson(id ? { proxies: [id] } : mirrors, manifest, signal, (body) => {
+    routes.map(async (route) => {
+      const version = await readJson(route, manifest, signal, (body) => {
         if (body.name !== name || !supported(body.version))
           throw new V1Unavailable('无效的 V1 清单')
         return body.version
@@ -240,6 +244,25 @@ function profileDirectory(ctx) {
 
 const installationFile = /^([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.tgz$/
 
+// A profile upgrade can repoint node_modules while this module is still loaded
+// from the previous store directory. Only follow a managed install in this profile.
+export function installedFramework(ctx, root = ROOT) {
+  try {
+    const profile = ctx?.get?.('profileContext', false)
+    if (profile) {
+      const dir = profileDirectory(ctx)
+      const file = localBundle(dir)
+      if (dirname(file) === join(dir, '.aurabot-install') && installationFile.test(basename(file)))
+        root = join(dir, 'node_modules', name)
+    }
+  } catch { /* An unmanaged source checkout has no profile manifest. */ }
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    if (pkg.name === name && typeof pkg.version === 'string')
+      return { version: pkg.version, commit: installedCommit(root) }
+  } catch { /* The profile may still be switching. */ }
+}
+
 export function runningInstallation(ctx, root = ROOT) {
   try {
     const profile = profileDirectory(ctx)
@@ -251,8 +274,8 @@ export function runningInstallation(ctx, root = ROOT) {
       realpathSync.native(join(profile, 'node_modules', name)) !== realpathSync.native(root)
     )
       return
-    const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-    return { id, version, commit: installedCommit(root) }
+    const disk = installedFramework(undefined, root)
+    if (disk) return { id, ...disk }
   } catch {
     return
   }
@@ -432,14 +455,18 @@ export async function installFramework(
     return { restart: true, reason: '当前仍在加载本地源码，退出后用 pnpm start 启动已安装版本' }
   const canReload =
     typeof hmr?.runExclusive === 'function' && typeof hmr?.reconcileProfile === 'function'
-  if (restart && (!canReload || (reason && reason !== 'no-hmr')))
+  // Desktop installBundle already reconciles the profile when it reports applied.
+  // Replaying reconciliation can start the plugin twice. CLI only writes the profile.
+  const reconcile = useCli || (restart && reason === 'no-hmr')
+  if (restart && (!canReload || !reconcile))
     return { restart, ...(reason && { reason }) }
   report({ phase: 'reload' })
   try {
     const clients = targetV2 ? ctx.get('clientModules', false) : undefined
-    if (canReload) {
+    if (reconcile) {
+      if (!canReload) return { restart: true, reason: 'no-hmr' }
       const result = await hmr.runExclusive(() => hmr.reconcileProfile(['aurabot']))
-      const pending = result?.pending?.find((row) => row.url?.includes('/dsh-aurabot-qq/'))
+      const pending = result?.pending?.[0]
       reason = result?.restartReason || pending?.reason || ''
       restart = !!reason || !!pending
     }

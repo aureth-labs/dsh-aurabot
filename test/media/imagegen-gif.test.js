@@ -7,7 +7,7 @@ import { join, extname } from 'node:path'
 import { createImageGen } from '../../packages/modules/imagegen/engine.ts'
 import { gifFrameCount } from '../../packages/modules/imagegen/format.ts'
 import { normalize, mergeFromPanel } from '../../src/core/config/index.ts'
-import { imageToolBlock, findFfmpeg } from '../../src/core/message/media/img.ts'
+import { imageToolBlock, findFfmpeg, findSharp } from '../../src/core/message/media/img.ts'
 import { hostCtx } from '../helpers/chat-facade.js'
 import { apply } from '../../packages/modules/imagegen/index.ts'
 const GIF = Buffer.from(
@@ -238,16 +238,18 @@ test('未开启预处理时保留原始 GIF，明确要求静态预览的工具�
   assert.equal(raw.data, undefined)
   admitted = undefined
   const result = await imageToolBlock(dsh, GIF, { forceJpeg: true })
-  if (!result) {
+  if (!findFfmpeg() && !(await findSharp())) {
+    assert.equal(result, null)
     assert.equal(admitted, undefined)
     return
   }
+  assert.ok(result?.attachment, '解码器可用时必须成功生成并登记静态预览')
   assert.equal(admitted.mediaType, 'image/jpeg')
   const b = Buffer.from(admitted.data, 'base64')
   assert.equal(b.readUInt16BE(0), 0xffd8)
   assert.equal(gifFrameCount(b), 0)
   assert.equal(result.data, undefined)
-  if (findFfmpeg()) assert.equal(b.toString('hex').match(/ffd8ff/g).length, 1, '只输出一帧 JPEG')
+  assert.equal(b.toString('hex').match(/ffd8ff/g).length, 1, '只输出一帧 JPEG')
 })
 
 test('外部生图接管时拒绝 GIF；未接管时不把 GIF 请求送入不支持格式的旧接口', async () => {

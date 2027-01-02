@@ -1,4 +1,12 @@
-.ab-root .v2-log-page .ab-log-toolbar { margin: 0 0 12px; }
+.ab-root .v2-log-page > [role="tabpanel"] {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+.ab-root .v2-log-page .ab-log-toolbar { flex: none; margin: 0 0 12px; }
 .ab-root .ab-log-filters > .ab-input { flex: 1 1 11rem; min-width: 0; }
 .ab-root .ab-log-filters > .ab-switch-row { margin-inline-start: auto; white-space: nowrap; }
 .ab-root .ab-log-filters > .ab-sel { min-width: 0; }
@@ -6,9 +14,18 @@
   .ab-root .ab-log-filters > .ab-sel { flex: 0 0 44%; }
   .ab-root .ab-log-filters > .ab-input { flex-basis: 45%; }
 }
-.v2-log-page .ab-log-file-lines {
-  max-height: 480px;
-  overflow: auto;
+.v2-log-page .ab-log-tasks { flex: 1; min-height: 0; overflow: auto; }
+.v2-log-page .ab-logs { overflow-anchor: none; }
+.v2-log-page .ab-log-latest {
+  position: absolute;
+  bottom: 12px;
+  inset-inline-end: 20px;
+  background: var(--ab-card);
+  border-radius: 10px;
+  box-shadow: 0 2px 12px #0002;
+}
+@media (max-width: 640px), (max-height: 700px) {
+  .v2-log-page .ab-log-tasks { flex: auto; max-height: 62dvh; }
 }
 
 .v2-log-page .ab-background-tasks {

@@ -244,8 +244,9 @@ export function registerPersonasTests({ fakePng, BOT, sentTo, OWNER, priv, text,
     assert.equal((await read()).current.totalTokens, 12)
   })
 
-  test('语音发不出去时退回成发文字', async () => {
+  test('语音发不出去时退回成发文字', async t => {
     fixture.mock.state.failRecord = true
+    t.after(() => { fixture.mock.state.failRecord = false })
     const n = sentTo('private', OWNER).length
     fixture.mock.push(priv(OWNER, text('晚安')))
     await until(
@@ -258,7 +259,10 @@ export function registerPersonasTests({ fakePng, BOT, sentTo, OWNER, priv, text,
           ),
       20000,
     )
-    fixture.mock.state.failRecord = false
+    const attempts = sentTo('private', OWNER).slice(n).map(c => c.params.message[0])
+    assert.equal(attempts[0].type, 'record', '先向真实的 OneBot 测试端发语音，才能验证失败回退')
+    assert.equal(attempts.at(-1).type, 'text')
+    assert.match(attempts.at(-1).data.text, /晚安啦 做个好梦/)
   })
 
   test('语音概率为零时，肯定和否定关键词都不能把模型的纯文字强制转成语音', async () => {

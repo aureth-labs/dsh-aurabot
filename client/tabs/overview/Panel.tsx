@@ -9,7 +9,7 @@ import { Dialog } from '../../affectui/Dialog.tsx'
 import { needsOwner, OwnerVerification } from '../bots/OwnerVerification.tsx'
 import { Button } from '../../openaffectui/ui/Button.tsx'
 import {
-  buildBotMoodRows, onlineOwnersForBot, writeStoredMoodBotKey, type BotMoodRow, type BotOwnerOption,
+  buildBotMoodRows, onlineOwnersForBot, writeStoredBotKey, type BotMoodRow, type BotOwnerOption,
 } from '../../core/ui/bot-mood.ts'
 import { resetAccount, resetAccounts, resetTargets } from '../../core/ui/reset-accounts.ts'
 import { confirmAction } from '../../core/ui/dialog.ts'
@@ -160,7 +160,7 @@ export function Overview({
     }
   }
   const openBotMood = (row: BotMoodRow) => {
-    writeStoredMoodBotKey(row.key)
+    writeStoredBotKey(row.key)
     setMoodKey(row.key)
   }
   const selectedMood = moodKey && botRows.find(row => row.key === moodKey)

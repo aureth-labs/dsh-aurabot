@@ -84,6 +84,25 @@ test('本地领先、相同提交、分叉和旧包无标识时均不误报有�
   }
 })
 
+test('运行版本与开发清单不匹配时，即使提交号相同也不能显示最新或生成重装目标', async () => {
+  const manifest = { ...next, version: '2.0.0-dive.17' }
+  const check = version => createUpdateChecker({
+    pkg: { ...pkg, version }, commit: manifest.commit, readJson: async () => manifest,
+  })()
+  const mismatch = await check('2.0.0-dive.13')
+  assert.equal(mismatch.ok, false)
+  assert.equal(mismatch.current, '2.0.0-dive.13')
+  assert.equal(mismatch.currentCommit, '')
+  assert.equal(mismatch.restartRequired, true)
+  assert.equal(mismatch.newer, false)
+  assert.equal(mismatch.download, undefined)
+  assert.match(mismatch.message, /dive\.13.*dive\.17.*退出 DSH.*重启/)
+  assert.doesNotMatch(mismatch.message, /已是最新/)
+  const matched = await check(manifest.version)
+  assert.equal(matched.ok, true)
+  assert.equal(matched.message, '已是最新开发版')
+})
+
 test('清单无效或不可用时不生成下载目标', async () => {
   for (const patch of [null, { installer: undefined }, { installer: { ...installer, size: 0 } },
     { installer: { ...installer, url: 'https://example.org/aurabot.tgz' } },

@@ -1,6 +1,7 @@
 import { type ChildProcess } from 'node:child_process'
 
 export const NOTRAINMEOW_REPO_URL = 'https://rainmeow.de/slowsnowwww/NotRainMeow'
+export const NOTRAINMEOW_FALLBACK_ORIGIN = 'https://git.snownative.dpdns.org'
 const releases = 'https://rainmeow.de/api/v1/repos/slowsnowwww/NotRainMeow/releases'
 export const NOTRAINMEOW_RELEASES_API = releases + '?limit=5'
 export const NOTRAINMEOW_LATEST_API = releases + '/latest'
@@ -33,6 +34,8 @@ export interface NotRainMeowRelease {
   assetName: string
   downloadUrl: string
   size: number
+  checksumsUrl?: string
+  sha256?: string
 }
 
 export interface NotRainMeowProcessInfo {

@@ -15,13 +15,17 @@ export function registerReleasesTests({ makeStoredZip }) {
       onRetry: reason => reasons.push(reason),
       fetcher: async url => {
         calls.push(String(url))
-        if (calls.length === 1) throw new DOMException('timeout', 'TimeoutError')
+        if (String(url).endsWith('?limit=5')) throw new DOMException('timeout', 'TimeoutError')
         return Response.json({ tag_name: 'v1', assets: [
-          { name: 'NotRainMeow-v1-lite.zip', browser_download_url: 'https://rainmeow.de/v1.zip' },
+          { name: 'NotRainMeow-v1-lite.zip', browser_download_url: 'https://rainmeow.de/slowsnowwww/NotRainMeow/releases/download/v1/NotRainMeow-v1-lite.zip' },
         ] })
       },
     })
-    assert.deepEqual(calls, ['?limit=5', '/latest'].map(s => 'https://rainmeow.de/api/v1/repos/slowsnowwww/NotRainMeow/releases' + s))
+    assert.deepEqual(calls, [
+      'https://rainmeow.de/api/v1/repos/slowsnowwww/NotRainMeow/releases?limit=5',
+      'https://git.snownative.dpdns.org/api/v1/repos/slowsnowwww/NotRainMeow/releases?limit=5',
+      'https://rainmeow.de/api/v1/repos/slowsnowwww/NotRainMeow/releases/latest',
+    ])
     assert.match(reasons[0], /直连：请求超时/)
     assert.equal(result.tag, 'v1')
   })
@@ -190,9 +194,10 @@ export function registerReleasesTests({ makeStoredZip }) {
     writeFileSync(join(baseDir, 'existing'), 'keep')
     const task = downloadAndInstallNotRainMeow({
       baseDir, signal: stopped.signal, mirrors: { proxyEnabled: false, proxies: [] },
-      fetcher: async url => String(url).includes('/releases')
+      fetcher: async url => String(url).includes('/api/v1/')
         ? Response.json([{ tag_name: 'v0.16.0', assets: [{
-          name: 'NotRainMeow-v0.16.0-lite.zip', browser_download_url: 'https://example.test/lite.zip', size: 128,
+          name: 'NotRainMeow-v0.16.0-lite.zip', size: 128,
+          browser_download_url: 'https://rainmeow.de/slowsnowwww/NotRainMeow/releases/download/v0.16.0/NotRainMeow-v0.16.0-lite.zip',
         }] }])
         : new Response(new ReadableStream({
           start(stream) { stream.enqueue(Uint8Array.of(80, 75, 3, 4, ...new Uint8Array(60))) },
@@ -225,7 +230,7 @@ export function registerReleasesTests({ makeStoredZip }) {
 
       const fetcher = async (url) => {
         const u = String(url)
-        if (u.includes('/releases')) {
+        if (u.includes('/api/v1/')) {
           return new Response(
             JSON.stringify([
               {
@@ -234,7 +239,7 @@ export function registerReleasesTests({ makeStoredZip }) {
                 assets: [
                   {
                     name: 'NotRainMeow-v0.16.0-lite.zip',
-                    browser_download_url: 'https://example.com/lite.zip',
+                    browser_download_url: 'https://rainmeow.de/slowsnowwww/NotRainMeow/releases/download/v0.16.0/NotRainMeow-v0.16.0-lite.zip',
                     size: zip.length,
                   },
                 ],
@@ -261,7 +266,7 @@ export function registerReleasesTests({ makeStoredZip }) {
     }
   })
 
-  test('内置网关应用配置失败时换端口，第二次仍失败就返回明确原因', async (t) => {
+  test('内置网关仅在自身端口占用时换一次，第二次仍冲突就返回明确原因', async (t) => {
     const baseDir = mkdtempSync(join(tmpdir(), 'aurabot-onebot-ws-'))
     t.after(() => rmSync(baseDir, { recursive: true, force: true }))
     const ports = []
@@ -271,7 +276,10 @@ export function registerReleasesTests({ makeStoredZip }) {
       assert.ok(init.signal)
       if (init.method === 'GET') return Response.json({ config: {} })
       ports.push(JSON.parse(init.body).networks.wsServers[0].port)
-      return Response.json({ applied: ports.length === 4 })
+      return Response.json(ports.length === 4 ? { applied: true } : {
+        saved: true, online: true, applied: false,
+        errors: [{ name: 'aurabot', kind: 'wsServer', message: 'listen EADDRINUSE 127.0.0.1:' + ports.at(-1) }],
+      })
     })
     const preferred = { baseDir, wsUrl: 'ws://127.0.0.1:1234' }
     await assert.rejects(provisionNotRainMeowOneBotWs(daemon, '12345', preferred), /换用空闲端口后仍失败/)
@@ -281,6 +289,41 @@ export function registerReleasesTests({ makeStoredZip }) {
     assert.equal(ports[2], 1234)
     assert.notEqual(ports[3], 1234)
     assert.equal(ws.wsUrl, 'ws://127.0.0.1:' + ports[3])
+  })
+
+  test('#857 兼容旧协议端，区分未上线、其它节点失败、保存失败和非端口错误', async t => {
+    const baseDir = mkdtempSync(join(tmpdir(), 'aurabot-bridge-'))
+    t.after(() => rmSync(baseDir, { recursive: true, force: true }))
+    const daemon = { url: 'http://localhost', token: 'test' }
+    let response, unreadable = false
+    const writes = []
+    t.mock.method(globalThis, 'fetch', async (_url, init) => {
+      if (init.method === 'GET') return Response.json(unreadable ? {} : { config: {} })
+      writes.push(JSON.parse(init.body).networks.wsServers[0].port)
+      return Response.json(response)
+    })
+    const connect = () => provisionNotRainMeowOneBotWs(daemon, '12345', { baseDir, wsUrl: 'ws://127.0.0.1:5678' })
+    response = { saved: true, applied: false, errors: [] }
+    assert.equal((await connect()).waiting, true)
+    response = { saved: true, online: true, applied: false, errors: [
+      { name: 'other', kind: 'httpServer', message: 'EADDRINUSE 127.0.0.1:5678' },
+    ] }
+    assert.equal((await connect()).wsUrl, 'ws://127.0.0.1:5678')
+    for (const err of [
+      { name: 'aurabot', kind: 'wsServer', message: 'EACCES 127.0.0.1:5678' },
+      { name: 'aurabot', message: 'EADDRINUSE 127.0.0.1:56789' },
+      { name: 'network-manager', message: 'reload error' },
+    ]) {
+      response.errors = [err]
+      await assert.rejects(connect(), /内置协议端未能/)
+    }
+    response = { saved: false, applied: false, errors: [] }
+    await assert.rejects(connect(), /未保存/)
+    response = { applied: false }
+    await assert.rejects(connect(), /未能应用/)
+    unreadable = true
+    await assert.rejects(connect(), /无法读取/)
+    assert.deepEqual(writes, Array(7).fill(5678), '每次最多写一次，读失败不覆盖原配置')
   })
 
   test('buildOneBotWsConfig and normalizeProcessInfo produce valid OneBot WS entry', () => {

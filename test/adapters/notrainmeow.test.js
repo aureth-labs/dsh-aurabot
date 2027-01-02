@@ -1,4 +1,5 @@
 import { registerReleasesTests } from './notrainmeow-releases.cases.js'
+import { registerMirrorTests } from './notrainmeow-mirrors.cases.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -103,6 +104,7 @@ function makeStoredZip(entries) {
 }
 
 registerReleasesTests({ makeStoredZip })
+registerMirrorTests({ makeStoredZip })
 
 test('pluginChange toggles reusable adapter base and sub-instances independently', () => {
   const mod = {

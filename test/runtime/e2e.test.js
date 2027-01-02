@@ -288,7 +288,9 @@ before(async () => {
     JSON.stringify({
       enabled: true,
       setupDone: true,
-      chat: { triggers: { poke: true } },
+      // Keep the real adaptive queue and message merging. Production wait
+      // defaults are tested separately in chat/turn-completeness.test.js.
+      chat: { triggers: { poke: true }, inputWait: { quietSec: 1, incompleteSec: 2 } },
       owners: [{ platform: 'qq', botId: 'adapter-onebot', userId: String(OWNER) }],
       inboundAccess: {
         limitGroups: true,
@@ -366,11 +368,13 @@ after(async () => {
   }
 })
 
+// Stay clear of both the mock gateway's receipts and explicit quote fixtures.
+let incomingId = 1_000_000
 const priv = (user_id, message, extra = {}) => ({
   message_type: 'private',
   sub_type: 'friend',
   user_id: Number(user_id),
-  message_id: Math.floor(Math.random() * 1e6),
+  message_id: ++incomingId,
   sender: { user_id: Number(user_id), nickname: user_id === OWNER ? 'xiaoming' : '路人' },
   message,
   ...extra,
@@ -380,7 +384,7 @@ const grp = (group_id, user_id, message, nick = '群友') => ({
   sub_type: 'normal',
   group_id: Number(group_id),
   user_id: Number(user_id),
-  message_id: Math.floor(Math.random() * 1e6),
+  message_id: ++incomingId,
   sender: { user_id: Number(user_id), nickname: nick, card: nick, role: 'member' },
   message,
 })
@@ -436,6 +440,6 @@ const lastCall = (word) =>
       : null
   })
 
-registerFilesTests({ fileMessages, priv, OWNER, text, until, sentTo, fileUploadCount, lastCall, stickerQuery, fakePng, grp, mention, sleep }, fixture)
+registerFilesTests({ fileMessages, priv, OWNER, text, until, sentTo, fileUploadCount, stickerQuery, fakePng, grp, mention, sleep }, fixture)
 
 registerPermissionsTests({ grp, OWNER, mention, until, wavFixture, sentTo, priv, text, sleep, fakePng, BOT }, fixture)

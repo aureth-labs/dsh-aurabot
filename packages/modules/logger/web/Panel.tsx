@@ -49,6 +49,7 @@ function Logs() {
   const [needle, setNeedle] = useState('')
   const [area, setArea] = useState('')
   const [auto, setAuto] = useState(true)
+  const [reading, setReading] = useState(null)
   const [view, setView] = useState('live')
   const [selection, setSelection] = useState('')
   const live = useLogRows(
@@ -64,13 +65,15 @@ function Logs() {
     'lines',
   )
   const tasks = useLogRows(view === 'tasks' ? '/logs/tasks' : '', 'tasks', true)
-  const items = live.rows
+  // While reading older rows, keep the displayed snapshot stable even when
+  // the rolling 400-entry buffer replaces rows or a long message wraps.
+  const items = reading ?? live.rows
   const lines = tail.rows
   const failure = view === 'live' ? live : view === 'tasks' ? tasks : directory.error ? directory : tail
-  const latest = items?.[items.length - 1]
-  useEffect(() => {
-    if (auto && listRef.current) listRef.current.scrollTop = 0
-  }, [auto, latest?.time, latest?.text, view])
+  const followLatest = () => {
+    setReading(null)
+    if (listRef.current) listRef.current.scrollTop = 0
+  }
   const visible = items?.filter(
     (e) =>
       (level === 'all' || e.level === level) &&
@@ -83,7 +86,7 @@ function Logs() {
         <Seg
           tabs={{ label: '日志', id: 'ab-logger' }}
           value={view}
-          onChange={setView}
+          onChange={next => { followLatest(); setView(next) }}
           options={[
             { value: 'live', label: '实时日志' },
             { value: 'files', label: '日志文件' },
@@ -91,12 +94,12 @@ function Logs() {
           ]}
         />
       </div>
-      <div role="tabpanel" id={'ab-logger-panel-' + view} aria-labelledby={'ab-logger-tab-' + view}>
+      <div key={view} role="tabpanel" id={'ab-logger-panel-' + view} aria-labelledby={'ab-logger-tab-' + view}>
         {view === 'live' && (
           <div className="ab-log-toolbar ab-log-filters">
             <Seg
               value={level}
-              onChange={setLevel}
+              onChange={next => { followLatest(); setLevel(next) }}
               options={['all', 'debug', 'info', 'warn', 'error'].map((value) => ({
                 value,
                 label: value === 'all' ? '全部' : value.toUpperCase(),
@@ -104,7 +107,7 @@ function Logs() {
             />
             <Select
               value={area}
-              onChange={setArea}
+              onChange={next => { followLatest(); setArea(next) }}
               ariaLabel="筛选日志模块" width={166}
               options={[
                 ['', '所有模块'],
@@ -124,7 +127,7 @@ function Logs() {
               placeholder="过滤关键字"
               aria-label="过滤关键字"
               value={needle}
-              onChange={(e) => setNeedle(e.target.value)}
+              onChange={e => { followLatest(); setNeedle(e.target.value) }}
               data-empty={(needle ?? '') === '' || undefined}
             />
             <span className="ab-switch-row">
@@ -141,7 +144,7 @@ function Logs() {
           </p>
         )}
         {view === 'tasks' ? (
-          <div style={{ overflowX: 'auto' }}>
+          <div className="ab-log-tasks" tabIndex={0} aria-label="后台任务列表">
             {tasks.error && !tasks.rows ? null :
               (!tasks.rows ? (
                 <LoadSkeleton label="正在读取后台任务" />
@@ -173,7 +176,7 @@ function Logs() {
               ))}
           </div>
         ) : view === 'files' ? (
-          <div>
+          <>
             <div className="ab-flex" style={{ marginBottom: 8 }}>
               <Select
                 value={file}
@@ -200,7 +203,7 @@ function Logs() {
             ) : !file || !lines?.length ? (
               <Empty text={file ? '日志文件为空' : '没有日志文件'} />
             ) : (
-              <div className="ab-logs ab-log-file-lines ab-load-result">
+              <div key={file} className="ab-logs ab-log-file-lines ab-load-result" tabIndex={0} aria-label="日志文件内容">
                 {lines.map((line, i) => (
                   <div key={i} className="ab-log-raw">
                     {line}
@@ -208,19 +211,25 @@ function Logs() {
                 ))}
               </div>
             )}
-          </div>
+          </>
         ) : failure.error && !visible?.length ? null : items == null ? (
           <LoadSkeleton label="正在读取实时日志" />
         ) : !visible.length ? (
           <Empty text="没有符合条件的日志" />
         ) : (
-          <div className="ab-logs ab-load-result" ref={listRef}>
+          <div className="ab-logs ab-load-result" ref={listRef} tabIndex={0} aria-label="实时日志列表"
+            onScroll={e => setReading(e.currentTarget.scrollTop > 1 ? items : null)}>
             {visible
               .slice()
               .reverse()
               .map((e, i) => (
                 <LogLine key={i} e={e} />
               ))}
+          </div>
+        )}
+        {view === 'live' && reading && (
+          <div className="ab-log-latest">
+            <Btn small onClick={followLatest}>回到最新</Btn>
           </div>
         )}
       </div>

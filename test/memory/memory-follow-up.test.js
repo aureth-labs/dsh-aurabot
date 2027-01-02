@@ -111,13 +111,14 @@ function setup(t, options = {}) {
       pushed.push({ target, text: content[0].text, opts })
       if (options.sent !== false) opts?.onDelivered?.()
     },
-    async runSystemTurn(id, title, prompt) {
-      generated.push(prompt)
-      return options.reply ?? '<message>公司那件事后来怎么样了？</message>'
+    async runTurnInChat(target, prompt, opts) {
+      generated.push({ target, prompt, opts })
+      if (options.generationError) return { ok: false, error: options.generationError }
+      return { ok: true, raw: options.reply ?? '<message>公司那件事后来怎么样了？</message>' }
     },
     async deliver(target, text) {
       delivered.push({ target, text })
-      return { sent: options.sent === false ? '' : text }
+      return options.sent === false ? { sent: '', failed: 1 } : { sent: text, failed: 0 }
     },
   }
   const mem = createMemoryStore({ dsh, getConfig: () => cfg, hub, log })
@@ -352,9 +353,17 @@ test('目的引擎只在开启时使用同一事实；发出才延期，不复�
   })
   const id = s.pending()
   assert.equal((await s.purpose.fire()).outcome, 'disabled')
+  assert.equal(s.generated.length, 0)
+  assert.equal(s.delivered.length, 0)
   s.cfg.ext.purpose.enabled = true
   assert.equal((await s.purpose.fire()).outcome, 'sent')
-  assert.match(s.generated[0], /裁员的事后来怎么样了/)
+  assert.equal(s.generated.length, 1)
+  const [{ target, prompt, opts }] = s.generated
+  assert.equal(target, chat(OWNER).chatId)
+  assert.match(prompt, /裁员的事后来怎么样了/)
+  assert.equal(opts.suppressDelivery, true)
+  assert.equal(opts.kind, 'purpose')
+  assert.deepEqual(s.delivered, [{ target, text: '<message>裁员的事后来怎么样了？</message>' }])
   assert.equal(s.get(id).followUp.tries, 1)
   const purposeState = JSON.parse(
     readFileSync(join(s.dir, 'purpose', 'purpose-state.json'), 'utf8'),
@@ -367,15 +376,18 @@ test('目的引擎只在开启时使用同一事实；发出才延期，不复�
   assert.equal((await s.purpose.fire()).outcome, 'muted')
 })
 
-for (const [label, opts] of [
-  ['沉默', { reply: '[沉默]' }],
-  ['投递失败', { sent: false }],
+for (const [label, opts, outcome, deliveries] of [
+  ['沉默', { reply: '/' }, 'silent', 0],
+  ['生成失败', { generationError: 'test provider offline' }, 'failed', 0],
+  ['投递失败', { sent: false }, 'delivery-failed', 1],
 ]) {
   test(`目的引擎${label}不消耗跟进次数`, async (t) => {
     const s = setup(t, opts)
     const id = s.pending()
     s.cfg.ext.purpose.enabled = true
-    await s.purpose.fire()
+    assert.equal((await s.purpose.fire()).outcome, outcome)
+    assert.equal(s.generated.length, 1)
+    assert.equal(s.delivered.length, deliveries)
     assert.equal(s.get(id).followUp.tries, 0)
   })
 }

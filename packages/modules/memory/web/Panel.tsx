@@ -33,7 +33,7 @@ function MemoryTab({ memoryView, setMemoryView, st, draft, setDraft, toast }) {
       <style>{styles}</style>
       <div className="ab-flex ab-memory-tabs">{seg}</div>
       <div role="tabpanel" id="ab-memory-view" aria-labelledby={'ab-memory-' + view}>
-        <BotPersonaMemory toast={toast} page={view === 'person' ? 'wall' : view}>
+        <BotPersonaMemory st={st} toast={toast} page={view === 'person' ? 'wall' : view}>
           {view === 'longTerm' ? (
             <LongTerm toast={toast} personas={st.personas} />
           ) : (
@@ -58,13 +58,13 @@ function MemoryStyleCard({ draft, setDraft, styles, toast, loadIns }) {
       >
         {f.sw('memory.adaptStyle', { title: '使用学来的语气与相处建议' })}
       </Row>
-      <StyleEditor
+      {styles && <StyleEditor
         k="self"
         label="机器人学到的说法"
         list={styles.self || []}
         toast={toast}
         onSaved={loadIns}
-      />
+      />}
     </Card>
   )
 }
@@ -74,6 +74,7 @@ function MemoryPage({ st, draft, setDraft, toast }) {
   const extraction = useModelOptions(draft.memory?.extractionModel)
   const previous = saved?.memory?.extractionModel
   const accounts = React.useContext(MemoryAccounts)
+  const scoped = !!accounts.current
   const { get, post } = usePersonApi()
   const f = useField(draft, setDraft)
   const [stats, setStats] = useState(null)
@@ -89,11 +90,11 @@ function MemoryPage({ st, draft, setDraft, toast }) {
   const loadIns = () => get('/insights').then((r) => setStyles(r.styles || {}))
   const memOn = modOn(st, 'memory')
   useEffect(() => {
-    if (memOn) {
+    if (memOn && scoped) {
       load()
       loadIns()
     }
-  }, [memOn])
+  }, [memOn, scoped])
   const last = st.memory && st.memory.lastConsolidate
   if (!memOn) return <ModOff name="记忆" />
   const chatlogRow = (
@@ -133,7 +134,7 @@ function MemoryPage({ st, draft, setDraft, toast }) {
         <p className="ab-muted ab-small" style={{ marginTop: 0 }}>
           长期记忆按机器人账号和人格分别保存。切换或删除人格不会删除原记录。
         </p>
-        <div className="ab-grid ab-memory-stats" style={{ marginBottom: 12 }}>
+        {scoped && <div className="ab-grid ab-memory-stats" style={{ marginBottom: 12 }}>
           <div className="ab-card ab-stat">
             <div className="n">{stats ? stats.count : '–'}</div>
             <div className="l">条长期记忆</div>
@@ -151,7 +152,7 @@ function MemoryPage({ st, draft, setDraft, toast }) {
             </div>
             <div className="l">上次整理</div>
           </div>
-        </div>
+        </div>}
         <div className="ab-preference-rows">
           <Row
             label="跨会话共享"
@@ -197,6 +198,7 @@ function MemoryPage({ st, draft, setDraft, toast }) {
           >
             <Btn
               small
+              disabled={!scoped}
               onClick={async () => {
                 toast('正在整理，可能要一两分钟…')
                 const r = await post('/memory/extract', {})
@@ -254,12 +256,12 @@ function MemoryPage({ st, draft, setDraft, toast }) {
           {mergeRow}
         </div>
       </Card>
-      <MemoryStyleCard {...{ draft, setDraft, styles, toast, loadIns }} />
+      <MemoryStyleCard {...{ draft, setDraft, toast, loadIns }} styles={scoped ? styles : null} />
       <MemoryRecallSettings f={f} draft={draft} more={more} stats={stats} toast={toast} />
-      <MemoryTuning {...{ more, stats, f, draft, toast, setDraft, post, load }} />
-      <RecallLog />
-      <MemoryImport toast={toast} onDone={() => load()} />
-      <MemoryInherit accounts={accounts} toast={toast} onDone={() => load()} />
+      <MemoryTuning {...{ more, stats, f, draft, toast, setDraft, post, load, scoped }} />
+      {scoped && <RecallLog />}
+      {scoped && <MemoryImport toast={toast} onDone={load} />}
+      {scoped && accounts.bots.length > 0 && <MemoryInherit accounts={accounts} toast={toast} onDone={load} />}
     </div>
   )
 }

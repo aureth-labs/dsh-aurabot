@@ -307,7 +307,7 @@ test('推荐面板展开才 GET，关闭丢弃在途结果，内容只读且当�
   assert.ok(!allNodes(tree).some((n) => n.props.dangerouslySetInnerHTML || n.type === 'textarea'))
 })
 
-test('设置面板用后端档位表生成天数输入，门槛和天数写回同一配置草稿', async (t) => {
+test('未选机器人时从共用档位表生成天数输入，不读取账号记忆，门槛和天数写回同一草稿', async (t) => {
   const props = {
     st: {
       modules: [{ id: 'memory', running: true }],
@@ -324,14 +324,13 @@ test('设置面板用后端档位表生成天数输入，门槛和天数写回�
   const ui = panelHarness('MemoryPage', props, async () => ({
     ok: true,
     list: [{ provider: 'example', model: 'small' }],
-    items: [],
-    styles: {},
-    stats: { factTiers: FACT_TIERS },
   }))
   t.after(() => ui.unmount())
   ui.render()
   await ui.flush()
   let tree = ui.render()
+  assert.ok(ui.requests.some(r => r.url.endsWith('/models')))
+  assert.equal(ui.requests.filter(r => /\/(?:memories|memory|persona)\b/.test(r.url)).length, 0)
   const selector = allNodes(tree).find((n) => n.props.ariaLabel === '记忆提炼模型')
   const original = props.draft.model
   selector.props.onChange(JSON.stringify(['example', 'small']))
@@ -349,7 +348,8 @@ test('设置面板用后端档位表生成天数输入，门槛和天数写回�
     .props.onChange({ target: { value: '18' } })
   assert.equal(props.draft.memory.tierDays[5], 18)
   assert.equal(props.draft.memory.tierDays[3], 90)
-  assert.equal(allNodes(tree).filter((n) => n.props.label?.endsWith('事实保留多少天')).length, 5)
+  assert.deepEqual(allNodes(tree).map(n => n.props.label).filter(label => label?.endsWith('事实保留多少天')),
+    FACT_TIERS.filter(tier => tier.days != null).map(tier => tier.label + '事实保留多少天'))
 })
 
 test('人物事实改档提交选择值，平台表显示后端的三类数量', async () => {
