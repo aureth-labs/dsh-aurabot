@@ -29,6 +29,15 @@ export const inject = [
   'llm',
 ]
 
+// DSH 0.4.1 起，函数插件的返回值会被当作 effect。用类入口保留实例，清理仍由 ctx.effect 负责。
+export default class aurabot {
+  static inject = inject
+
+  constructor(ctx) {
+    return apply(ctx)
+  }
+}
+
 export function apply(ctx) {
   const release = acquireInstance()
   let releaseData: () => void

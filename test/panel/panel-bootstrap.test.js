@@ -87,8 +87,8 @@ before(async () => {
   globalThis.__aurabotProbeMeter = { local: 0, real: 0 }
   fake = createFakeDsh({ brain: async () => '嗯' })
   fake.ctx.webServer.port = 5123
-  const host = await import('../../packages/app/index.ts')
-  api = host.apply(fake.ctx)
+  const { default: AuraBot } = await import('../../packages/app/index.ts')
+  api = new AuraBot(fake.ctx)
   await api.ready.catch(() => {})
 })
 
