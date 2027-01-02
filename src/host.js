@@ -2943,6 +2943,9 @@ export function apply(ctx) {
   log.info(`Aurabot v${VERSION} 已加载｜总开关 ${cfg.enabled ? '开' : '关'}｜试运行 ${cfg.dryRun ? '开' : '关'}｜工作区 ${workspaceDirOf(cfg)}`)
 
   return {
+    // DSH 0.4.1 起把插件入口的返回值当 effect 校验，普通对象会报「Invalid effect」、整个插件加载失败。
+    // 空迭代器是合法的 effect，不登记任何清理；真正的收尾仍走上面的 ctx.effect。
+    *[Symbol.iterator]() {},
     hub, onebot, snowluma, getConfig, setConfig, logger, modules: mods, bridge, ready: booted,
     get stickers() { return use('stickers') },
     get qzone() { return use('diary') },
