@@ -1,3 +1,4 @@
+import { storageFolder } from '../../src/core/store/version-root.ts'
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { after } from 'node:test'
@@ -11,7 +12,7 @@ after(() => {
 export function tempV2Dir(prefix) {
   const parent = mkdtempSync(prefix)
   parents.add(parent)
-  const root = join(parent, 'dive')
+  const root = join(parent, storageFolder)
   mkdirSync(root)
   return root
 }

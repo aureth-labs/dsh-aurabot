@@ -1,3 +1,4 @@
+import { storageFolder } from '../../src/core/store/version-root.ts'
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync } from 'node:fs'
@@ -20,7 +21,7 @@ const hhmm = (d = new Date()) =>
   `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 
 function setup() {
-  const dir = join(ROOT, 'case', 'dive')
+  const dir = join(ROOT, 'case', storageFolder)
   mkdirSync(dir, { recursive: true })
   process.env.AURABOT_DATA_DIR = dir
   const today = dayKey()

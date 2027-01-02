@@ -11,7 +11,7 @@ AuraBot is a chatbot framework for DeepSeek Harness. Give your bot a personality
 In DeepSeek Harness, open **Plugins → Add plugin** and enter the npm package and tag below. Select **Install**, then **Enable now**.
 
 ```text
-dsh-aurabot-qq@dive
+dsh-aurabot-qq@echo
 ```
 
 V2 previews have separate npm tags. `latest` still points to V1. Check for updates in **Overview** or **About**, or select a published V2 version in **Backup**. DSH manages the installation. Export a full backup ZIP before switching release series, as each series has its own data directory.

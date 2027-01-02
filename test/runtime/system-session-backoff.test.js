@@ -1,3 +1,4 @@
+import { storageFolder } from '../../src/core/store/version-root.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -28,7 +29,7 @@ function setup(t) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date(2026, 5, 10, 12).getTime() })
   const root = mkdtempSync(join(tmpdir(), 'aurabot-session-backoff-'))
   const oldDir = process.env.AURABOT_DATA_DIR
-  process.env.AURABOT_DATA_DIR = join(root, 'dive')
+  process.env.AURABOT_DATA_DIR = join(root, storageFolder)
   const fake = createFakeDsh({ brain: async () => '' })
   const cfg = normalize({
     enabled: true,
@@ -377,7 +378,7 @@ test('目的引擎首次私聊会话创建失败撤销预占次数，冷却期�
   assert.equal(s.calls.length, 1)
   assert.equal(purpose.state().countToday, 0)
   assert.notEqual(purpose.state().lastOutcome, 'failed')
-  const stateFile = join(s.root, 'dive', 'purpose', 'purpose-state.json')
+  const stateFile = join(s.root, storageFolder, 'purpose', 'purpose-state.json')
   const beforeState = JSON.parse(readFileSync(stateFile, 'utf8'))
   assert.equal(beforeState.attempts, 0)
   assert.equal(beforeState.history.length, 0)

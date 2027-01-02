@@ -1,3 +1,4 @@
+import { storageFolder } from '../../src/core/store/version-root.ts'
 import { registerRecoveryTests } from './backup-recovery.cases.js'
 import { tempV2Dir } from '../helpers/v2-data.js'
 import { test, before } from 'node:test'
@@ -32,7 +33,7 @@ function isolatedBackup(t) {
   const previous = process.env.AURABOT_DATA_DIR
   const base = realpathSync(tmpdir())
   const sandbox = mkdtempSync(join(base, 'aurabot-backup-paths-'))
-  const dir = join(sandbox, 'dive')
+  const dir = join(sandbox, storageFolder)
   mkdirSync(dir)
   process.env.AURABOT_DATA_DIR = dir
   t.after(() => {

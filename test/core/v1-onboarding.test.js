@@ -1,3 +1,4 @@
+import { storageFolder } from '../../src/core/store/version-root.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -38,7 +39,7 @@ test('新安装尚未接入 QQ，通过宿主后台导入人格、记忆、聊�
   const bootstrap = async () => (await fake.call('/panel/bootstrap')).json()
   assert.equal((await bootstrap()).storageSetup.directory, root)
   await assert.rejects(fake.call('/panel/v1/detected'), /no route/)
-  assert.equal(existsSync(join(root, 'dive')), false)
+  assert.equal(existsSync(join(root, storageFolder)), false)
   const select = async directory => (await fake.call('/panel/storage/select', { directory },
     { 'content-type': 'application/json' })).json()
   assert.match((await select(directory)).message, /所有者/)
@@ -58,8 +59,8 @@ test('新安装尚未接入 QQ，通过宿主后台导入人格、记忆、聊�
   assert.equal(fake.routes.has('/aurabot/api/panel/storage/pick'), false)
   await app.ready
   assert.equal((await bootstrap()).storageSetup, undefined)
-  assert.equal(existsSync(join(directory, 'dive/config/.layout-v2')), true)
-  assert.equal(existsSync(join(root, 'dive')), false)
+  assert.equal(existsSync(join(directory, storageFolder, 'config/.layout-v2')), true)
+  assert.equal(existsSync(join(root, storageFolder)), false)
   const call = async (name, body) =>
     (await fake.call('/panel/v1/' + name, body, { 'content-type': 'application/json' })).json()
   assert.equal((await call('detected')).detected, true)

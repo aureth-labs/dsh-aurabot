@@ -1,3 +1,4 @@
+import { storageFolder } from '../../src/core/store/version-root.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -179,8 +180,8 @@ export function registerReferencesTests({ config, log, result, PNG, unsupported,
     const gen = createImageGen({ getConfig: () => cfg, log, local })
     await assert.rejects(gen.generate('猫', { image: PNG }), unsupported)
 
-    process.env.AURABOT_DATA_DIR = join(dir, 'adapted', 'dive')
-    mkdirSync(join(dir, 'adapted', 'dive', 'local'), { recursive: true })
+    process.env.AURABOT_DATA_DIR = join(dir, 'adapted', storageFolder)
+    mkdirSync(join(dir, 'adapted', storageFolder, 'local'), { recursive: true })
     writeFileSync(
       local.pathOf('image'),
       'export const supportsImage = true; export default async ({ image }) => ({ base64: image })',

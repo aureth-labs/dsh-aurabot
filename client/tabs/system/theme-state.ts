@@ -22,7 +22,7 @@ export function navigationBrand(scheme: string, accent: string, custom?: ThemeBr
   const builtin = scheme.startsWith('default-')
   return {
     name: custom?.name?.trim() || 'AuraBot',
-    subtitle: custom?.subtitle?.trim() || 'Dive',
+    subtitle: custom?.subtitle?.trim() || 'Echo',
     icon: builtin ? activeAccent(accent, scheme) : custom?.icon,
     dark: scheme === 'default-dark',
   }

@@ -143,6 +143,7 @@ test('备份包含未勾选的 V1 文件和自建内容，拒绝清除，保留 
   put('v2/user.txt', 'V2')
   put('canvas/user.txt', 'Canvas')
   put('dive/user.txt', 'Dive')
+  put('echo/user.txt', 'Echo')
   put('.v2-runtime.sqlite', '保留')
   const p = await preview()
   assert.equal(p.detected, true)
@@ -161,7 +162,7 @@ test('备份包含未勾选的 V1 文件和自建内容，拒绝清除，保留 
   assert.match(names, /v1\/personas\/other.md/)
   assert.match(names, /v1\/custom-v1\/mine.json/)
   assert.match(names, /v1\/local\/.env/)
-  assert.doesNotMatch(names, /v2|canvas|dive|v1-backups/)
+  assert.doesNotMatch(names, /v2|canvas|dive|echo|v1-backups/)
   assert.equal(readFileSync(join(dirname(result.backup), 'v1/personas/other.md'), 'utf8'), '未勾选')
   put('stickers/added.png', '已变化')
   await assert.rejects(run(p, { action: 'clear', verify: 'clear' }), /变化/)
@@ -171,6 +172,7 @@ test('备份包含未勾选的 V1 文件和自建内容，拒绝清除，保留 
   assert.equal(readFileSync(join(root, 'v2/user.txt'), 'utf8'), 'V2')
   assert.equal(readFileSync(join(root, 'canvas/user.txt'), 'utf8'), 'Canvas')
   assert.equal(readFileSync(join(root, 'dive/user.txt'), 'utf8'), 'Dive')
+  assert.equal(readFileSync(join(root, 'echo/user.txt'), 'utf8'), 'Echo')
   assert.equal(existsSync(join(root, '.v2-runtime.sqlite')), true)
   assert.equal(existsSync(join(root, 'custom-v1/mine.json')), true)
   assert.equal(existsSync(result.backup), true)
@@ -214,7 +216,7 @@ test('人格、记忆、脚本或同名作品内容变化时必须重新确认�
 test('备份路径是链接时停止，导入和回退互斥，回退只安装服务端确认的 V1', async (t) => {
   const { root, put, preview, run, app, progress } = fixture(t)
   put('personas/test.md', '测试')
-  symlinkSync(join(root, 'dive'), join(root, 'v1-backups'), 'junction')
+  symlinkSync(join(root, 'echo'), join(root, 'v1-backups'), 'junction')
   const p = await preview()
   await assert.rejects(run(p, { include: ['card:test'], backup: true }), /备份目录/)
   assert.equal(readPersona('test'), null)
@@ -349,7 +351,7 @@ test('引导不等待导入，图库按实例落盘，缺图和记忆失败逐�
   put('stickers/ok.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=', 'base64'))
   const libraries = stickerLibraries({
     scope: { isActive: true }, root: { config: config() }, on() {},
-    dataDir: (...parts) => join(root, 'dive', 'test-gallery', ...parts),
+    dataDir: (...parts) => join(root, 'echo', 'test-gallery', ...parts),
   })
   const pause = Promise.withResolvers()
   app.stickers = libraries

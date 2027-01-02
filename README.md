@@ -11,12 +11,12 @@ AuraBot 是运行在 DeepSeek Harness 上的聊天机器人框架。你可以为
 在 DeepSeek Harness 打开「插件 → 添加插件」，输入下面的 npm 包名和标签，点击「安装」，完成后点击「立即启用」。
 
 ```text
-dsh-aurabot-qq@dive
+dsh-aurabot-qq@echo
 ```
 
 V2 预览版使用独立的 npm 标签，`latest` 仍是 V1。安装后可在「概览」或「关于」检查更新，在「备份」切换已发布的 V2 版本。确认后由 DSH 管理安装。跨系列使用独立的数据目录，切换前请导出完整备份 ZIP，切换后按需导入。
 
-首次打开 AuraBot，先选择数据文件夹。可保留默认位置，或点击「我无法选择文件夹」输入宿主机上的绝对路径。Dive 会将配置、数据库和插件数据写入所选文件夹的 `dive` 子目录，再从 `DSH_HOME/plugins-data/aurabot` 检测 V1 数据，确认后才导入。
+首次打开 AuraBot，先选择数据文件夹。可保留默认位置，或点击「我无法选择文件夹」输入宿主机上的绝对路径。Echo 会将配置、数据库和插件数据写入所选文件夹的 `echo` 子目录，再从 `DSH_HOME/plugins-data/aurabot` 检测 V1 数据，确认后才导入。
 
 已有本版本数据或指定了 `AURABOT_DATA_DIR` 的安装沿用原位置。首次设置保存在 `DSH_HOME/plugins-data/aurabot/.v2-storage.json`，显式环境变量优先。未设置 `DSH_HOME` 时使用用户主目录下的 `.dsh`。
 

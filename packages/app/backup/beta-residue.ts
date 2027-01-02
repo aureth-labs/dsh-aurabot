@@ -99,7 +99,7 @@ export function inspectBetaData(workspaces: string[]) {
       const reserved = join(parent, name)
       if (!stat(reserved)) continue
       if (identity(reserved) === sourceId)
-        return protect('该目录与正式版、Canvas 或 Dive 共用，不能清理。')
+        return protect('该目录与其他版本共用，不能清理。')
       for (const folder of ['config', 'data', 'mappings', 'logs']) {
         const current = join(reserved, folder)
         if (stat(current) && overlaps(path, current))
